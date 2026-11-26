@@ -9,15 +9,19 @@ from fastapi import HTTPException, UploadFile
 from src.api.dependencies.auth import create_access_token, enforce_rbac
 from src.api.main import app
 from src.api.routes.cobranzas import (
+    get_procesos,
     previsualizar_cobranza_individual,
     previsualizar_cobranza_masiva,
     previsualizar_cobranza_recurso,
     procesar_cobranza_individual,
+    procesar_cobranza_recurso,
+    update_proceso,
 )
 from src.api.schemas.cobranzas import (
     CobranzaIndividual,
     CobranzaPreviewResponse,
     CobranzaRecurso,
+    ProcesoUpdate,
 )
 from src.database.models import (
     AnticiposSinAplicar,
@@ -589,3 +593,84 @@ def test_preview_recurso_api_cartera_id_and_pending_returns_400(
             current_user=operador,
         )
     assert exc_400.value.status_code == 400
+
+
+def test_recurso_proceso_descripcion_shows_socio_razon_social(
+    db_session, dummy_cliente, dummy_socio, dummy_cartera
+):
+    from src.database.models.creditos.cobranzas import EstadoProcesoEnum, TipoProcesoEnum
+
+    dummy_cartera.estado = EstadoCartera.COMPRADA
+    db_session.commit()
+    _create_credito(db_session, dummy_cliente, dummy_cartera, id_externo="EXT-REC-DESC-1")
+    _create_credito(db_session, dummy_cliente, dummy_cartera, id_externo="EXT-REC-DESC-2")
+    operador = _create_user_with_role(
+        db_session, "op_rec_desc@test.com", TipoRolEnum.OPERADOR_COBRANZAS
+    )
+    token = create_access_token({"sub": operador.email})
+    req = _make_fake_request("POST", "/api/v1/cobranzas/recurso", token=token)
+
+    # 1. Nuevo proceso RECURSO por PROVEEDOR_CUIT guarda y expone razon_social
+    res_cuit = procesar_cobranza_recurso(
+        request=req,
+        datos=CobranzaRecurso(
+            identificador="PROVEEDOR_CUIT",
+            id_val=dummy_socio.cuit,
+            monto=248.40,
+            fecha_pago=date(2026, 6, 28),
+        ),
+        db=db_session,
+        current_user=operador,
+    )
+    proc_cuit = db_session.get(Proceso, res_cuit["proceso_id"])
+    assert proc_cuit.tipo == TipoProcesoEnum.RECURSO
+    assert proc_cuit.descripcion == dummy_socio.razon_social
+
+    # 2. Nuevo proceso RECURSO por CARTERA_ID guarda y expone razon_social
+    res_cartera = procesar_cobranza_recurso(
+        request=req,
+        datos=CobranzaRecurso(
+            identificador="CARTERA_ID",
+            id_val=str(dummy_cartera.id),
+            monto=246.30,
+            fecha_pago=date(2026, 7, 28),
+        ),
+        db=db_session,
+        current_user=operador,
+    )
+    proc_cartera = db_session.get(Proceso, res_cartera["proceso_id"])
+    assert proc_cartera.tipo == TipoProcesoEnum.RECURSO
+    assert proc_cartera.descripcion == dummy_socio.razon_social
+
+    # 3. Procesos históricos RECURSO con formato legacy ("PROVEEDOR_CUIT: ...", "CARTERA_ID: ...")
+    proc_legacy_cuit = Proceso(
+        tipo=TipoProcesoEnum.RECURSO.value,
+        estado=EstadoProcesoEnum.COMPLETADO.value,
+        descripcion=f"PROVEEDOR_CUIT: {dummy_socio.cuit}",
+    )
+    proc_legacy_cartera = Proceso(
+        tipo=TipoProcesoEnum.RECURSO.value,
+        estado=EstadoProcesoEnum.COMPLETADO.value,
+        descripcion=f"CARTERA_ID: {dummy_cartera.id}",
+    )
+    db_session.add_all([proc_legacy_cuit, proc_legacy_cartera])
+    db_session.commit()
+
+    # Simular que proc_cuit también tenía descripción legacy en BD (con cobranzas asociadas)
+    proc_cuit.descripcion = f"PROVEEDOR_CUIT: {dummy_socio.cuit}"
+    db_session.commit()
+
+    listado = {item["ID"]: item for item in get_procesos(db=db_session)}
+    assert listado[proc_cuit.id]["Descripción"] == dummy_socio.razon_social
+    assert listado[proc_cartera.id]["Descripción"] == dummy_socio.razon_social
+    assert listado[proc_legacy_cuit.id]["Descripción"] == dummy_socio.razon_social
+    assert listado[proc_legacy_cartera.id]["Descripción"] == dummy_socio.razon_social
+
+    # 4. Si el usuario edita manualmente la descripción, se respeta su observación
+    update_proceso(
+        proceso_id=proc_cuit.id,
+        data=ProcesoUpdate(estado="COMPLETADO", descripcion="Observación manual del lote"),
+        db=db_session,
+    )
+    listado_editado = {item["ID"]: item for item in get_procesos(db=db_session)}
+    assert listado_editado[proc_cuit.id]["Descripción"] == "Observación manual del lote"

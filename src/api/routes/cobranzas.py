@@ -276,8 +276,9 @@ def procesar_cobranza_recurso(
 
 @router.get("/procesos")
 def get_procesos(db: Session = Depends(get_db)):
-    from src.database.models.creditos.cobranzas import Proceso, Cobranza, LiquidacionCuotaCedida
+    from src.database.models.creditos.cobranzas import Proceso, Cobranza, LiquidacionCuotaCedida, TipoProcesoEnum
     from src.database.models.creditos.carteras import Cartera
+    from src.database.models.creditos.creditos import Credito, Cuota
     from src.database.models import SocioComercial
     from sqlalchemy import func
     
@@ -324,6 +325,79 @@ def get_procesos(db: Session = Depends(get_db)):
         if razon_social:
             dueños_map[proc_id].add(razon_social)
 
+    # Resolve SocioComercial.razon_social for RECURSO collection processes
+    recurso_socios_query = (
+        db.query(
+            Cobranza.proceso_id,
+            SocioComercial.razon_social,
+        )
+        .join(Proceso, Cobranza.proceso_id == Proceso.id)
+        .join(Cuota, Cobranza.cuota_id == Cuota.id)
+        .join(Credito, Cuota.credito_id == Credito.id)
+        .join(Cartera, Credito.cartera_id == Cartera.id)
+        .join(SocioComercial, Cartera.socio_id == SocioComercial.id)
+        .filter(Proceso.tipo == TipoProcesoEnum.RECURSO)
+        .distinct()
+        .all()
+    )
+
+    recurso_socios_map = {}
+    for proc_id, razon_social in recurso_socios_query:
+        if proc_id not in recurso_socios_map:
+            recurso_socios_map[proc_id] = set()
+        if razon_social:
+            recurso_socios_map[proc_id].add(razon_social)
+
+    socios_by_cuit = None
+    cartera_socios_by_id = None
+
+    def _resolve_recurso_descripcion(proc: Proceso) -> str:
+        raw_desc = (proc.descripcion or "").strip()
+        upper_desc = raw_desc.upper()
+        is_legacy_or_empty = (
+            not raw_desc
+            or raw_desc == "-"
+            or upper_desc.startswith("PROVEEDOR_CUIT:")
+            or upper_desc.startswith("CARTERA_ID:")
+        )
+        if not is_legacy_or_empty:
+            return raw_desc
+
+        if proc.id in recurso_socios_map and recurso_socios_map[proc.id]:
+            return ", ".join(sorted(recurso_socios_map[proc.id]))
+
+        nonlocal socios_by_cuit, cartera_socios_by_id
+        if upper_desc.startswith("PROVEEDOR_CUIT:"):
+            if socios_by_cuit is None:
+                socios_by_cuit = {
+                    s_cuit: s_rs
+                    for s_cuit, s_rs in db.query(SocioComercial.cuit, SocioComercial.razon_social).all()
+                    if s_cuit and s_rs
+                }
+            cuit_raw = raw_desc.split(":", 1)[1].strip()
+            cuit_digits = "".join(filter(str.isdigit, cuit_raw))
+            resolved = socios_by_cuit.get(cuit_raw) or socios_by_cuit.get(cuit_digits)
+            if resolved:
+                return resolved
+        elif upper_desc.startswith("CARTERA_ID:"):
+            if cartera_socios_by_id is None:
+                cartera_socios_by_id = {
+                    c_id: s_rs
+                    for c_id, s_rs in (
+                        db.query(Cartera.id, SocioComercial.razon_social)
+                        .join(SocioComercial, Cartera.socio_id == SocioComercial.id)
+                        .all()
+                    )
+                    if c_id is not None and s_rs
+                }
+            cartera_raw = raw_desc.split(":", 1)[1].strip()
+            if cartera_raw.isdigit():
+                resolved = cartera_socios_by_id.get(int(cartera_raw))
+                if resolved:
+                    return resolved
+
+        return raw_desc or "-"
+
     # Query totals for liquidation processes if not already present
     liquidaciones_totals_query = db.query(
         LiquidacionCuotaCedida.proceso_id,
@@ -355,14 +429,20 @@ def get_procesos(db: Session = Depends(get_db)):
             fecha_emision_desc = "-"
 
         dueño_str = ", ".join(sorted(dueños_map[p.id])) if p.id in dueños_map and dueños_map[p.id] else "-"
+        tipo_str = p.tipo.value if hasattr(p.tipo, 'value') else str(p.tipo)
+        descripcion_str = (
+            _resolve_recurso_descripcion(p)
+            if tipo_str == TipoProcesoEnum.RECURSO.value
+            else (p.descripcion or "-")
+        )
 
         result.append({
             "ID": p.id,
-            "Tipo": p.tipo.value if hasattr(p.tipo, 'value') else str(p.tipo),
+            "Tipo": tipo_str,
             "Estado": p.estado.value if hasattr(p.estado, 'value') else str(p.estado),
             "Dueño": dueño_str,
             "dueño": dueño_str,
-            "Descripción": p.descripcion or "-",
+            "Descripción": descripcion_str,
             "Fecha Ejecución": p.fecha_ejecucion.strftime("%Y-%m-%d %H:%M:%S") if p.fecha_ejecucion else "-",
             "Fecha de Cobro": fecha_emision_desc,
             "Fecha Cobro": fecha_emision_desc,

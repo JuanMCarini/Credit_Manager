@@ -957,6 +957,7 @@ class CollectionManager:
         try:
             # 0. Verification of portfolio states and socio resolution without multiplying rows
             socio_id = None
+            socio_razon_social = None
             if id_tipo == "PROVEEDOR_CUIT":
                 id_val = self._normalize_id_val(id_val, as_int=False)
                 carteras_pendientes = self.db.query(Cartera).join(SocioComercial).filter(
@@ -968,18 +969,28 @@ class CollectionManager:
                     ids = [c.id for c in carteras_pendientes]
                     raise ValueError(f"⚠️ El socio posee carteras con recurso PENDIENTES de confirmación (IDs: {ids}). Debe confirmarlas antes de procesar la cobranza.")
                 cartera_recurso = (
-                    self.db.query(Cartera.socio_id)
+                    self.db.query(Cartera.socio_id, SocioComercial.razon_social)
                     .join(SocioComercial, SocioComercial.id == Cartera.socio_id)
                     .filter(SocioComercial.cuit == id_val, Cartera.recurso == True)
                     .first()
                 )
-                socio_id = cartera_recurso[0] if cartera_recurso else None
+                if cartera_recurso:
+                    socio_id, socio_razon_social = cartera_recurso
+                else:
+                    socio = self.db.query(SocioComercial.razon_social).filter(SocioComercial.cuit == id_val).first()
+                    socio_razon_social = socio[0] if socio else None
             elif id_tipo == "CARTERA_ID":
                 id_val = self._normalize_id_val(id_val, as_int=True)
-                cartera = self.db.query(Cartera).filter(Cartera.id == id_val).first()
+                cartera = (
+                    self.db.query(Cartera)
+                    .options(joinedload(Cartera.socio))
+                    .filter(Cartera.id == id_val)
+                    .first()
+                )
                 if cartera and cartera.estado == EstadoCartera.PENDIENTE:
                     raise ValueError(f"⚠️ La cartera {cartera.id} se encuentra PENDIENTE. Debe confirmarla antes de procesar la cobranza.")
                 socio_id = cartera.socio_id if (cartera and cartera.recurso) else None
+                socio_razon_social = cartera.socio.razon_social if (cartera and cartera.socio) else None
 
             # 1. Query historical advances directly by socio_id (without joining Cartera)
             if socio_id is not None:
@@ -1055,11 +1066,12 @@ class CollectionManager:
 
             # 8. Final classification of collection type and delegation of persistence (which includes commit)
             df["tipo_cobranza"] = TipoCobranzaEnum.RECURSO.value
+            descripcion = socio_razon_social if socio_razon_social else f"{identificador}: {id_val}"
             res = self._persist_collections(
                 df, 
                 payment_date, 
                 proceso_id=proceso_id, 
-                descripcion=f"{identificador}: {id_val}",
+                descripcion=descripcion,
                 tipo_proceso=TipoProcesoEnum.RECURSO.value
             )
             res.attrs["anticipos_previos"] = monto_anticipos

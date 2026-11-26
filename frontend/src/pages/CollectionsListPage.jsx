@@ -54,7 +54,7 @@ const CollectionsListPage = () => {
   const [editFormData, setEditFormData] = useState({ estado: '', descripcion: '' });
   const [feedback, setFeedback] = useState(null);
 
-  const TIPOS_DISPONIBLES = ['INDIVIDUAL', 'MASIVO_CSV'];
+  const TIPOS_DISPONIBLES = ['INDIVIDUAL', 'MASIVO_CSV', 'RECURSO'];
   const ESTADOS_DISPONIBLES = ['COMPLETADO', 'REVERTIDO', 'PROCESANDO', 'FALLIDO'];
   const AVAILABLE_FECHAS = useMemo(() => [...new Set(procesos.map(p => p["Fecha Ejecución"]).filter(Boolean))], [procesos]);
   const AVAILABLE_FECHAS_COBRO = useMemo(() => [...new Set(procesos.map(p => p["Fecha de Cobro"] || p["Fecha Emisión Cobranza"]).filter(Boolean))].sort(), [procesos]);
