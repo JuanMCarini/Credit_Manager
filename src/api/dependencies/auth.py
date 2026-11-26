@@ -645,7 +645,13 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
 
     # Registramos en auditoría solo si no es de /api/usuarios
     if not path.startswith("/api/usuarios"):
-        if request.method == "POST" and path in ["/api/v1/cobranzas/masiva", "/api/v1/cobranzas/individual"]:
+        if request.method == "POST" and path in {
+            "/api/v1/cobranzas/masiva",
+            "/api/v1/cobranzas/individual",
+            "/api/v1/cobranzas/individual/preview",
+            "/api/v1/cobranzas/masiva/preview",
+            "/api/v1/cobranzas/recurso/preview",
+        }:
             return current_user
 
         metodo_str = "Acción"

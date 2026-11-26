@@ -6,11 +6,98 @@ from sqlalchemy import desc
 
 from src.database import get_db
 from src.logic.creditos.collections import CollectionManager
-from src.api.schemas.cobranzas import CobranzaIndividual, CobranzaMasiva, CobranzaRecurso, ProcesoUpdate
+from src.api.schemas.cobranzas import (
+    CobranzaIndividual,
+    CobranzaMasiva,
+    CobranzaPreviewResponse,
+    CobranzaRecurso,
+    ProcesoUpdate,
+)
 from src.api.dependencies.auth import get_current_user
 from src.database.models.auth import Usuario, RegistroAuditoria
+from src.utils.file_validation import validate_upload_file
 
 router = APIRouter(prefix="/api/v1", tags=["Cobranzas"])
+
+@router.post("/cobranzas/individual/preview", response_model=CobranzaPreviewResponse)
+def previsualizar_cobranza_individual(
+    datos: CobranzaIndividual,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user)
+):
+    manager = CollectionManager(db)
+    try:
+        fecha_pago_dt = datetime.combine(datos.fecha_pago, datetime.min.time()) if datos.fecha_pago else datetime.today()
+        fecha_corte_dt = datetime.combine(datos.fecha_corte, datetime.min.time()) if datos.fecha_corte else None
+        return manager.preview_individual_payment(
+            identificador=datos.identificador,
+            id_val=datos.id_val,
+            amount=datos.monto,
+            payment_date=fecha_pago_dt,
+            vto_date=fecha_corte_dt,
+            anticipada=datos.anticipada,
+            tipo_cobranza=datos.tipo_cobranza,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/cobranzas/masiva/preview", response_model=CobranzaPreviewResponse)
+def previsualizar_cobranza_masiva(
+    identificador: str = Form(...),
+    id_column: str = Form("A"),
+    amount_column: str = Form("B"),
+    fecha_pago: Optional[date] = Form(None),
+    fecha_corte: Optional[date] = Form(None),
+    anticipada: bool = Form(False),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user)
+):
+    manager = CollectionManager(db)
+    try:
+        clean_name, _ = validate_upload_file(file, {".xlsx", ".xls"})
+        fecha_pago_dt = datetime.combine(fecha_pago, datetime.min.time()) if fecha_pago else datetime.today()
+        fecha_corte_dt = datetime.combine(fecha_corte, datetime.min.time()) if fecha_corte else None
+        file_bytes = file.file.read()
+        return manager.preview_massive_collection(
+            identificador=identificador,
+            id_column=id_column,
+            amount_column=amount_column,
+            payment_date=fecha_pago_dt,
+            vto_date=fecha_corte_dt,
+            early=anticipada,
+            file_bytes=file_bytes,
+            filename=clean_name,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/cobranzas/recurso/preview", response_model=CobranzaPreviewResponse)
+def previsualizar_cobranza_recurso(
+    datos: CobranzaRecurso,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user)
+):
+    manager = CollectionManager(db)
+    try:
+        fecha_pago_dt = datetime.combine(datos.fecha_pago, datetime.min.time()) if datos.fecha_pago else datetime.today()
+        return manager.preview_resource(
+            identificador=datos.identificador,
+            id_val=datos.id_val,
+            amount=datos.monto,
+            payment_date=fecha_pago_dt,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 
 @router.post("/cobranzas/individual")
 def procesar_cobranza_individual(

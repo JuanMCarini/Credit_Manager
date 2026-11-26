@@ -1,8 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
+import CobranzaPreviewModal from '../components/CobranzaPreviewModal';
+
+const buildMasivaFormData = (data) => {
+  const formData = new FormData();
+  formData.append('identificador', data.identificador);
+  formData.append('id_column', data.id_column.toUpperCase());
+  formData.append('amount_column', data.amount_column.toUpperCase());
+  if (data.fecha_pago) formData.append('fecha_pago', data.fecha_pago);
+  if (data.fecha_corte) formData.append('fecha_corte', data.fecha_corte);
+  formData.append('anticipada', data.tipo === 'anticipada');
+  formData.append('file', data.file);
+  return formData;
+};
 
 const CollectionsProcessingPage = () => {
+  const queryClient = useQueryClient();
+  const masFileInputRef = useRef(null);
   const [operationType, setOperationType] = useState('individual');
+  const [previewState, setPreviewState] = useState(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
   const [indData, setIndData] = useState({
     identificador: 'CLIENTE_DNI',
     id_val: '',
@@ -56,21 +75,27 @@ const CollectionsProcessingPage = () => {
 
   const handleIndSubmit = async (e) => {
     e.preventDefault();
+    const montoNum = parseFloat(indData.monto);
+    if (Number.isNaN(montoNum) || montoNum <= 0) {
+      setIndFeedback({ type: 'error', message: 'Error: El monto a cobrar debe ser mayor a 0.' });
+      return;
+    }
+
     setIndLoading(true);
     setIndFeedback({ type: '', message: '' });
+    setConfirmError('');
 
     try {
       const payload = {
         identificador: indData.identificador,
         id_val: indData.id_val,
-        monto: parseFloat(indData.monto),
+        monto: montoNum,
         fecha_pago: indData.fecha_pago,
         fecha_corte: indData.fecha_corte || null,
         anticipada: indData.tipo === 'anticipada',
       };
-      const res = await axiosClient.post('/api/v1/cobranzas/individual', payload);
-      setIndFeedback({ type: 'success', message: res.data.message || 'Cobranza procesada con éxito.' });
-      setIndData({ ...indData, id_val: '', monto: '', fecha_pago: '', fecha_corte: '' });
+      const res = await axiosClient.post('/api/v1/cobranzas/individual/preview', payload);
+      setPreviewState({ modalidad: 'INDIVIDUAL', requestPayload: payload, preview: res.data });
     } catch (error) {
       const msg = error.response?.data?.detail || error.message;
       setIndFeedback({ type: 'error', message: `Error: ${msg}` });
@@ -87,21 +112,18 @@ const CollectionsProcessingPage = () => {
     }
     setMasLoading(true);
     setMasFeedback({ type: '', message: '' });
-
-    const formData = new FormData();
-    formData.append('identificador', masData.identificador);
-    formData.append('id_column', masData.id_column.toUpperCase());
-    formData.append('amount_column', masData.amount_column.toUpperCase());
-    if (masData.fecha_pago) formData.append('fecha_pago', masData.fecha_pago);
-    if (masData.fecha_corte) formData.append('fecha_corte', masData.fecha_corte);
-    formData.append('anticipada', masData.tipo === 'anticipada');
-    formData.append('file', masData.file);
+    setConfirmError('');
 
     try {
-      const res = await axiosClient.post('/api/v1/cobranzas/masiva', formData);
-      setMasFeedback({ type: 'success', message: res.data.message || `Lote procesado. ID: ${res.data.proceso_id}` });
-      setMasData({ ...masData, file: null, fecha_pago: '', fecha_corte: '' });
-      document.getElementById('cob-mas-file').value = '';
+      const res = await axiosClient.post(
+        '/api/v1/cobranzas/masiva/preview',
+        buildMasivaFormData(masData)
+      );
+      setPreviewState({
+        modalidad: 'MASIVA',
+        requestPayload: { ...masData },
+        preview: res.data,
+      });
     } catch (error) {
       const msg = error.response?.data?.detail || error.message;
       setMasFeedback({ type: 'error', message: `Error: ${msg}` });
@@ -112,25 +134,89 @@ const CollectionsProcessingPage = () => {
 
   const handleRecSubmit = async (e) => {
     e.preventDefault();
+    const montoNum = parseFloat(recData.monto);
+    if (Number.isNaN(montoNum) || montoNum <= 0) {
+      setRecFeedback({ type: 'error', message: 'Error: El monto a cobrar debe ser mayor a 0.' });
+      return;
+    }
+
     setRecLoading(true);
     setRecFeedback({ type: '', message: '' });
+    setConfirmError('');
 
     try {
       const payload = {
         identificador: recData.identificador,
         id_val: recData.id_val,
-        monto: parseFloat(recData.monto),
+        monto: montoNum,
         fecha_pago: recData.fecha_pago || null,
       };
-      const res = await axiosClient.post('/api/v1/cobranzas/recurso', payload);
-      setRecFeedback({ type: 'success', message: res.data.message || `Cobranza con Recurso procesada. ID: ${res.data.proceso_id}` });
-      setRecData({ ...recData, id_val: '', monto: '', fecha_pago: '' });
+      const res = await axiosClient.post('/api/v1/cobranzas/recurso/preview', payload);
+      setPreviewState({ modalidad: 'RECURSO', requestPayload: payload, preview: res.data });
     } catch (error) {
       const msg = error.response?.data?.detail || error.message;
       setRecFeedback({ type: 'error', message: `Error: ${msg}` });
     } finally {
       setRecLoading(false);
     }
+  };
+
+  const handleConfirmPreview = async () => {
+    if (!previewState) return;
+    setConfirmLoading(true);
+    setConfirmError('');
+
+    try {
+      if (previewState.modalidad === 'INDIVIDUAL') {
+        const res = await axiosClient.post(
+          '/api/v1/cobranzas/individual',
+          previewState.requestPayload
+        );
+        setIndFeedback({
+          type: 'success',
+          message: res.data.message || 'Cobranza procesada con éxito.',
+        });
+        setIndData({ ...indData, id_val: '', monto: '', fecha_pago: '', fecha_corte: '' });
+      } else if (previewState.modalidad === 'MASIVA') {
+        const res = await axiosClient.post(
+          '/api/v1/cobranzas/masiva',
+          buildMasivaFormData(previewState.requestPayload)
+        );
+        setMasFeedback({
+          type: 'success',
+          message: res.data.message || `Lote procesado. ID: ${res.data.proceso_id}`,
+        });
+        setMasData({ ...masData, file: null, fecha_pago: '', fecha_corte: '' });
+        if (masFileInputRef.current) {
+          masFileInputRef.current.value = '';
+        }
+      } else if (previewState.modalidad === 'RECURSO') {
+        const res = await axiosClient.post(
+          '/api/v1/cobranzas/recurso',
+          previewState.requestPayload
+        );
+        setRecFeedback({
+          type: 'success',
+          message:
+            res.data.message || `Cobranza con Recurso procesada. ID: ${res.data.proceso_id}`,
+        });
+        setRecData({ ...recData, id_val: '', monto: '', fecha_pago: '' });
+      }
+
+      queryClient.invalidateQueries({ queryKey: ['cobranzas'] });
+      queryClient.invalidateQueries({ queryKey: ['procesos_list'] });
+      setPreviewState(null);
+    } catch (error) {
+      const msg = error.response?.data?.detail || error.message;
+      setConfirmError(msg);
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
+  const handleClosePreview = () => {
+    setPreviewState(null);
+    setConfirmError('');
   };
 
   return (
@@ -147,7 +233,11 @@ const CollectionsProcessingPage = () => {
             <label style={{ fontSize: '14px', fontWeight: '600', color: 'var(--text-color)', marginBottom: '8px', display: 'block' }}>Tipo de Ingreso</label>
             <select 
               value={operationType} 
-              onChange={(e) => setOperationType(e.target.value)}
+              onChange={(e) => {
+                setOperationType(e.target.value);
+                setPreviewState(null);
+                setConfirmError('');
+              }}
               style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid var(--border-color)', backgroundColor: 'var(--surface-color)', color: 'var(--text-color)', fontSize: '15px' }}
             >
               <option value="individual">Cobranza Individual</option>
@@ -198,7 +288,7 @@ const CollectionsProcessingPage = () => {
             </div>
             <div className="form-actions" style={{ marginTop: '16px' }}>
               <button type="submit" className="btn-primary" style={{ width: '100%', height: '42px' }} disabled={indLoading}>
-                {indLoading ? 'Procesando...' : 'Procesar Cobranza Individual'}
+                {indLoading ? 'Generando vista previa...' : 'Previsualizar Cobranza Individual'}
               </button>
             </div>
             {indFeedback.message && (
@@ -237,7 +327,7 @@ const CollectionsProcessingPage = () => {
             <div className="form-row">
               <div className="form-group">
                 <label>Archivo Excel (.xlsx) *</label>
-                <input type="file" id="cob-mas-file" accept=".xlsx" onChange={(e) => setMasData({...masData, file: e.target.files[0]})} required />
+                <input ref={masFileInputRef} type="file" id="cob-mas-file" accept=".xlsx" onChange={(e) => setMasData({...masData, file: e.target.files[0]})} required />
               </div>
               <div className="form-group">
                 <label>Fecha de Cobro</label>
@@ -257,7 +347,7 @@ const CollectionsProcessingPage = () => {
             </div>
             <div className="form-actions" style={{ marginTop: '16px' }}>
               <button type="submit" className="btn-primary" style={{ width: '100%', fontSize: '16px', padding: '14px' }} disabled={masLoading}>
-                {masLoading ? 'Procesando Lote...' : 'Procesar Lote Masivo'}
+                {masLoading ? 'Analizando Lote...' : 'Previsualizar Lote Masivo'}
               </button>
             </div>
             {masFeedback.message && (
@@ -312,7 +402,7 @@ const CollectionsProcessingPage = () => {
             </div>
             <div className="form-actions" style={{ marginTop: '16px' }}>
               <button type="submit" className="btn-primary" style={{ width: '100%', fontSize: '16px', padding: '14px' }} disabled={recLoading}>
-                {recLoading ? 'Procesando Recurso...' : 'Procesar Cobranza con Recurso'}
+                {recLoading ? 'Generando vista previa...' : 'Previsualizar Cobranza con Recurso'}
               </button>
             </div>
             {recFeedback.message && (
@@ -326,6 +416,17 @@ const CollectionsProcessingPage = () => {
         </div>
 
       </div>
+
+      {previewState && (
+        <CobranzaPreviewModal
+          previewData={previewState.preview}
+          onConfirm={handleConfirmPreview}
+          onBack={handleClosePreview}
+          onClose={handleClosePreview}
+          isLoadingConfirm={confirmLoading}
+          confirmError={confirmError}
+        />
+      )}
     </section>
   );
 };

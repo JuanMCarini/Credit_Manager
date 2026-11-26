@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
 import ExcelDateFilter from './ExcelDateFilter';
 import ExportExcelButton from './ExportExcelButton';
+import CobranzaPreviewModal from './CobranzaPreviewModal';
 import { getLocalDateISO } from '../utils/dates';
 
 const formatCurrency = (num) => {
@@ -9,10 +11,14 @@ const formatCurrency = (num) => {
 };
 
 const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', isModal = true }) => {
+  const queryClient = useQueryClient();
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [processingCobranza, setProcessingCobranza] = useState(false);
+  const [previewState, setPreviewState] = useState(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
 
   const [filter, setFilter] = useState({ Credito: String(initialFilterCredito), Cuota: '', Vto: [], Estado: [], Dueno: '' });
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
@@ -42,11 +48,12 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
   }, [fetchCC]);
 
   const handleCobrar = async (cuota) => {
-    if (!window.confirm(`¿Desea aplicar una cobranza ${anticipadaMode ? 'anticipada ' : ''}por ${formatCurrency(cuota.saldo_pendiente)} al crédito #${cuota.credito_id}?`)) {
+    if (!cuota || Number(cuota.saldo_pendiente) <= 0) {
       return;
     }
 
     setProcessingCobranza(true);
+    setConfirmError('');
     try {
       const payload = {
         identificador: "CREDITO_ID",
@@ -57,15 +64,37 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
         anticipada: anticipadaMode,
         tipo_cobranza: !anticipadaMode ? tipoCobranza : undefined
       };
-      
-      await axiosClient.post('/api/v1/cobranzas/individual', payload);
-      alert('Cobranza aplicada exitosamente');
-      fetchCC();
+
+      const res = await axiosClient.post('/api/v1/cobranzas/individual/preview', payload);
+      setPreviewState({ payload, preview: res.data });
     } catch (err) {
-      alert(`Error al aplicar cobranza: ${err.response?.data?.detail || err.message}`);
+      alert(`Error al previsualizar cobranza: ${err.response?.data?.detail || err.message}`);
     } finally {
       setProcessingCobranza(false);
     }
+  };
+
+  const handleConfirmCobranza = async () => {
+    if (!previewState) return;
+    setConfirmLoading(true);
+    setConfirmError('');
+    try {
+      await axiosClient.post('/api/v1/cobranzas/individual', previewState.payload);
+      setPreviewState(null);
+      alert('Cobranza aplicada exitosamente');
+      fetchCC();
+      queryClient.invalidateQueries({ queryKey: ['cobranzas'] });
+      queryClient.invalidateQueries({ queryKey: ['procesos_list'] });
+    } catch (err) {
+      setConfirmError(err.response?.data?.detail || err.message);
+    } finally {
+      setConfirmLoading(false);
+    }
+  };
+
+  const handleClosePreview = () => {
+    setPreviewState(null);
+    setConfirmError('');
   };
 
   const handleDeleteCobranza = async (cobranzaId) => {
@@ -518,19 +547,38 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
       </div>
   );
 
+  const previewModalNode = previewState && (
+    <CobranzaPreviewModal
+      previewData={previewState.preview}
+      onConfirm={handleConfirmCobranza}
+      onBack={handleClosePreview}
+      onClose={handleClosePreview}
+      isLoadingConfirm={confirmLoading}
+      confirmError={confirmError}
+    />
+  );
+
   if (!isModal) {
-    return content;
+    return (
+      <>
+        {content}
+        {previewModalNode}
+      </>
+    );
   }
 
   return (
-    <div style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1000,
-      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
-      backdropFilter: 'blur(5px)'
-    }}>
-      {content}
-    </div>
+    <>
+      <div style={{
+        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+        backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1000,
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+        backdropFilter: 'blur(5px)'
+      }}>
+        {content}
+      </div>
+      {previewModalNode}
+    </>
   );
 };
 

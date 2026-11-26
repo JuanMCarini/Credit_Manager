@@ -6,13 +6,14 @@ Description: Logic for processing different types of collections (standard,
 """
 
 import enum
-from datetime import datetime
+import io
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-from sqlalchemy import text  # noqa: E402
-from sqlalchemy.orm import Session  # noqa: E402
+from sqlalchemy import func, text  # noqa: E402
+from sqlalchemy.orm import Session, joinedload  # noqa: E402
 
 from src.database.connection import SessionLocal  # noqa: E402
 from src.database.models import (  # noqa: E402
@@ -78,6 +79,25 @@ class CollectionManager:
         if val_str.endswith(".0"):
             val_str = val_str[:-2]
         return val_str
+
+    @staticmethod
+    def _clean_amount(val: float | int | None) -> float:
+        if val is None or pd.isna(val):
+            return 0.0
+        rounded = round(float(val), 2)
+        return 0.0 if abs(rounded) < 0.005 else rounded
+
+    @staticmethod
+    def _format_date_iso(val) -> str | None:
+        if val is None or pd.isna(val):
+            return None
+        if isinstance(val, pd.Timestamp):
+            return val.date().isoformat()
+        if isinstance(val, datetime):
+            return val.date().isoformat()
+        if isinstance(val, date):
+            return val.isoformat()
+        return normalize_date(val, as_type=str)
 
     @staticmethod
     def _generate_empty_collections() -> pd.DataFrame:
@@ -556,6 +576,268 @@ class CollectionManager:
 
         return df_cobr
 
+    def _allocate_standard_dataframe(
+        self,
+        df_pending: pd.DataFrame,
+        amount: float,
+        vto_date: datetime,
+        tasa_iva: float = 0.21,
+    ) -> tuple[pd.DataFrame, float]:
+        """Asigna un monto en cascada estándar (IVA -> Interés -> Capital) sin tocar la BD."""
+        df = df_pending.copy()
+        vto_ts = pd.Timestamp(vto_date)
+
+        df["total_acum"] = df["total"].cumsum().round(2)
+        df_cobr = df[df["total_acum"] <= amount].copy()
+
+        cobr = float(df_cobr["total"].sum()) if not df_cobr.empty else 0.0
+        unuse_amount = round(float(amount) - cobr, 2)
+
+        if unuse_amount > 0:
+            pending_rows = df[df["total_acum"] > amount]
+
+            if not pending_rows.empty:
+                partial_df = pending_rows.iloc[[0]].copy()
+                row = partial_df.index.values[0]
+                partial_df.loc[row, "total"] = unuse_amount
+
+                expected_iva = float(partial_df.loc[row, "iva"])
+                expected_int = float(partial_df.loc[row, "interes"])
+                if expected_iva <= 0.0:
+                    tasa_iva_cuota = 0.0
+                elif expected_int > 0.0:
+                    tasa_iva_cuota = expected_iva / expected_int
+                else:
+                    tasa_iva_cuota = tasa_iva
+
+                if unuse_amount <= (expected_int + expected_iva):
+                    if tasa_iva_cuota > 0.0:
+                        partial_df.loc[row, "interes"] = round(
+                            unuse_amount / (1 + tasa_iva_cuota), 2
+                        )
+                        partial_df.loc[row, "iva"] = round(
+                            unuse_amount - partial_df.loc[row, "interes"], 2
+                        )
+                    else:
+                        partial_df.loc[row, "interes"] = unuse_amount
+                        partial_df.loc[row, "iva"] = 0.0
+                    partial_df.loc[row, "capital"] = 0.0
+                else:
+                    partial_df.loc[row, "capital"] = round(
+                        unuse_amount - float(partial_df.loc[row, ["interes", "iva"]].sum()),
+                        2,
+                    )
+
+                df_cobr = pd.concat([df_cobr, partial_df], axis=0)
+
+        if "total_acum" in df_cobr.columns:
+            df_cobr.drop(columns=["total_acum"], inplace=True)
+
+        if not df_cobr.empty:
+            df_cobr["tipo_cobranza"] = np.where(
+                df_cobr["fecha_vencimiento"] <= vto_ts,
+                TipoCobranzaEnum.COMUN.value,
+                TipoCobranzaEnum.ANTICIPO.value,
+            )
+            total_cobrado = float(df_cobr["total"].sum())
+        else:
+            df_cobr["tipo_cobranza"] = pd.Series(dtype="object")
+            total_cobrado = 0.0
+
+        sobrante = round(float(amount) - total_cobrado, 2)
+        return df_cobr, sobrante
+
+    def _allocate_early_dataframe(
+        self,
+        df_pending: pd.DataFrame,
+        amount: float,
+        vto_date: datetime,
+        tasa_iva: float = 0.21,
+    ) -> tuple[pd.DataFrame, float, pd.DataFrame]:
+        """Asigna cancelación anticipada (COMUN + CA + BCA) en memoria sin tocar la BD."""
+        df = df_pending.copy()
+        vto_ts = pd.Timestamp(vto_date)
+
+        a_vencer = df["fecha_vencimiento"] > vto_ts
+        df_BCA = df.loc[a_vencer].copy()
+        df.loc[a_vencer, ["interes", "iva"]] = [0.0, 0.0]
+        df["total"] = df[["capital", "interes", "iva"]].sum(axis=1)
+
+        df["total_acum"] = df["total"].cumsum().round(2)
+        df_cobr = df[df["total_acum"] <= amount].copy()
+
+        cobr = float(df_cobr["total"].sum()) if not df_cobr.empty else 0.0
+        unuse_amount = round(float(amount) - cobr, 2)
+
+        if unuse_amount > 0:
+            pending_rows = df[df["total_acum"] > amount]
+
+            if not pending_rows.empty:
+                partial_df = pending_rows.iloc[[0]].copy()
+                row = partial_df.index.values[0]
+                partial_df.loc[row, "total"] = unuse_amount
+
+                expected_iva = float(partial_df.loc[row, "iva"])
+                expected_int = float(partial_df.loc[row, "interes"])
+                if expected_iva <= 0.0:
+                    tasa_iva_cuota = 0.0
+                elif expected_int > 0.0:
+                    tasa_iva_cuota = expected_iva / expected_int
+                else:
+                    tasa_iva_cuota = tasa_iva
+
+                if unuse_amount <= (expected_int + expected_iva):
+                    if tasa_iva_cuota > 0.0:
+                        partial_df.loc[row, "interes"] = round(
+                            unuse_amount / (1 + tasa_iva_cuota), 2
+                        )
+                        partial_df.loc[row, "iva"] = round(
+                            unuse_amount - partial_df.loc[row, "interes"], 2
+                        )
+                    else:
+                        partial_df.loc[row, "interes"] = unuse_amount
+                        partial_df.loc[row, "iva"] = 0.0
+                    partial_df.loc[row, "capital"] = 0.0
+                else:
+                    partial_df.loc[row, "capital"] = round(
+                        unuse_amount - float(partial_df.loc[row, ["interes", "iva"]].sum()),
+                        2,
+                    )
+
+                df_cobr = pd.concat([df_cobr, partial_df], axis=0)
+
+        if "total_acum" in df_cobr.columns:
+            df_cobr.drop(columns=["total_acum"], inplace=True)
+
+        if not df_cobr.empty:
+            df_cobr["tipo_cobranza"] = np.where(
+                df_cobr["fecha_vencimiento"] <= vto_ts,
+                TipoCobranzaEnum.COMUN.value,
+                TipoCobranzaEnum.CA.value,
+            )
+            total_cobrado = float(df_cobr["total"].sum())
+        else:
+            df_cobr["tipo_cobranza"] = pd.Series(dtype="object")
+            total_cobrado = 0.0
+
+        sobrante = round(float(amount) - total_cobrado, 2)
+
+        if not df_BCA.empty and not df_cobr.empty:
+            df_BCA = df_BCA.merge(
+                df_cobr["capital"], left_index=True, right_index=True, suffixes=("", "_BCA")
+            )
+            df_BCA["capital"] = (df_BCA["capital"] - df_BCA["capital_BCA"]).round(2)
+            df_BCA.drop(columns=["capital_BCA"], inplace=True)
+            df_BCA = df_BCA.loc[df_BCA["capital"] == 0.0]
+            df_BCA["total"] = df_BCA[["capital", "interes", "iva"]].sum(axis=1)
+
+            if not df_BCA.empty:
+                df_BCA["tipo_cobranza"] = TipoCobranzaEnum.BCA.value
+                df_cobr = pd.concat([df_cobr, df_BCA])
+
+        return df_cobr, sobrante, df
+
+    def _calculate_penalty_breakdown(
+        self,
+        credito_origen_id: int,
+        sobrante: float,
+        tasa_iva: float = 0.21,
+    ) -> dict:
+        """Calcula en memoria el desglose de un crédito PENALTY replicando PenaltyManager."""
+        orig_credito = (
+            self.db.query(Credito)
+            .options(joinedload(Credito.cartera), joinedload(Credito.cliente))
+            .filter(Credito.id == credito_origen_id)
+            .first()
+        )
+        if not orig_credito:
+            raise ValueError(f"Origin credit with ID {credito_origen_id} not found.")
+
+        penalty_tasa_iva = tasa_iva
+        if orig_credito.cartera and not orig_credito.cartera.iva:
+            penalty_tasa_iva = 0.0
+
+        monto_bruto = round(float(sobrante), 2)
+        interes_neto = round(monto_bruto / (1 + penalty_tasa_iva), 2)
+        monto_iva = round(monto_bruto - interes_neto, 2)
+
+        cliente_nombre = None
+        if orig_credito.cliente:
+            cliente_nombre = f"{orig_credito.cliente.apellido}, {orig_credito.cliente.nombre}"
+
+        return {
+            "credito_origen_id": int(orig_credito.id),
+            "id_externo": f"PEN-{orig_credito.id}",
+            "cliente_cuil": orig_credito.cliente_cuil,
+            "cliente_nombre": cliente_nombre,
+            "capital": 0.0,
+            "interes": self._clean_amount(interes_neto),
+            "iva": self._clean_amount(monto_iva),
+            "total": self._clean_amount(interes_neto + monto_iva),
+        }
+
+    def resolve_individual_tipo_cobranza(
+        self,
+        df_cobr: pd.DataFrame,
+        payment_date: datetime,
+        anticipada: bool,
+        tipo_cobranza: str | None = None,
+    ) -> pd.DataFrame:
+        """Aplica el override de tipo_cobranza propio del endpoint individual."""
+        if df_cobr.empty or anticipada:
+            return df_cobr
+
+        tipo_solicitado = (tipo_cobranza or "COMUN").upper()
+        if tipo_solicitado not in ("COMUN", "AJUSTE"):
+            return df_cobr
+
+        credito_ids = [int(cid) for cid in df_cobr["credito_id"].dropna().unique().tolist()]
+        recurso_map: dict[int, bool] = {}
+        if credito_ids:
+            creditos = (
+                self.db.query(Credito)
+                .options(joinedload(Credito.cartera))
+                .filter(Credito.id.in_(credito_ids))
+                .all()
+            )
+            recurso_map = {
+                c.id: bool(c.cartera and c.cartera.recurso)
+                for c in creditos
+            }
+
+        payment_date_only = normalize_date(payment_date, as_type=date)
+        nuevos_tipos = []
+        for idx_pos in range(len(df_cobr)):
+            row = df_cobr.iloc[idx_pos]
+            tipo_actual = row["tipo_cobranza"]
+            tipo_actual = tipo_actual.value if hasattr(tipo_actual, "value") else str(tipo_actual)
+
+            if tipo_actual not in (TipoCobranzaEnum.COMUN.value, TipoCobranzaEnum.ANTICIPO.value):
+                nuevos_tipos.append(tipo_actual)
+                continue
+
+            if tipo_solicitado == "AJUSTE":
+                nuevos_tipos.append(TipoCobranzaEnum.AJUSTE.value)
+            else:
+                cred_id = int(row["credito_id"]) if pd.notna(row["credito_id"]) else None
+                if cred_id is not None and recurso_map.get(cred_id, False):
+                    nuevos_tipos.append(TipoCobranzaEnum.RECURSO.value)
+                else:
+                    fecha_vto = row["fecha_vencimiento"]
+                    fecha_vto_date = (
+                        fecha_vto.date()
+                        if isinstance(fecha_vto, (datetime, pd.Timestamp))
+                        else fecha_vto
+                    )
+                    if fecha_vto_date and fecha_vto_date > payment_date_only:
+                        nuevos_tipos.append(TipoCobranzaEnum.ANTICIPO.value)
+                    else:
+                        nuevos_tipos.append(TipoCobranzaEnum.COMUN.value)
+
+        df_result = df_cobr.copy()
+        df_result["tipo_cobranza"] = nuevos_tipos
+        return df_result
+
     def process_standard_payment(
         self,
         identificador: str,
@@ -577,62 +859,13 @@ class CollectionManager:
         if df.empty:
             return self._generate_empty_collections()
 
-        # 3. Identification of total balance to cover
-        df["total_acum"] = df["total"].cumsum().round(2)
-        df_cobr = df[df["total_acum"] <= amount].copy()
-
-        cobr = df_cobr["total"].sum()
-        unuse_amount = round(amount - cobr, 2)
-
-        # 4. Financial waterfall for leftover balance (partial allocation)
-        if unuse_amount > 0:
-            pending_rows = df[df["total_acum"] > amount]
-
-            if not pending_rows.empty:
-                partial_df = pending_rows.iloc[[0]].copy()
-                row = partial_df.index.values[0]
-                partial_df.loc[row, "total"] = unuse_amount
-
-                expected_iva = float(partial_df.loc[row, "iva"])
-                expected_int = float(partial_df.loc[row, "interes"])
-                if expected_iva <= 0.0:
-                    tasa_iva_cuota = 0.0
-                elif expected_int > 0.0:
-                    tasa_iva_cuota = expected_iva / expected_int
-                else:
-                    tasa_iva_cuota = tasa_iva
-
-                if unuse_amount <= (expected_int + expected_iva):
-                    if tasa_iva_cuota > 0.0:
-                        partial_df.loc[row, "interes"] = round(
-                        unuse_amount / (1 + tasa_iva_cuota), 2
-                    )
-                        partial_df.loc[row, "iva"] = round(
-                        unuse_amount - partial_df.loc[row, "interes"], 2
-                    )
-                    else:
-                        partial_df.loc[row, "interes"] = unuse_amount
-                        partial_df.loc[row, "iva"] = 0.0
-                    partial_df.loc[row, "capital"] = 0.0
-                else:
-                    partial_df.loc[row, "capital"] = unuse_amount - (
-                        partial_df.loc[row, ["interes", "iva"]].sum()
-                    )
-
-                df_cobr = pd.concat([df_cobr, partial_df], axis=0)
-
-        # 5. Cleanup of temporary columns
-        if "total_acum" in df_cobr.columns:
-            df_cobr.drop(columns=["total_acum"], inplace=True)
-
-        # 6. Classification of collection type
-        df_cobr["tipo_cobranza"] = np.where(
-            df_cobr["fecha_vencimiento"] <= pd.Timestamp(vto_date),
-            TipoCobranzaEnum.COMUN.value,
-            TipoCobranzaEnum.ANTICIPO.value,
+        # 3-6. Allocation & classification
+        df_cobr, sobrante = self._allocate_standard_dataframe(
+            df_pending=df,
+            amount=amount,
+            vto_date=vto_date,
+            tasa_iva=tasa_iva,
         )
-
-        sobrante = round(amount - df_cobr["total"].sum(), 2)
 
         # We delegate the penalty creation (if leftover is 0, the function returns the intact DF)
         df_cobr = self._process_sobrante_as_penalty(
@@ -671,86 +904,20 @@ class CollectionManager:
         if df.empty:
             return df
 
-        # 3. Identification of total balance to cover
-
-        a_vencer = df["fecha_vencimiento"] > vto_date
-        df_BCA = df.loc[a_vencer].copy()
-        df.loc[a_vencer, ["interes", "iva"]] = [0.0, 0.0]
-        df["total"] = df[["capital", "interes", "iva"]].sum(axis=1)
-
-        df["total_acum"] = df["total"].cumsum().round(2)
-        df_cobr = df[df["total_acum"] <= amount].copy()
-
-        cobr = df_cobr["total"].sum()
-        unuse_amount = round(amount - cobr, 2)
-
-        # 4. Financial waterfall for leftover balance (partial allocation)
-        if unuse_amount > 0:
-            pending_rows = df[df["total_acum"] > amount]
-
-            if not pending_rows.empty:
-                partial_df = pending_rows.iloc[[0]].copy()
-                row = partial_df.index.values[0]
-                partial_df.loc[row, "total"] = unuse_amount
-
-                expected_iva = float(partial_df.loc[row, "iva"])
-                expected_int = float(partial_df.loc[row, "interes"])
-                if expected_iva <= 0.0:
-                    tasa_iva_cuota = 0.0
-                elif expected_int > 0.0:
-                    tasa_iva_cuota = expected_iva / expected_int
-                else:
-                    tasa_iva_cuota = tasa_iva
-
-                if unuse_amount <= (expected_int + expected_iva):
-                    if tasa_iva_cuota > 0.0:
-                        partial_df.loc[row, "interes"] = round(
-                        unuse_amount / (1 + tasa_iva_cuota), 2
-                    )
-                        partial_df.loc[row, "iva"] = round(
-                        unuse_amount - partial_df.loc[row, "interes"], 2
-                    )
-                    else:
-                        partial_df.loc[row, "interes"] = unuse_amount
-                        partial_df.loc[row, "iva"] = 0.0
-                    partial_df.loc[row, "capital"] = 0.0
-                else:
-                    partial_df.loc[row, "capital"] = unuse_amount - (
-                        partial_df.loc[row, ["interes", "iva"]].sum()
-                    )
-
-                df_cobr = pd.concat([df_cobr, partial_df], axis=0)
-
-        # 5. Cleanup of temporary columns
-        if "total_acum" in df_cobr.columns:
-            df_cobr.drop(columns=["total_acum"], inplace=True)
-
-        # 6. Classification of collection type
-        df_cobr["tipo_cobranza"] = np.where(
-            df_cobr["fecha_vencimiento"] <= pd.Timestamp(vto_date),
-            TipoCobranzaEnum.COMUN.value,
-            TipoCobranzaEnum.CA.value,
+        # 3-6. Allocation & classification
+        df_cobr, sobrante, df_adj_base = self._allocate_early_dataframe(
+            df_pending=df,
+            amount=amount,
+            vto_date=vto_date,
+            tasa_iva=tasa_iva,
         )
-
-        sobrante = round(amount - df_cobr["total"].sum(), 2)
-        df_BCA = df_BCA.merge(
-            df_cobr["capital"], left_index=True, right_index=True, suffixes=("", "_BCA")
-        )
-        df_BCA["capital"] -= df_BCA["capital_BCA"]
-        df_BCA.drop(columns=["capital_BCA"], inplace=True)
-        df_BCA = df_BCA.loc[df_BCA["capital"] == 0.0]
-        df_BCA["total"] = df_BCA[["capital", "interes", "iva"]].sum(axis=1)
-
-        if not df_BCA.empty:
-            df_BCA["tipo_cobranza"] = TipoCobranzaEnum.BCA.value
-            df_cobr = pd.concat([df_cobr, df_BCA])
 
         # We delegate the penalty creation (if leftover is 0, the function returns the intact DF)
         df_cobr = self._process_sobrante_as_penalty(
             df_cobr, sobrante, payment_date, tasa_iva, commit=commit
         )
 
-        df_cobr = self._process_rounding_adjustment(df, df_cobr)
+        df_cobr = self._process_rounding_adjustment(df_adj_base, df_cobr)
 
         # 7. Final delegated persistence
         return self._persist_collections(df_cobr, payment_date, proceso_id=proceso_id, commit=commit, descripcion=f"{identificador}: {id_val}")
@@ -938,32 +1105,13 @@ class CollectionManager:
                 
         return query.order_by(Credito.id.desc()).first()
 
-    def process_massive_collection(
+    def _parse_massive_excel(
         self,
+        data_source,
         identificador: str,
         id_column: str = "A",
         amount_column: str = "B",
-        payment_date: str | datetime | None = None,
-        vto_date: str | datetime | None = None,
-        path: str | Path | None = None,
-        early: bool = False,
-        file_bytes: bytes | None = None,
-        filename: str | None = None,
-    ) -> pd.DataFrame:
-
-        if payment_date is None:
-            payment_date = datetime.today()
-        if vto_date is None:
-            vto_date = datetime.today()
-
-        if file_bytes is not None:
-            import io
-            data_source = io.BytesIO(file_bytes)
-        elif path is not None:
-            data_source = path
-        else:
-            data_source = select_file()
-
+    ) -> tuple[pd.DataFrame, str]:
         match identificador:
             case "CREDITO_ID":
                 ident = "credito_id"
@@ -988,12 +1136,23 @@ class CollectionManager:
         header = [ident, "monto"]
         df.columns = header
         df.dropna(subset=[ident, "monto"], inplace=True)
-        valores_invalidos = {"total", "total general", "nan", "none", "", ident.lower(), "id", "id_credito", "id credito", "id_externo", "id externo"}
+        valores_invalidos = {
+            "total",
+            "total general",
+            "nan",
+            "none",
+            "",
+            ident.lower(),
+            "id",
+            "id_credito",
+            "id credito",
+            "id_externo",
+            "id externo",
+        }
         df = df[~df[ident].astype(str).str.strip().str.lower().isin(valores_invalidos)]
         df["monto"] = pd.to_numeric(df["monto"], errors="coerce")
         df.dropna(subset=["monto"], inplace=True)
         df = df[df["monto"] != 0]
-
 
         df[ident] = df[ident].apply(lambda x: self._normalize_id_val(x, as_int=False))
         df = df[df[ident] != ""]
@@ -1003,6 +1162,886 @@ class CollectionManager:
             df["monto"] = df["monto"].abs()
         else:
             raise ValueError("Amounts with different signs.")
+
+        return df, ident
+
+    def _build_preview_rows_and_summary(
+        self,
+        simulated_items: list[dict],
+        pending_saldo_map: dict[int, float],
+        payment_date: datetime,
+        monto_ingresado: float,
+    ) -> tuple[list[dict], dict, list[str]]:
+        """
+        Enriquece las filas simuladas (cuotas reales y penalties nuevos) con datos
+        de Cuota/Credito/Cliente mediante consultas en bloque (read-only) y arma el resumen.
+        """
+        cuota_ids = sorted(
+            {
+                int(item["cuota_id"])
+                for item in simulated_items
+                if item.get("cuota_id") is not None
+            }
+        )
+
+        cuota_map: dict[int, Cuota] = {}
+        if cuota_ids:
+            cuotas_db = (
+                self.db.query(Cuota)
+                .options(joinedload(Cuota.credito).joinedload(Credito.cliente))
+                .filter(Cuota.id.in_(cuota_ids))
+                .all()
+            )
+            cuota_map = {c.id: c for c in cuotas_db}
+
+        imputado_por_cuota: dict[int, float] = {}
+        for item in simulated_items:
+            cid = item.get("cuota_id")
+            if cid is not None:
+                imputado_por_cuota[cid] = round(
+                    imputado_por_cuota.get(cid, 0.0) + float(item["total"]), 2
+                )
+
+        payment_date_norm = normalize_date(payment_date)
+        payment_date_iso = self._format_date_iso(payment_date_norm)
+
+        filas: list[dict] = []
+        cuota_result_state: dict[int, str] = {}
+        creditos_afectados: set[int] = set()
+        clientes_afectados: set[str] = set()
+
+        for item in simulated_items:
+            tipo_val = (
+                item["tipo_cobranza"].value
+                if hasattr(item["tipo_cobranza"], "value")
+                else str(item["tipo_cobranza"])
+            )
+            cap = self._clean_amount(item["capital"])
+            inte = self._clean_amount(item["interes"])
+            iva = self._clean_amount(item["iva"])
+            tot = self._clean_amount(item["total"])
+
+            if item.get("es_penalty_nuevo"):
+                cuil = item.get("cliente_cuil")
+                if item.get("credito_origen_id") is not None:
+                    creditos_afectados.add(int(item["credito_origen_id"]))
+                if cuil:
+                    clientes_afectados.add(cuil)
+
+                filas.append(
+                    {
+                        "cuota_id": None,
+                        "credito_id": None,
+                        "credito_origen_id": item.get("credito_origen_id"),
+                        "id_externo": item.get("id_externo"),
+                        "cliente_cuil": cuil,
+                        "cliente_nombre": item.get("cliente_nombre"),
+                        "identificador_origen": item.get("identificador_origen"),
+                        "nro_cuota": 1,
+                        "fecha_vencimiento": self._format_date_iso(
+                            item.get("fecha_vencimiento")
+                        ),
+                        "fecha_pago": payment_date_iso,
+                        "tipo_cobranza": TipoCobranzaEnum.PENALTY.value,
+                        "capital": cap,
+                        "interes": inte,
+                        "iva": iva,
+                        "total": tot,
+                        "saldo_anterior_cuota": tot,
+                        "saldo_restante_cuota": 0.0,
+                        "estado_anterior_cuota": "NUEVO PENALTY",
+                        "estado_resultante_cuota": EstadoCuota.CANCELADA.value,
+                        "es_penalty_nuevo": True,
+                        "es_ajuste_redondeo": False,
+                        "es_bonificacion_ca": False,
+                    }
+                )
+                continue
+
+            cuota_id = int(item["cuota_id"])
+            cuota_obj = cuota_map.get(cuota_id)
+            credito_obj = cuota_obj.credito if cuota_obj else None
+            cliente_obj = credito_obj.cliente if credito_obj else None
+
+            credito_id = (
+                int(credito_obj.id)
+                if credito_obj
+                else (int(item["credito_id"]) if item.get("credito_id") is not None else None)
+            )
+            id_externo = credito_obj.id_externo if credito_obj else None
+            cliente_cuil = credito_obj.cliente_cuil if credito_obj else None
+            cliente_nombre = (
+                f"{cliente_obj.apellido}, {cliente_obj.nombre}"
+                if cliente_obj
+                else None
+            )
+            nro_cuota = (
+                int(cuota_obj.nro_cuota)
+                if cuota_obj
+                else int(item.get("nro_cuota") or 1)
+            )
+            fecha_vto_raw = (
+                cuota_obj.fecha_vencimiento
+                if cuota_obj
+                else item.get("fecha_vencimiento")
+            )
+            fecha_vto_iso = self._format_date_iso(fecha_vto_raw)
+
+            estado_ant = (
+                (
+                    cuota_obj.estado.value
+                    if hasattr(cuota_obj.estado, "value")
+                    else str(cuota_obj.estado)
+                )
+                if cuota_obj
+                else EstadoCuota.PENDIENTE.value
+            )
+
+            if cuota_id in pending_saldo_map:
+                saldo_ant = self._clean_amount(pending_saldo_map[cuota_id])
+            elif cuota_obj is not None:
+                saldo_ant = self._clean_amount(
+                    float(cuota_obj.capital) + float(cuota_obj.interes) + float(cuota_obj.iva)
+                )
+            else:
+                saldo_ant = tot
+
+            total_imputado = imputado_por_cuota.get(cuota_id, tot)
+            saldo_rest = self._clean_amount(max(0.0, round(saldo_ant - total_imputado, 2)))
+
+            cred_est = (
+                (
+                    credito_obj.estado.value
+                    if hasattr(credito_obj.estado, "value")
+                    else str(credito_obj.estado)
+                )
+                if credito_obj and credito_obj.estado is not None
+                else None
+            )
+
+            if saldo_rest <= 0.0:
+                estado_res = EstadoCuota.CANCELADA.value
+            elif estado_ant == EstadoCuota.INCOBRABLE.value or cred_est == "INCOBRABLE":
+                estado_res = EstadoCuota.INCOBRABLE.value
+            elif fecha_vto_raw is not None and payment_date_norm > normalize_date(fecha_vto_raw):
+                estado_res = EstadoCuota.MOROSA.value
+            else:
+                estado_res = EstadoCuota.PENDIENTE.value
+
+            cuota_result_state[cuota_id] = estado_res
+            if credito_id is not None:
+                creditos_afectados.add(credito_id)
+            if cliente_cuil:
+                clientes_afectados.add(cliente_cuil)
+
+            filas.append(
+                {
+                    "cuota_id": cuota_id,
+                    "credito_id": credito_id,
+                    "credito_origen_id": None,
+                    "id_externo": id_externo,
+                    "cliente_cuil": cliente_cuil,
+                    "cliente_nombre": cliente_nombre,
+                    "identificador_origen": item.get("identificador_origen"),
+                    "nro_cuota": nro_cuota,
+                    "fecha_vencimiento": fecha_vto_iso,
+                    "fecha_pago": payment_date_iso,
+                    "tipo_cobranza": tipo_val,
+                    "capital": cap,
+                    "interes": inte,
+                    "iva": iva,
+                    "total": tot,
+                    "saldo_anterior_cuota": saldo_ant,
+                    "saldo_restante_cuota": saldo_rest,
+                    "estado_anterior_cuota": estado_ant,
+                    "estado_resultante_cuota": estado_res,
+                    "es_penalty_nuevo": False,
+                    "es_ajuste_redondeo": bool(item.get("es_ajuste_redondeo", False)),
+                    "es_bonificacion_ca": tipo_val == TipoCobranzaEnum.BCA.value,
+                }
+            )
+
+        filas.sort(
+            key=lambda f: (
+                f["credito_id"] if f["credito_id"] is not None else (f["credito_origen_id"] or 0),
+                f["fecha_vencimiento"] or "",
+                f["nro_cuota"],
+                1 if f["es_penalty_nuevo"] else 0,
+                1 if f["es_ajuste_redondeo"] else 0,
+            )
+        )
+
+        por_tipo: dict[str, dict] = {}
+        total_capital = 0.0
+        total_interes = 0.0
+        total_iva = 0.0
+        total_cobranzas = 0.0
+        cantidad_penalties = 0
+        monto_penalties = 0.0
+        cantidad_ajustes = 0
+        monto_ajustes = 0.0
+        cantidad_bca = 0
+        monto_bca = 0.0
+
+        for f in filas:
+            t = f["tipo_cobranza"]
+            if t not in por_tipo:
+                por_tipo[t] = {
+                    "cantidad": 0,
+                    "capital": 0.0,
+                    "interes": 0.0,
+                    "iva": 0.0,
+                    "total": 0.0,
+                }
+            por_tipo[t]["cantidad"] += 1
+            por_tipo[t]["capital"] = self._clean_amount(por_tipo[t]["capital"] + f["capital"])
+            por_tipo[t]["interes"] = self._clean_amount(por_tipo[t]["interes"] + f["interes"])
+            por_tipo[t]["iva"] = self._clean_amount(por_tipo[t]["iva"] + f["iva"])
+            por_tipo[t]["total"] = self._clean_amount(por_tipo[t]["total"] + f["total"])
+
+            total_capital += f["capital"]
+            total_interes += f["interes"]
+            total_iva += f["iva"]
+            total_cobranzas += f["total"]
+
+            if f["es_penalty_nuevo"]:
+                cantidad_penalties += 1
+                monto_penalties += f["total"]
+            if f["es_ajuste_redondeo"]:
+                cantidad_ajustes += 1
+                monto_ajustes += f["total"]
+            if f["es_bonificacion_ca"]:
+                cantidad_bca += 1
+                monto_bca += f["total"]
+
+        cuotas_a_cancelar = sum(
+            1 for est in cuota_result_state.values() if est == EstadoCuota.CANCELADA.value
+        )
+        cuotas_pago_parcial = len(cuota_result_state) - cuotas_a_cancelar
+
+        advertencias: list[str] = []
+        if cantidad_penalties > 0:
+            advertencias.append(
+                f"Se generará(n) {cantidad_penalties} crédito(s) PENALTY automático(s) por un total de ${self._clean_amount(monto_penalties):,.2f}."
+            )
+        if cantidad_ajustes > 0:
+            advertencias.append(
+                f"Se aplicará(n) {cantidad_ajustes} ajuste(s) automático(s) de redondeo (≤ $0,05) por ${self._clean_amount(monto_ajustes):,.2f}."
+            )
+        if cantidad_bca > 0:
+            advertencias.append(
+                f"Se registrará(n) {cantidad_bca} bonificación(es) por cancelación anticipada (BCA) por ${self._clean_amount(monto_bca):,.2f}."
+            )
+
+        resumen = {
+            "monto_ingresado": self._clean_amount(monto_ingresado),
+            "total_capital": self._clean_amount(total_capital),
+            "total_interes": self._clean_amount(total_interes),
+            "total_iva": self._clean_amount(total_iva),
+            "total_cobranzas": self._clean_amount(total_cobranzas),
+            "cantidad_filas": len(filas),
+            "cantidad_cuotas_afectadas": len(cuota_result_state),
+            "cantidad_creditos_afectados": len(creditos_afectados),
+            "cantidad_clientes_afectados": len(clientes_afectados),
+            "cuotas_a_cancelar": cuotas_a_cancelar,
+            "cuotas_pago_parcial": cuotas_pago_parcial,
+            "cantidad_penalties_nuevos": cantidad_penalties,
+            "monto_penalties_nuevos": self._clean_amount(monto_penalties),
+            "cantidad_ajustes_redondeo": cantidad_ajustes,
+            "monto_ajustes_redondeo": self._clean_amount(monto_ajustes),
+            "cantidad_bonificaciones_ca": cantidad_bca,
+            "monto_bonificaciones_ca": self._clean_amount(monto_bca),
+            "por_tipo": por_tipo,
+        }
+
+        return filas, resumen, advertencias
+
+    def _simulate_single_allocation(
+        self,
+        identificador: str,
+        id_val: int | str,
+        amount: float,
+        payment_date_dt: datetime,
+        vto_date_dt: datetime,
+        early: bool,
+        tasa_iva: float = 0.21,
+        identificador_origen: str | None = None,
+        apply_individual_override: bool = False,
+        tipo_cobranza: str | None = None,
+    ) -> tuple[list[dict], dict[int, float]]:
+        """Simula una imputación individual (estándar o anticipada) sin modificar la BD."""
+        df_pending = self._get_pending_installments(identificador, id_val)
+        if df_pending.empty:
+            return [], {}
+
+        pending_saldo_map = {
+            int(cid): float(row["total"])
+            for cid, row in df_pending.iterrows()
+        }
+
+        if early:
+            df_cobr, sobrante, df_adj_base = self._allocate_early_dataframe(
+                df_pending=df_pending,
+                amount=amount,
+                vto_date=vto_date_dt,
+                tasa_iva=tasa_iva,
+            )
+        else:
+            df_cobr, sobrante = self._allocate_standard_dataframe(
+                df_pending=df_pending,
+                amount=amount,
+                vto_date=vto_date_dt,
+                tasa_iva=tasa_iva,
+            )
+            df_adj_base = df_pending
+
+        penalty_item = None
+        if sobrante > 0 and not df_cobr.empty:
+            credito_origen_id = int(df_cobr.iloc[-1]["credito_id"])
+            p_info = self._calculate_penalty_breakdown(
+                credito_origen_id=credito_origen_id,
+                sobrante=sobrante,
+                tasa_iva=tasa_iva,
+            )
+            penalty_item = {
+                "cuota_id": None,
+                "credito_id": None,
+                "credito_origen_id": p_info["credito_origen_id"],
+                "id_externo": p_info["id_externo"],
+                "cliente_cuil": p_info["cliente_cuil"],
+                "cliente_nombre": p_info["cliente_nombre"],
+                "identificador_origen": identificador_origen,
+                "nro_cuota": 1,
+                "fecha_vencimiento": payment_date_dt,
+                "capital": p_info["capital"],
+                "interes": p_info["interes"],
+                "iva": p_info["iva"],
+                "total": p_info["total"],
+                "tipo_cobranza": TipoCobranzaEnum.PENALTY.value,
+                "es_penalty_nuevo": True,
+                "es_ajuste_redondeo": False,
+            }
+
+        len_before_adj = len(df_cobr)
+        df_cobr = self._process_rounding_adjustment(df_adj_base, df_cobr)
+        len_after_adj = len(df_cobr)
+        adj_flags = [idx >= len_before_adj for idx in range(len_after_adj)]
+
+        if apply_individual_override:
+            df_cobr = self.resolve_individual_tipo_cobranza(
+                df_cobr=df_cobr,
+                payment_date=payment_date_dt,
+                anticipada=early,
+                tipo_cobranza=tipo_cobranza,
+            )
+
+        items: list[dict] = []
+        for idx_pos in range(len(df_cobr)):
+            row = df_cobr.iloc[idx_pos]
+            cuota_idx = df_cobr.index[idx_pos]
+            items.append(
+                {
+                    "cuota_id": int(cuota_idx),
+                    "credito_id": int(row["credito_id"]),
+                    "nro_cuota": int(row["nro_cuota"]),
+                    "fecha_vencimiento": row["fecha_vencimiento"],
+                    "capital": float(row["capital"]),
+                    "interes": float(row["interes"]),
+                    "iva": float(row["iva"]),
+                    "total": float(row["total"]),
+                    "tipo_cobranza": row["tipo_cobranza"],
+                    "identificador_origen": identificador_origen,
+                    "es_penalty_nuevo": False,
+                    "es_ajuste_redondeo": adj_flags[idx_pos],
+                }
+            )
+
+        if penalty_item is not None:
+            items.append(penalty_item)
+
+        return items, pending_saldo_map
+
+    def preview_individual_payment(
+        self,
+        identificador: str,
+        id_val: int | str,
+        amount: float,
+        payment_date: datetime | str | None = None,
+        vto_date: datetime | str | None = None,
+        anticipada: bool = False,
+        tipo_cobranza: str | None = None,
+        tasa_iva: float = 0.21,
+    ) -> dict:
+        """Simula una cobranza individual en modo estrictamente read-only."""
+        if amount is None or float(amount) <= 0:
+            raise ValueError("El monto a cobrar debe ser mayor a 0.")
+
+        payment_date_dt = normalize_date(payment_date)
+        vto_date_dt = normalize_date(vto_date) if vto_date is not None else payment_date_dt
+
+        items, pending_saldo_map = self._simulate_single_allocation(
+            identificador=identificador,
+            id_val=id_val,
+            amount=float(amount),
+            payment_date_dt=payment_date_dt,
+            vto_date_dt=vto_date_dt,
+            early=anticipada,
+            tasa_iva=tasa_iva,
+            identificador_origen=str(id_val),
+            apply_individual_override=True,
+            tipo_cobranza=tipo_cobranza,
+        )
+
+        if not items:
+            raise ValueError(
+                "No se encontraron cuotas pendientes para el identificador proporcionado o la cobranza resultó vacía."
+            )
+
+        filas, resumen, advertencias = self._build_preview_rows_and_summary(
+            simulated_items=items,
+            pending_saldo_map=pending_saldo_map,
+            payment_date=payment_date_dt,
+            monto_ingresado=float(amount),
+        )
+
+        return {
+            "modalidad": "INDIVIDUAL",
+            "puede_confirmar": True,
+            "parametros": {
+                "identificador": identificador,
+                "id_val": str(id_val),
+                "filename": None,
+                "id_column": None,
+                "amount_column": None,
+                "monto_ingresado": self._clean_amount(amount),
+                "fecha_pago": self._format_date_iso(payment_date_dt),
+                "fecha_corte": self._format_date_iso(vto_date_dt),
+                "anticipada": bool(anticipada),
+                "tipo_cobranza": (
+                    "CANCELACION ANTICIPADA"
+                    if anticipada
+                    else (tipo_cobranza or "COMUN").upper()
+                ),
+            },
+            "resumen": resumen,
+            "recurso_info": None,
+            "filas": filas,
+            "errores": [],
+            "advertencias": advertencias,
+        }
+
+    def preview_massive_collection(
+        self,
+        identificador: str,
+        id_column: str = "A",
+        amount_column: str = "B",
+        payment_date: str | datetime | None = None,
+        vto_date: str | datetime | None = None,
+        path: str | Path | None = None,
+        early: bool = False,
+        file_bytes: bytes | None = None,
+        filename: str | None = None,
+    ) -> dict:
+        """Simula una cobranza masiva desde Excel en modo estrictamente read-only."""
+        if payment_date is None:
+            payment_date = datetime.today()
+        if vto_date is None:
+            vto_date = datetime.today()
+
+        payment_date_dt = normalize_date(payment_date)
+        vto_date_dt = normalize_date(vto_date)
+
+        if file_bytes is not None:
+            data_source = io.BytesIO(file_bytes)
+        elif path is not None:
+            data_source = path
+        else:
+            raise ValueError("Debe proporcionar un archivo Excel para previsualizar.")
+
+        df_excel, ident = self._parse_massive_excel(
+            data_source=data_source,
+            identificador=identificador,
+            id_column=id_column,
+            amount_column=amount_column,
+        )
+        if df_excel.empty:
+            raise ValueError("El archivo Excel no contiene filas válidas para procesar.")
+
+        all_items: list[dict] = []
+        pending_saldo_map: dict[int, float] = {}
+        errores: list[dict] = []
+
+        for _, row in df_excel.iterrows():
+            id_val_row = row[ident]
+            monto_row = float(row["monto"])
+            try:
+                items, saldo_map = self._simulate_single_allocation(
+                    identificador=identificador,
+                    id_val=id_val_row,
+                    amount=monto_row,
+                    payment_date_dt=payment_date_dt,
+                    vto_date_dt=vto_date_dt,
+                    early=early,
+                    tasa_iva=0.21,
+                    identificador_origen=str(id_val_row),
+                    apply_individual_override=False,
+                    tipo_cobranza=None,
+                )
+                if items:
+                    all_items.extend(items)
+                    pending_saldo_map.update(saldo_map)
+                else:
+                    last_credit = self._get_last_canceled_credit(identificador, id_val_row)
+                    if last_credit:
+                        p_info = self._calculate_penalty_breakdown(
+                            credito_origen_id=last_credit.id,
+                            sobrante=monto_row,
+                            tasa_iva=0.21,
+                        )
+                        all_items.append(
+                            {
+                                "cuota_id": None,
+                                "credito_id": None,
+                                "credito_origen_id": p_info["credito_origen_id"],
+                                "id_externo": p_info["id_externo"],
+                                "cliente_cuil": p_info["cliente_cuil"],
+                                "cliente_nombre": p_info["cliente_nombre"],
+                                "identificador_origen": str(id_val_row),
+                                "nro_cuota": 1,
+                                "fecha_vencimiento": vto_date_dt,
+                                "capital": p_info["capital"],
+                                "interes": p_info["interes"],
+                                "iva": p_info["iva"],
+                                "total": p_info["total"],
+                                "tipo_cobranza": TipoCobranzaEnum.PENALTY.value,
+                                "es_penalty_nuevo": True,
+                                "es_ajuste_redondeo": False,
+                            }
+                        )
+                    else:
+                        errores.append(
+                            {
+                                "identificador_val": str(id_val_row),
+                                "monto": self._clean_amount(monto_row),
+                                "motivo": "No se encontraron cuotas pendientes ni crédito cancelado previo para imputar punitorio.",
+                            }
+                        )
+            except Exception as exc:
+                errores.append(
+                    {
+                        "identificador_val": str(id_val_row),
+                        "monto": self._clean_amount(monto_row),
+                        "motivo": str(exc),
+                    }
+                )
+
+        monto_ingresado = self._clean_amount(float(df_excel["monto"].sum()))
+        filas, resumen, advertencias = self._build_preview_rows_and_summary(
+            simulated_items=all_items,
+            pending_saldo_map=pending_saldo_map,
+            payment_date=payment_date_dt,
+            monto_ingresado=monto_ingresado,
+        )
+
+        if errores:
+            advertencias.insert(
+                0,
+                f"Se detectaron {len(errores)} fila(s) con errores. La confirmación está bloqueada hasta corregir el archivo.",
+            )
+
+        resolved_filename = filename or (Path(path).name if path else None)
+
+        return {
+            "modalidad": "MASIVA",
+            "puede_confirmar": len(errores) == 0 and len(filas) > 0,
+            "parametros": {
+                "identificador": identificador,
+                "id_val": None,
+                "filename": resolved_filename,
+                "id_column": id_column.upper(),
+                "amount_column": amount_column.upper(),
+                "monto_ingresado": monto_ingresado,
+                "fecha_pago": self._format_date_iso(payment_date_dt),
+                "fecha_corte": self._format_date_iso(vto_date_dt),
+                "anticipada": bool(early),
+                "tipo_cobranza": "CANCELACION ANTICIPADA" if early else "COMUN",
+            },
+            "resumen": resumen,
+            "recurso_info": None,
+            "filas": filas,
+            "errores": errores,
+            "advertencias": advertencias,
+        }
+
+    def preview_resource(
+        self,
+        identificador: str,
+        id_val: int | str,
+        amount: float,
+        payment_date: str | datetime | None = None,
+    ) -> dict:
+        """Simula una cobranza con recurso y su impacto sobre anticipos en modo read-only."""
+        from src.database.models.creditos.carteras import EstadoCartera
+
+        if amount is None or float(amount) <= 0:
+            raise ValueError("El monto a cobrar debe ser mayor a 0.")
+
+        payment_date_dt = normalize_date(payment_date)
+        id_tipo = identificador.upper()
+        if id_tipo not in ("PROVEEDOR_CUIT", "CARTERA_ID"):
+            raise ValueError(
+                f"⚠️ '{identificador}' no es un identificador válido para cobranzas con recurso."
+            )
+
+        socio_id: int | None = None
+        socio_razon_social: str | None = None
+        socio_cuit: str | None = None
+        cartera_nombre: str | None = None
+
+        if id_tipo == "PROVEEDOR_CUIT":
+            id_val_norm = self._normalize_id_val(id_val, as_int=False)
+            socio = (
+                self.db.query(SocioComercial)
+                .filter(SocioComercial.cuit == id_val_norm)
+                .first()
+            )
+            if not socio:
+                raise ValueError(
+                    f"No se encontró un Socio Comercial con CUIT {id_val_norm}."
+                )
+
+            carteras_pendientes = (
+                self.db.query(Cartera)
+                .join(SocioComercial)
+                .filter(
+                    SocioComercial.cuit == id_val_norm,
+                    Cartera.recurso == True,
+                    Cartera.estado == EstadoCartera.PENDIENTE,
+                )
+                .all()
+            )
+            if carteras_pendientes:
+                ids = [c.id for c in carteras_pendientes]
+                raise ValueError(
+                    f"⚠️ El socio posee carteras con recurso PENDIENTES de confirmación (IDs: {ids}). Debe confirmarlas antes de procesar la cobranza."
+                )
+
+            cartera_recurso = (
+                self.db.query(Cartera.socio_id)
+                .join(SocioComercial, SocioComercial.id == Cartera.socio_id)
+                .filter(SocioComercial.cuit == id_val_norm, Cartera.recurso == True)
+                .first()
+            )
+            socio_id = cartera_recurso[0] if cartera_recurso else socio.id
+            socio_razon_social = socio.razon_social
+            socio_cuit = socio.cuit
+        else:
+            id_val_norm = self._normalize_id_val(id_val, as_int=True)
+            cartera = (
+                self.db.query(Cartera)
+                .options(joinedload(Cartera.socio))
+                .filter(Cartera.id == id_val_norm)
+                .first()
+            )
+            if not cartera:
+                raise ValueError(f"No se encontró la cartera con ID {id_val_norm}.")
+            if cartera.estado == EstadoCartera.PENDIENTE:
+                raise ValueError(
+                    f"⚠️ La cartera {cartera.id} se encuentra PENDIENTE. Debe confirmarla antes de procesar la cobranza."
+                )
+            if not cartera.recurso:
+                raise ValueError(
+                    f"La cartera {cartera.id} ({cartera.nombre}) no es una cartera con recurso."
+                )
+            socio_id = cartera.socio_id
+            cartera_nombre = cartera.nombre
+            if cartera.socio:
+                socio_razon_social = cartera.socio.razon_social
+                socio_cuit = cartera.socio.cuit
+
+        monto_anticipos = 0.0
+        if socio_id is not None:
+            anticipos_sum = (
+                self.db.query(func.sum(AnticiposSinAplicar.monto))
+                .filter(AnticiposSinAplicar.socio_id == socio_id)
+                .scalar()
+            )
+            monto_anticipos = self._clean_amount(anticipos_sum or 0.0)
+
+        monto_disponible = self._clean_amount(float(amount) + monto_anticipos)
+
+        df_raw = self._fetch_installments_by_identifier(identificador, id_val_norm, True)
+        if df_raw.empty:
+            df_pending = self._generate_empty_collections()
+        else:
+            df_pending = self._calculate_pending_balances(df_raw)
+
+        pending_saldo_map: dict[int, float] = {}
+        simulated_items: list[dict] = []
+        vencimientos_cubiertos: list[dict] = []
+        proximo_vencimiento_no_cubierto: dict | None = None
+
+        if df_pending.empty:
+            total_aplicado = 0.0
+            sobrante = self._clean_amount(amount)
+            anticipos_actualizado = self._clean_amount(monto_anticipos + sobrante)
+        else:
+            pending_saldo_map = {
+                int(cid): float(row["total"])
+                for cid, row in df_pending.iterrows()
+            }
+            df_vto = (
+                df_pending.groupby("fecha_vencimiento")[["capital", "interes", "iva", "total"]]
+                .sum()
+                .sort_index()
+            )
+            counts_vto = df_pending.groupby("fecha_vencimiento").size()
+            df_vto["total_acum"] = df_vto["total"].cumsum().round(2)
+
+            df_vto_cubiertos = df_vto[df_vto["total_acum"] <= monto_disponible]
+            df_vto_pendientes = df_vto[df_vto["total_acum"] > monto_disponible]
+
+            total_aplicado = (
+                self._clean_amount(df_vto_cubiertos["total"].sum())
+                if not df_vto_cubiertos.empty
+                else 0.0
+            )
+            sobrante = self._clean_amount(monto_disponible - total_aplicado - monto_anticipos)
+            anticipos_actualizado = self._clean_amount(monto_anticipos + sobrante)
+
+            for fecha_vto, row_vto in df_vto_cubiertos.iterrows():
+                vencimientos_cubiertos.append(
+                    {
+                        "fecha_vencimiento": self._format_date_iso(fecha_vto),
+                        "cantidad_cuotas": int(counts_vto.loc[fecha_vto]),
+                        "capital": self._clean_amount(row_vto["capital"]),
+                        "interes": self._clean_amount(row_vto["interes"]),
+                        "iva": self._clean_amount(row_vto["iva"]),
+                        "total": self._clean_amount(row_vto["total"]),
+                    }
+                )
+
+            if not df_vto_pendientes.empty:
+                prox_fecha = df_vto_pendientes.index[0]
+                prox_total = self._clean_amount(df_vto_pendientes.iloc[0]["total"])
+                faltante = self._clean_amount(max(0.0, prox_total - anticipos_actualizado))
+                proximo_vencimiento_no_cubierto = {
+                    "fecha_vencimiento": self._format_date_iso(prox_fecha),
+                    "total_requerido": prox_total,
+                    "faltante": faltante,
+                }
+
+            df_cobr = df_pending.loc[
+                df_pending["fecha_vencimiento"].isin(df_vto_cubiertos.index)
+            ].copy()
+            for idx_pos in range(len(df_cobr)):
+                row = df_cobr.iloc[idx_pos]
+                cuota_idx = df_cobr.index[idx_pos]
+                simulated_items.append(
+                    {
+                        "cuota_id": int(cuota_idx),
+                        "credito_id": int(row["credito_id"]),
+                        "nro_cuota": int(row["nro_cuota"]),
+                        "fecha_vencimiento": row["fecha_vencimiento"],
+                        "capital": float(row["capital"]),
+                        "interes": float(row["interes"]),
+                        "iva": float(row["iva"]),
+                        "total": float(row["total"]),
+                        "tipo_cobranza": TipoCobranzaEnum.RECURSO.value,
+                        "identificador_origen": str(id_val_norm),
+                        "es_penalty_nuevo": False,
+                        "es_ajuste_redondeo": False,
+                    }
+                )
+
+        filas, resumen, advertencias = self._build_preview_rows_and_summary(
+            simulated_items=simulated_items,
+            pending_saldo_map=pending_saldo_map,
+            payment_date=payment_date_dt,
+            monto_ingresado=float(amount),
+        )
+
+        if not filas:
+            advertencias.append(
+                f"No se cubrirán cuotas en esta operación; se enviarán ${self._clean_amount(sobrante):,.2f} a anticipos del socio (acumulado resultante: ${anticipos_actualizado:,.2f})."
+            )
+        elif sobrante > 0:
+            advertencias.append(
+                f"Sobrarán ${sobrante:,.2f} que se acreditarán a anticipos del socio (acumulado resultante: ${anticipos_actualizado:,.2f})."
+            )
+        elif sobrante < 0:
+            advertencias.append(
+                f"Se utilizarán ${abs(sobrante):,.2f} de anticipos previos del socio (saldo remanente: ${anticipos_actualizado:,.2f})."
+            )
+
+        recurso_info = {
+            "socio_id": socio_id,
+            "socio_razon_social": socio_razon_social,
+            "socio_cuit": socio_cuit,
+            "cartera_nombre": cartera_nombre,
+            "anticipos_previos": monto_anticipos,
+            "monto_ingresado": self._clean_amount(amount),
+            "monto_disponible": monto_disponible,
+            "total_aplicado_cuotas": total_aplicado,
+            "sobrante": sobrante,
+            "anticipos_actualizado": anticipos_actualizado,
+            "vencimientos_cubiertos": vencimientos_cubiertos,
+            "proximo_vencimiento_no_cubierto": proximo_vencimiento_no_cubierto,
+        }
+
+        return {
+            "modalidad": "RECURSO",
+            "puede_confirmar": True,
+            "parametros": {
+                "identificador": identificador,
+                "id_val": str(id_val_norm),
+                "filename": None,
+                "id_column": None,
+                "amount_column": None,
+                "monto_ingresado": self._clean_amount(amount),
+                "fecha_pago": self._format_date_iso(payment_date_dt),
+                "fecha_corte": None,
+                "anticipada": False,
+                "tipo_cobranza": TipoCobranzaEnum.RECURSO.value,
+            },
+            "resumen": resumen,
+            "recurso_info": recurso_info,
+            "filas": filas,
+            "errores": [],
+            "advertencias": advertencias,
+        }
+
+    def process_massive_collection(
+        self,
+        identificador: str,
+        id_column: str = "A",
+        amount_column: str = "B",
+        payment_date: str | datetime | None = None,
+        vto_date: str | datetime | None = None,
+        path: str | Path | None = None,
+        early: bool = False,
+        file_bytes: bytes | None = None,
+        filename: str | None = None,
+    ) -> pd.DataFrame:
+
+        if payment_date is None:
+            payment_date = datetime.today()
+        if vto_date is None:
+            vto_date = datetime.today()
+
+        if file_bytes is not None:
+            data_source = io.BytesIO(file_bytes)
+        elif path is not None:
+            data_source = path
+        else:
+            data_source = select_file()
+
+        df, ident = self._parse_massive_excel(
+            data_source=data_source,
+            identificador=identificador,
+            id_column=id_column,
+            amount_column=amount_column,
+        )
 
         lista_cobranzas = []
         problems = []
