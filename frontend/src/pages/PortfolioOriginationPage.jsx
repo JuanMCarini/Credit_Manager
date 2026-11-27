@@ -1,11 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';
-import { FilterX, Maximize2, Minimize2, X } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Maximize2, Minimize2, X } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import useAppStore from '../store/useAppStore';
 import ExportExcelButton from '../components/ExportExcelButton';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import { 
   COLUMNS_PREVIEW_CREDITOS_VENTA, 
   COLUMNS_PREVIEW_CREDITOS_COMPRA, 
@@ -27,16 +30,7 @@ const PortfolioOriginationPage = () => {
   const [isModalMaximized, setIsModalMaximized] = useState(false);
   const [previewData, setPreviewData] = useState(null);
   const [previewTab, setPreviewTab] = useState('resumen'); // 'creditos', 'cuotas', 'resumen'
-  const [filterCreditos, setFilterCreditos] = useState({});
-  const [filterCuotas, setFilterCuotas] = useState({});
-  const [filterResumen, setFilterResumen] = useState({});
-  const [showPreviewEstadoFilter, setShowPreviewEstadoFilter] = useState(false);
-  const [showPreviewIncluidaFilter, setShowPreviewIncluidaFilter] = useState(false);
-  const [showPreviewCompradaFilter, setShowPreviewCompradaFilter] = useState(false);
   const [creditosExcluidos, setCreditosExcluidos] = useState([]);
-  const [sortConfigCreditos, setSortConfigCreditos] = useState({ key: null, direction: 'asc' });
-  const [sortConfigCuotas, setSortConfigCuotas] = useState({ key: null, direction: 'asc' });
-  const [sortConfigResumen, setSortConfigResumen] = useState({ key: null, direction: 'asc' });
 
   // New Socio Modal State
   const [showNewSocioModal, setShowNewSocioModal] = useState(false);
@@ -58,6 +52,165 @@ const PortfolioOriginationPage = () => {
     recurso: true, iva: false,
     personasCsv: null, prestamosCsv: null, cuotasCsv: null
   });
+
+  const creditosData = useMemo(() => previewData?.creditos || [], [previewData]);
+  const cuotasData = useMemo(() => previewData?.cuotas || [], [previewData]);
+  const resumenData = useMemo(() => {
+    if (!previewData) return [];
+    if (tipoOperacion === 'VENTA') {
+      const activeCuotas = (previewData.cuotas || []).filter(
+        (c) => c.incluida && !creditosExcluidos.includes(c.credito_id)
+      );
+      const grouped = {};
+      activeCuotas.forEach((c) => {
+        const mes = c.fecha_vencimiento ? c.fecha_vencimiento.substring(0, 7) : 'Sin Fecha';
+        if (!grouped[mes]) {
+          grouped[mes] = {
+            fecha_vencimiento: mes,
+            cantidad: 0,
+            capital: 0,
+            interes: 0,
+            iva: 0,
+            total_cuota: 0,
+            valor_actual: 0,
+          };
+        }
+        grouped[mes].cantidad++;
+        grouped[mes].capital += c.capital || 0;
+        grouped[mes].interes += c.interes || 0;
+        grouped[mes].iva += c.iva || 0;
+        grouped[mes].total_cuota += c.total_cuota || 0;
+        grouped[mes].valor_actual += c.valor_actual || 0;
+      });
+      return Object.values(grouped).sort((a, b) =>
+        a.fecha_vencimiento.localeCompare(b.fecha_vencimiento)
+      );
+    }
+    return previewData.resumen || [];
+  }, [previewData, tipoOperacion, creditosExcluidos]);
+
+  const creditosColumns = useMemo(() => {
+    if (tipoOperacion === 'VENTA') {
+      return [
+        { key: 'id', type: 'list' },
+        { key: 'cliente', type: 'text' },
+        { key: 'socio_originador', type: 'list', treatDashAsEmpty: true },
+        { key: 'fecha_emision', type: 'date' },
+        { key: 'estado', type: 'list' },
+        { key: 'monto_otorgado', type: 'number' },
+        { key: 'total_cuotas', type: 'number' },
+        { key: 'cuotas_a_ceder', type: 'number' },
+        { key: 'valor_actual', type: 'number' },
+      ];
+    }
+    return [
+      { key: 'id_externo', type: 'list' },
+      { key: 'cliente_nombre', type: 'text' },
+      { key: 'fecha_emision', type: 'date' },
+      { key: 'capital_vendido', type: 'number' },
+      { key: 'plazo', type: 'number' },
+      { key: 'cuotas_compradas', type: 'number' },
+      { key: 'valor_actual', type: 'number' },
+    ];
+  }, [tipoOperacion]);
+
+  const cuotasColumns = useMemo(() => {
+    if (tipoOperacion === 'VENTA') {
+      return [
+        { key: 'credito_id', type: 'list' },
+        { key: 'nro_cuota', type: 'number' },
+        { key: 'fecha_vencimiento', type: 'date' },
+        { key: 'capital', type: 'number' },
+        { key: 'interes', type: 'number' },
+        { key: 'iva', type: 'number' },
+        { key: 'total_cuota', type: 'number' },
+        { key: 'valor_actual', type: 'number' },
+        {
+          key: 'incluida',
+          type: 'list',
+          accessor: (row) =>
+            row.incluida && !creditosExcluidos.includes(row.credito_id) ? 'Sí' : 'No',
+        },
+      ];
+    }
+    return [
+      { key: 'credito_id_externo', type: 'list' },
+      { key: 'nro_cuota', type: 'number' },
+      { key: 'fecha_vencimiento', type: 'date' },
+      { key: 'capital', type: 'number' },
+      { key: 'interes', type: 'number' },
+      { key: 'iva', type: 'number' },
+      { key: 'total', type: 'number' },
+      { key: 'valor_actual', type: 'number' },
+      { key: 'comprada', type: 'list', accessor: (row) => (row.comprada ? 'Sí' : 'No') },
+    ];
+  }, [tipoOperacion, creditosExcluidos]);
+
+  const resumenColumns = useMemo(() => {
+    if (tipoOperacion === 'VENTA') {
+      return [
+        { key: 'fecha_vencimiento', type: 'date' },
+        { key: 'cantidad', type: 'number' },
+        { key: 'capital', type: 'number' },
+        { key: 'interes', type: 'number' },
+        { key: 'iva', type: 'number' },
+        { key: 'total_cuota', type: 'number' },
+        { key: 'valor_actual', type: 'number' },
+      ];
+    }
+    return [
+      { key: 'mes', type: 'date' },
+      { key: 'cantidad_cuotas', type: 'number' },
+      { key: 'capital_total', type: 'number' },
+      { key: 'interes_total', type: 'number' },
+      { key: 'iva_total', type: 'number' },
+      { key: 'monto_total', type: 'number' },
+      { key: 'valor_actual', type: 'number' },
+    ];
+  }, [tipoOperacion]);
+
+  const creditosTable = useTableFilters(creditosData, creditosColumns, {
+    treatDashAsEmpty: true,
+  });
+  const cuotasTable = useTableFilters(cuotasData, cuotasColumns, {
+    treatDashAsEmpty: true,
+  });
+  const resumenTable = useTableFilters(resumenData, resumenColumns, {
+    treatDashAsEmpty: true,
+  });
+
+  const {
+    clearAllFilters: clearCreditosFilters,
+    setSortConfig: setCreditosSortConfig,
+  } = creditosTable;
+  const {
+    clearAllFilters: clearCuotasFilters,
+    setSortConfig: setCuotasSortConfig,
+  } = cuotasTable;
+  const {
+    clearAllFilters: clearResumenFilters,
+    setSortConfig: setResumenSortConfig,
+  } = resumenTable;
+
+  const resetPreviewTables = useCallback(() => {
+    clearCreditosFilters();
+    setCreditosSortConfig({ key: null, direction: null });
+    clearCuotasFilters();
+    setCuotasSortConfig({ key: null, direction: null });
+    clearResumenFilters();
+    setResumenSortConfig({ key: null, direction: null });
+  }, [
+    clearCreditosFilters,
+    setCreditosSortConfig,
+    clearCuotasFilters,
+    setCuotasSortConfig,
+    clearResumenFilters,
+    setResumenSortConfig,
+  ]);
+
+  useEffect(() => {
+    resetPreviewTables();
+  }, [tipoOperacion, resetPreviewTables]);
 
   useEffect(() => {
     const loadSocios = async () => {
@@ -153,6 +306,7 @@ const PortfolioOriginationPage = () => {
       };
 
       const res = await axiosClient.post('/api/v1/carteras/venta/preview', payload);
+      resetPreviewTables();
       setPreviewData(res.data);
       setShowPreviewModal(true);
     } catch (error) {
@@ -242,7 +396,7 @@ const PortfolioOriginationPage = () => {
                 type="button"
                 onClick={() => downloadReport(fileName)}
                 className="btn-primary"
-                style={{ width: 'fit-content', backgroundColor: 'var(--danger-color)', border: 'none' }}
+                style={{ width: 'fit-content', backgroundColor: 'var(--error)', border: 'none' }}
               >
                 Descargar Reporte de Errores
               </button>
@@ -308,6 +462,7 @@ const PortfolioOriginationPage = () => {
       setFeedback({ type: '', message: '' });
       try {
         const res = await axiosClient.get(`/api/v1/carteras/compra/${editingCompra.id}/preview`);
+        resetPreviewTables();
         setPreviewData(res.data);
         setPreviewTab('resumen');
         setShowPreviewModal(true);
@@ -351,6 +506,7 @@ const PortfolioOriginationPage = () => {
 
     try {
       const res = await axiosClient.post('/api/v1/carteras/compra/preview', formData);
+      resetPreviewTables();
       setPreviewData(res.data);
       setPreviewTab('resumen');
       setShowPreviewModal(true);
@@ -369,7 +525,7 @@ const PortfolioOriginationPage = () => {
                 type="button"
                 onClick={() => downloadReport(fileName)}
                 className="btn-primary"
-                style={{ width: 'fit-content', backgroundColor: 'var(--danger-color)', border: 'none' }}
+                style={{ width: 'fit-content', backgroundColor: 'var(--error)', border: 'none' }}
               >
                 Descargar Reporte de Errores
               </button>
@@ -413,62 +569,11 @@ const PortfolioOriginationPage = () => {
     }
   };
 
-  const availableFechasEmision = useMemo(() => {
-    if (!previewData?.creditos) return [];
-    return Array.from(new Set(previewData.creditos.map(c => c.fecha_emision).filter(Boolean))).sort();
-  }, [previewData?.creditos]);
-
-  const availableVencimientosCuotas = useMemo(() => {
-    if (!previewData?.cuotas) return [];
-    return Array.from(new Set(previewData.cuotas.map(c => c.fecha_vencimiento).filter(Boolean))).sort();
-  }, [previewData?.cuotas]);
-
-  const availableMesesResumen = useMemo(() => {
-    if (!previewData) return [];
-    if (tipoOperacion === 'VENTA') {
-      if (!previewData.cuotas) return [];
-      return Array.from(new Set(previewData.cuotas.map(c => c.fecha_vencimiento ? c.fecha_vencimiento.substring(0, 7) : null).filter(Boolean))).sort();
-    }
-    if (!previewData.resumen) return [];
-    return Array.from(new Set(previewData.resumen.map(r => r.mes).filter(Boolean))).sort();
-  }, [previewData, tipoOperacion]);
-
   const formatMes = (mesStr) => {
     if (!mesStr || mesStr === 'Sin Fecha') return mesStr || '-';
     const parts = mesStr.split('-');
     if (parts.length === 2) return `${parts[1]}/${parts[0]}`;
     return mesStr;
-  };
-
-
-  const handleSort = (key, config, setConfig) => {
-    if (config.key === key) {
-      if (config.direction === 'asc') setConfig({ key, direction: 'desc' });
-      else setConfig({ key: null, direction: 'asc' });
-    } else {
-      setConfig({ key, direction: 'asc' });
-    }
-  };
-
-  const renderSortIcon = (config, key) => {
-    if (config.key !== key) return <span style={{ color: 'rgba(255,255,255,0.2)', marginLeft: '4px', fontSize: '12px' }}>↕</span>;
-    return <span style={{ color: 'var(--accent-primary)', marginLeft: '4px', fontSize: '12px' }}>{config.direction === 'asc' ? '↑' : '↓'}</span>;
-  };
-
-  const sortData = (data, config) => {
-    if (!config.key) return data;
-    return [...data].sort((a, b) => {
-      let aVal = a[config.key];
-      let bVal = b[config.key];
-      if (aVal === null || aVal === undefined) aVal = '';
-      if (bVal === null || bVal === undefined) bVal = '';
-      if (typeof aVal === 'string' && typeof bVal === 'string') {
-        return config.direction === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
-      }
-      if (aVal < bVal) return config.direction === 'asc' ? -1 : 1;
-      if (aVal > bVal) return config.direction === 'asc' ? 1 : -1;
-      return 0;
-    });
   };
 
   return (
@@ -660,7 +765,7 @@ const PortfolioOriginationPage = () => {
         )}
 
         {feedback.message && (
-          <div style={{ marginTop: '24px', padding: '16px', borderRadius: '8px', fontSize: '15px', fontWeight: 500, backgroundColor: feedback.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)', color: feedback.type === 'error' ? 'var(--danger-color)' : 'var(--success-color)' }}>
+          <div style={{ marginTop: '24px', padding: '16px', borderRadius: '8px', fontSize: '15px', fontWeight: 500, backgroundColor: feedback.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)', color: feedback.type === 'error' ? 'var(--error)' : 'var(--accent-secondary)' }}>
             {feedback.message}
           </div>
         )}
@@ -897,47 +1002,24 @@ const PortfolioOriginationPage = () => {
               {/* Modal Body: Active Tab Content */}
               <div style={{ flex: 1, minHeight: 0, padding: '12px 24px 12px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                 {previewTab === 'creditos' && (() => {
-                  const filtered = previewData.creditos.filter(c => {
-                    return Object.keys(filterCreditos).every(key => {
-                      const filterVal = filterCreditos[key];
-                      if (filterVal === undefined || filterVal === null || filterVal === '' || (Array.isArray(filterVal) && filterVal.length === 0)) return true;
-                      if (typeof filterVal === 'object' && !Array.isArray(filterVal) && ('min' in filterVal || 'max' in filterVal)) {
-                        const val = Number(c[key] || 0);
-                        if (filterVal.min !== undefined && filterVal.min !== null && filterVal.min !== '' && val < Number(filterVal.min)) return false;
-                        if (filterVal.max !== undefined && filterVal.max !== null && filterVal.max !== '' && val > Number(filterVal.max)) return false;
-                        return true;
-                      }
-                      if (Array.isArray(filterVal)) {
-                        return filterVal.includes(String(c[key] || ''));
-                      }
-                      return String(c[key] || '').toLowerCase().includes(filterVal.toLowerCase());
-                    });
-                  });
-                  const activeFiltered = filtered.filter(c => tipoOperacion === 'COMPRA' || !creditosExcluidos.includes(c.id));
-                  const sortedCreditos = sortData(filtered, sortConfigCreditos);
+                  const activeFiltered = creditosTable.filteredData.filter(c => tipoOperacion === 'COMPRA' || !creditosExcluidos.includes(c.id));
+                  const sortedCreditos = creditosTable.sortedData;
                   const totalMonto = activeFiltered.reduce((acc, c) => acc + (tipoOperacion === 'VENTA' ? c.monto_otorgado : c.capital_vendido) || 0, 0);
                   const totalCuotas = activeFiltered.reduce((acc, c) => acc + (tipoOperacion === 'VENTA' ? c.total_cuotas : c.plazo) || 0, 0);
                   const totalCeder = activeFiltered.reduce((acc, c) => acc + (tipoOperacion === 'VENTA' ? c.cuotas_a_ceder : c.cuotas_compradas) || 0, 0);
                   const totalVa = activeFiltered.reduce((acc, c) => acc + (c.valor_actual || 0), 0);
 
-                  const handleFilterChange = (key, value) => {
-                    setFilterCreditos(prev => ({ ...prev, [key]: value }));
-                  };
-
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '8px', flexShrink: 0 }}>
-                        <button
-                          className="btn-secondary"
-                          onClick={() => setFilterCreditos({})}
-                          title="Limpiar todos los filtros"
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '32px', padding: '0 12px', fontSize: '12px' }}
-                        >
-                          <FilterX size={14} /> Limpiar Filtros
-                        </button>
-                        <ExportExcelButton data={previewData.creditos} filteredData={filtered} filename="preview_creditos" columns={tipoOperacion === 'VENTA' ? COLUMNS_PREVIEW_CREDITOS_VENTA : COLUMNS_PREVIEW_CREDITOS_COMPRA} />
+                        <ClearFiltersButton
+                          activeCount={creditosTable.activeFilterCount}
+                          onClear={creditosTable.clearAllFilters}
+                          style={{ height: '32px', padding: '0 12px', fontSize: '12px' }}
+                        />
+                        <ExportExcelButton data={creditosData} filteredData={sortedCreditos} filename="preview_creditos" columns={tipoOperacion === 'VENTA' ? COLUMNS_PREVIEW_CREDITOS_VENTA : COLUMNS_PREVIEW_CREDITOS_COMPRA} />
                         <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginLeft: 'auto' }}>
-                          Mostrando {filtered.length} de {previewData.creditos.length} créditos
+                          Mostrando {sortedCreditos.length} de {creditosData.length} créditos
                         </span>
                       </div>
                       <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', overflow: 'auto', flex: 1, minHeight: 0 }}>
@@ -945,76 +1027,83 @@ const PortfolioOriginationPage = () => {
                           <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--bg-panel)', boxShadow: '0 2px 4px rgba(0,0,0,0.3)' }}>
                             {tipoOperacion === 'VENTA' ? (
                               <tr>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('id', sortConfigCreditos, setSortConfigCreditos)}>ID {renderSortIcon(sortConfigCreditos, 'id')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('id')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>ID <SortIcon columnKey="id" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelListFilter
-                                      availableOptions={Array.from(new Set(previewData.creditos.map(c => c.id))).map(String)}
-                                      selectedOptions={filterCreditos.id || []}
-                                      onChange={val => handleFilterChange('id', val)}
+                                      availableOptions={creditosTable.availableOptions.id || []}
+                                      selectedOptions={creditosTable.filters.id || []}
+                                      onChange={val => creditosTable.setFilter('id', val)}
                                       title="Filtrar IDs..."
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('cliente', sortConfigCreditos, setSortConfigCreditos)}>Cliente {renderSortIcon(sortConfigCreditos, 'cliente')}</div>
-                                  <input type="text" placeholder="Filtrar..." value={filterCreditos.cliente || ''} onChange={e => handleFilterChange('cliente', e.target.value)} style={{ width: '100%', marginTop: '4px', padding: '3px 6px', fontSize: '11px' }} />
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('cliente')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>Cliente <SortIcon columnKey="cliente" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelTextFilter
+                                      value={creditosTable.filters.cliente || ''}
+                                      onChange={val => creditosTable.setFilter('cliente', val)}
+                                      hasEmpty={creditosTable.hasEmptyOptions.cliente}
+                                      title="Filtrar Cliente..."
+                                    />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('socio_originador', sortConfigCreditos, setSortConfigCreditos)}>Originador {renderSortIcon(sortConfigCreditos, 'socio_originador')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('socio_originador')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>Originador <SortIcon columnKey="socio_originador" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelListFilter
-                                      availableOptions={Array.from(new Set(previewData.creditos.map(c => c.socio_originador).filter(Boolean))).map(String)}
-                                      selectedOptions={filterCreditos.socio_originador || []}
-                                      onChange={val => handleFilterChange('socio_originador', val)}
+                                      availableOptions={creditosTable.availableOptions.socio_originador || []}
+                                      selectedOptions={creditosTable.filters.socio_originador || []}
+                                      onChange={val => creditosTable.setFilter('socio_originador', val)}
                                       title="Filtrar Originador..."
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('fecha_emision', sortConfigCreditos, setSortConfigCreditos)}>F. Emisión {renderSortIcon(sortConfigCreditos, 'fecha_emision')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('fecha_emision')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>F. Emisión <SortIcon columnKey="fecha_emision" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelDateFilter
-                                      availableDates={availableFechasEmision}
-                                      selectedDates={filterCreditos.fecha_emision || []}
-                                      onChange={dates => handleFilterChange('fecha_emision', dates)}
+                                      availableDates={creditosTable.availableOptions.fecha_emision || []}
+                                      selectedDates={creditosTable.filters.fecha_emision || []}
+                                      onChange={dates => creditosTable.setFilter('fecha_emision', dates)}
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('estado', sortConfigCreditos, setSortConfigCreditos)}>Estado {renderSortIcon(sortConfigCreditos, 'estado')}</div>
-                                  <div onClick={e => { e.stopPropagation(); setShowPreviewEstadoFilter(!showPreviewEstadoFilter); }} style={{ width: '100%', marginTop: '4px', padding: '3px 6px', fontSize: '11px', background: 'rgba(255,255,255,0.1)', border: '1px solid var(--border-color)', borderRadius: '4px', textAlign: 'center', cursor: 'pointer' }}>
-                                    {!(filterCreditos.estado?.length) ? "Todos" : `${filterCreditos.estado.length} selec.`}
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('estado')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>Estado <SortIcon columnKey="estado" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelListFilter
+                                      availableOptions={creditosTable.availableOptions.estado || []}
+                                      selectedOptions={creditosTable.filters.estado || []}
+                                      onChange={val => creditosTable.setFilter('estado', val)}
+                                      title="Filtrar Estado..."
+                                    />
                                   </div>
-                                  {showPreviewEstadoFilter && (
-                                    <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: '100%', left: 0, zIndex: 100, background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px', minWidth: '120px' }}>
-                                      {Array.from(new Set(previewData.creditos.map(c => c.estado))).filter(Boolean).map(est => (
-                                        <label key={est} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 'normal', cursor: 'pointer', margin: 0 }}>
-                                          <input type="checkbox" checked={filterCreditos.estado?.includes(est) || false} onChange={() => {
-                                            const current = filterCreditos.estado || [];
-                                            handleFilterChange('estado', current.includes(est) ? current.filter(x => x !== est) : [...current, est]);
-                                          }} />
-                                          {est}
-                                        </label>
-                                      ))}
-                                    </div>
-                                  )}
                                 </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('monto_otorgado', sortConfigCreditos, setSortConfigCreditos)}>Monto Orig. {renderSortIcon(sortConfigCreditos, 'monto_otorgado')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.monto_otorgado || {}} onChange={r => handleFilterChange('monto_otorgado', r)} />
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('monto_otorgado')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Monto Orig. <SortIcon columnKey="monto_otorgado" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.monto_otorgado || {}} onChange={r => creditosTable.setFilter('monto_otorgado', r)} />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('total_cuotas', sortConfigCreditos, setSortConfigCreditos)}>Cuotas {renderSortIcon(sortConfigCreditos, 'total_cuotas')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.total_cuotas || {}} onChange={r => handleFilterChange('total_cuotas', r)} />
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('total_cuotas')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>Cuotas <SortIcon columnKey="total_cuotas" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.total_cuotas || {}} onChange={r => creditosTable.setFilter('total_cuotas', r)} />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('cuotas_a_ceder', sortConfigCreditos, setSortConfigCreditos)}>A Ceder {renderSortIcon(sortConfigCreditos, 'cuotas_a_ceder')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.cuotas_a_ceder || {}} onChange={r => handleFilterChange('cuotas_a_ceder', r)} />
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('cuotas_a_ceder')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>A Ceder <SortIcon columnKey="cuotas_a_ceder" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.cuotas_a_ceder || {}} onChange={r => creditosTable.setFilter('cuotas_a_ceder', r)} />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('valor_actual', sortConfigCreditos, setSortConfigCreditos)}>Valor Actual {renderSortIcon(sortConfigCreditos, 'valor_actual')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.valor_actual || {}} onChange={r => handleFilterChange('valor_actual', r)} />
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('valor_actual')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Valor Actual <SortIcon columnKey="valor_actual" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.valor_actual || {}} onChange={r => creditosTable.setFilter('valor_actual', r)} />
+                                  </div>
                                 </th>
                                 <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
                                   Acciones
@@ -1022,46 +1111,61 @@ const PortfolioOriginationPage = () => {
                               </tr>
                             ) : (
                               <tr>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('id_externo', sortConfigCreditos, setSortConfigCreditos)}>ID Externo {renderSortIcon(sortConfigCreditos, 'id_externo')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('id_externo')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>ID Externo <SortIcon columnKey="id_externo" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelListFilter
-                                      availableOptions={Array.from(new Set(previewData.creditos.map(c => c.id_externo).filter(Boolean))).map(String)}
-                                      selectedOptions={filterCreditos.id_externo || []}
-                                      onChange={val => handleFilterChange('id_externo', val)}
+                                      availableOptions={creditosTable.availableOptions.id_externo || []}
+                                      selectedOptions={creditosTable.filters.id_externo || []}
+                                      onChange={val => creditosTable.setFilter('id_externo', val)}
                                       title="Filtrar IDs..."
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('cliente', sortConfigCreditos, setSortConfigCreditos)}>Cliente {renderSortIcon(sortConfigCreditos, 'cliente')}</div>
-                                  <input type="text" placeholder="Filtrar..." value={filterCreditos.cliente_nombre || ''} onChange={e => handleFilterChange('cliente_nombre', e.target.value)} style={{ width: '100%', marginTop: '4px', padding: '3px 6px', fontSize: '11px' }} />
-                                </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('fecha_emision', sortConfigCreditos, setSortConfigCreditos)}>F. Emisión {renderSortIcon(sortConfigCreditos, 'fecha_emision')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
-                                    <ExcelDateFilter
-                                      availableDates={availableFechasEmision}
-                                      selectedDates={filterCreditos.fecha_emision || []}
-                                      onChange={dates => handleFilterChange('fecha_emision', dates)}
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('cliente_nombre')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>Cliente <SortIcon columnKey="cliente_nombre" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelTextFilter
+                                      value={creditosTable.filters.cliente_nombre || ''}
+                                      onChange={val => creditosTable.setFilter('cliente_nombre', val)}
+                                      hasEmpty={creditosTable.hasEmptyOptions.cliente_nombre}
+                                      title="Filtrar Cliente..."
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('capital_vendido', sortConfigCreditos, setSortConfigCreditos)}>Cap. Vendido {renderSortIcon(sortConfigCreditos, 'capital_vendido')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.capital_vendido || {}} onChange={r => handleFilterChange('capital_vendido', r)} />
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('fecha_emision')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>F. Emisión <SortIcon columnKey="fecha_emision" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelDateFilter
+                                      availableDates={creditosTable.availableOptions.fecha_emision || []}
+                                      selectedDates={creditosTable.filters.fecha_emision || []}
+                                      onChange={dates => creditosTable.setFilter('fecha_emision', dates)}
+                                    />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('plazo', sortConfigCreditos, setSortConfigCreditos)}>Plazo {renderSortIcon(sortConfigCreditos, 'plazo')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.plazo || {}} onChange={r => handleFilterChange('plazo', r)} />
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('capital_vendido')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Cap. Vendido <SortIcon columnKey="capital_vendido" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.capital_vendido || {}} onChange={r => creditosTable.setFilter('capital_vendido', r)} />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('cuotas_compradas', sortConfigCreditos, setSortConfigCreditos)}>Adquiridas {renderSortIcon(sortConfigCreditos, 'cuotas_compradas')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.cuotas_compradas || {}} onChange={r => handleFilterChange('cuotas_compradas', r)} />
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('plazo')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>Plazo <SortIcon columnKey="plazo" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.plazo || {}} onChange={r => creditosTable.setFilter('plazo', r)} />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('valor_actual', sortConfigCreditos, setSortConfigCreditos)}>Valor Actual {renderSortIcon(sortConfigCreditos, 'valor_actual')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCreditos.valor_actual || {}} onChange={r => handleFilterChange('valor_actual', r)} />
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('cuotas_compradas')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>Adquiridas <SortIcon columnKey="cuotas_compradas" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.cuotas_compradas || {}} onChange={r => creditosTable.setFilter('cuotas_compradas', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => creditosTable.toggleSort('valor_actual')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Valor Actual <SortIcon columnKey="valor_actual" sortConfig={creditosTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={creditosTable.filters.valor_actual || {}} onChange={r => creditosTable.setFilter('valor_actual', r)} />
+                                  </div>
                                 </th>
                               </tr>
                             )}
@@ -1094,8 +1198,8 @@ const PortfolioOriginationPage = () => {
                                         cursor: 'pointer',
                                         transition: 'all 0.2s ease',
                                         backgroundColor: creditosExcluidos.includes(c.id) ? 'var(--bg-panel)' : 'rgba(239, 68, 68, 0.12)',
-                                        borderColor: creditosExcluidos.includes(c.id) ? 'var(--border-color)' : 'var(--danger-color)',
-                                        color: creditosExcluidos.includes(c.id) ? 'var(--text-secondary)' : 'var(--danger-color)'
+                                        borderColor: creditosExcluidos.includes(c.id) ? 'var(--border-color)' : 'var(--error)',
+                                        color: creditosExcluidos.includes(c.id) ? 'var(--text-secondary)' : 'var(--error)'
                                       }}
                                     >
                                       {creditosExcluidos.includes(c.id) ? 'Incluir' : 'Excluir'}
@@ -1132,49 +1236,25 @@ const PortfolioOriginationPage = () => {
                 })()}
 
                 {previewTab === 'cuotas' && (() => {
-                  const filtered = previewData.cuotas.filter(c => {
-                    return Object.keys(filterCuotas).every(key => {
-                      const filterVal = filterCuotas[key];
-                      if (filterVal === undefined || filterVal === null || filterVal === '' || (Array.isArray(filterVal) && filterVal.length === 0)) return true;
-                      if (typeof filterVal === 'object' && !Array.isArray(filterVal) && ('min' in filterVal || 'max' in filterVal)) {
-                        const val = Number(c[key] || 0);
-                        if (filterVal.min !== undefined && filterVal.min !== null && filterVal.min !== '' && val < Number(filterVal.min)) return false;
-                        if (filterVal.max !== undefined && filterVal.max !== null && filterVal.max !== '' && val > Number(filterVal.max)) return false;
-                        return true;
-                      }
-                      if (Array.isArray(filterVal)) {
-                        if (key === 'incluida' || key === 'comprada') return filterVal.includes(c[key] ? 'Sí' : 'No');
-                        return filterVal.includes(String(c[key] || ''));
-                      }
-                      return String(c[key] || '').toLowerCase().includes(filterVal.toLowerCase());
-                    });
-                  });
-                  const activeFilteredCuotas = filtered.filter(c => tipoOperacion === 'COMPRA' || !creditosExcluidos.includes(c.credito_id));
-                  const sortedCuotas = sortData(filtered, sortConfigCuotas);
+                  const activeFilteredCuotas = cuotasTable.filteredData.filter(c => tipoOperacion === 'COMPRA' || !creditosExcluidos.includes(c.credito_id));
+                  const sortedCuotas = cuotasTable.sortedData;
                   const totalCap = activeFilteredCuotas.reduce((acc, c) => acc + (c.capital || 0), 0);
                   const totalInt = activeFilteredCuotas.reduce((acc, c) => acc + (c.interes || 0), 0);
                   const totalIva = activeFilteredCuotas.reduce((acc, c) => acc + (c.iva || 0), 0);
                   const totalTotal = activeFilteredCuotas.reduce((acc, c) => acc + (tipoOperacion === 'VENTA' ? c.total_cuota : c.total) || 0, 0);
                   const totalVa = activeFilteredCuotas.reduce((acc, c) => acc + (c.valor_actual || 0), 0);
 
-                  const handleFilterChange = (key, value) => {
-                    setFilterCuotas(prev => ({ ...prev, [key]: value }));
-                  };
-
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '8px', flexShrink: 0 }}>
-                        <button
-                          className="btn-secondary"
-                          onClick={() => setFilterCuotas({})}
-                          title="Limpiar todos los filtros"
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '32px', padding: '0 12px', fontSize: '12px' }}
-                        >
-                          <FilterX size={14} /> Limpiar Filtros
-                        </button>
-                        <ExportExcelButton data={previewData.cuotas} filteredData={filtered} filename="preview_cuotas" columns={tipoOperacion === 'VENTA' ? COLUMNS_PREVIEW_CUOTAS_VENTA : COLUMNS_PREVIEW_CUOTAS_COMPRA} />
+                        <ClearFiltersButton
+                          activeCount={cuotasTable.activeFilterCount}
+                          onClear={cuotasTable.clearAllFilters}
+                          style={{ height: '32px', padding: '0 12px', fontSize: '12px' }}
+                        />
+                        <ExportExcelButton data={cuotasData} filteredData={sortedCuotas} filename="preview_cuotas" columns={tipoOperacion === 'VENTA' ? COLUMNS_PREVIEW_CUOTAS_VENTA : COLUMNS_PREVIEW_CUOTAS_COMPRA} />
                         <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginLeft: 'auto' }}>
-                          Mostrando {filtered.length} de {previewData.cuotas.length} cuotas
+                          Mostrando {sortedCuotas.length} de {cuotasData.length} cuotas
                         </span>
                       </div>
                       <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', overflow: 'auto', flex: 1, minHeight: 0 }}>
@@ -1182,136 +1262,144 @@ const PortfolioOriginationPage = () => {
                           <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--bg-panel)', boxShadow: '0 2px 4px rgba(0,0,0,0.3)' }}>
                             {tipoOperacion === 'VENTA' ? (
                               <tr>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('credito_id', sortConfigCuotas, setSortConfigCuotas)}>Crédito ID {renderSortIcon(sortConfigCuotas, 'credito_id')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('credito_id')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>Crédito ID <SortIcon columnKey="credito_id" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelListFilter
-                                      availableOptions={Array.from(new Set(previewData.cuotas.map(c => c.credito_id))).map(String)}
-                                      selectedOptions={filterCuotas.credito_id || []}
-                                      onChange={val => handleFilterChange('credito_id', val)}
+                                      availableOptions={cuotasTable.availableOptions.credito_id || []}
+                                      selectedOptions={cuotasTable.filters.credito_id || []}
+                                      onChange={val => cuotasTable.setFilter('credito_id', val)}
                                       title="Filtrar IDs..."
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('nro_cuota', sortConfigCuotas, setSortConfigCuotas)}>Nro Cuota {renderSortIcon(sortConfigCuotas, 'nro_cuota')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.nro_cuota || {}} onChange={r => handleFilterChange('nro_cuota', r)} />
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('nro_cuota')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>Nro Cuota <SortIcon columnKey="nro_cuota" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.nro_cuota || {}} onChange={r => cuotasTable.setFilter('nro_cuota', r)} />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('fecha_vencimiento', sortConfigCuotas, setSortConfigCuotas)}>Vencimiento {renderSortIcon(sortConfigCuotas, 'fecha_vencimiento')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('fecha_vencimiento')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>Vencimiento <SortIcon columnKey="fecha_vencimiento" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelDateFilter
-                                      availableDates={availableVencimientosCuotas}
-                                      selectedDates={filterCuotas.fecha_vencimiento || []}
-                                      onChange={dates => handleFilterChange('fecha_vencimiento', dates)}
+                                      availableDates={cuotasTable.availableOptions.fecha_vencimiento || []}
+                                      selectedDates={cuotasTable.filters.fecha_vencimiento || []}
+                                      onChange={dates => cuotasTable.setFilter('fecha_vencimiento', dates)}
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('capital', sortConfigCuotas, setSortConfigCuotas)}>Capital {renderSortIcon(sortConfigCuotas, 'capital')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.capital || {}} onChange={r => handleFilterChange('capital', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('interes', sortConfigCuotas, setSortConfigCuotas)}>Interés {renderSortIcon(sortConfigCuotas, 'interes')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.interes || {}} onChange={r => handleFilterChange('interes', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('iva', sortConfigCuotas, setSortConfigCuotas)}>IVA {renderSortIcon(sortConfigCuotas, 'iva')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.iva || {}} onChange={r => handleFilterChange('iva', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('total_cuota', sortConfigCuotas, setSortConfigCuotas)}>Total Cuota {renderSortIcon(sortConfigCuotas, 'total_cuota')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.total_cuota || {}} onChange={r => handleFilterChange('total_cuota', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('valor_actual', sortConfigCuotas, setSortConfigCuotas)}>Valor Actual {renderSortIcon(sortConfigCuotas, 'valor_actual')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.valor_actual || {}} onChange={r => handleFilterChange('valor_actual', r)} />
-                                </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('incluida', sortConfigCuotas, setSortConfigCuotas)}>Incluida {renderSortIcon(sortConfigCuotas, 'incluida')}</div>
-                                  <div onClick={e => { e.stopPropagation(); setShowPreviewIncluidaFilter(!showPreviewIncluidaFilter); }} style={{ width: '100%', marginTop: '4px', padding: '3px 6px', fontSize: '11px', background: 'rgba(255,255,255,0.1)', border: '1px solid var(--border-color)', borderRadius: '4px', textAlign: 'center', cursor: 'pointer' }}>
-                                    {!(filterCuotas.incluida?.length) ? "Todos" : `${filterCuotas.incluida.length} selec.`}
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('capital')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Capital <SortIcon columnKey="capital" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.capital || {}} onChange={r => cuotasTable.setFilter('capital', r)} />
                                   </div>
-                                  {showPreviewIncluidaFilter && (
-                                    <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: '100%', right: 0, zIndex: 100, background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px', minWidth: '80px', textAlign: 'left' }}>
-                                      {['Sí', 'No'].map(est => (
-                                        <label key={est} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 'normal', cursor: 'pointer', margin: 0 }}>
-                                          <input type="checkbox" checked={filterCuotas.incluida?.includes(est) || false} onChange={() => {
-                                            const current = filterCuotas.incluida || [];
-                                            handleFilterChange('incluida', current.includes(est) ? current.filter(x => x !== est) : [...current, est]);
-                                          }} />
-                                          {est}
-                                        </label>
-                                      ))}
-                                    </div>
-                                  )}
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('interes')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Interés <SortIcon columnKey="interes" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.interes || {}} onChange={r => cuotasTable.setFilter('interes', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('iva')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>IVA <SortIcon columnKey="iva" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.iva || {}} onChange={r => cuotasTable.setFilter('iva', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('total_cuota')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Total Cuota <SortIcon columnKey="total_cuota" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.total_cuota || {}} onChange={r => cuotasTable.setFilter('total_cuota', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('valor_actual')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Valor Actual <SortIcon columnKey="valor_actual" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.valor_actual || {}} onChange={r => cuotasTable.setFilter('valor_actual', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('incluida')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>Incluida <SortIcon columnKey="incluida" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelListFilter
+                                      availableOptions={cuotasTable.availableOptions.incluida || []}
+                                      selectedOptions={cuotasTable.filters.incluida || []}
+                                      onChange={val => cuotasTable.setFilter('incluida', val)}
+                                      title="Filtrar Incluida..."
+                                    />
+                                  </div>
                                 </th>
                               </tr>
                             ) : (
                               <tr>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('credito_id_externo', sortConfigCuotas, setSortConfigCuotas)}>ID Ext. {renderSortIcon(sortConfigCuotas, 'credito_id_externo')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('credito_id_externo')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>ID Ext. <SortIcon columnKey="credito_id_externo" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelListFilter
-                                      availableOptions={Array.from(new Set(previewData.cuotas.map(c => c.credito_id_externo).filter(Boolean))).map(String)}
-                                      selectedOptions={filterCuotas.credito_id_externo || []}
-                                      onChange={val => handleFilterChange('credito_id_externo', val)}
+                                      availableOptions={cuotasTable.availableOptions.credito_id_externo || []}
+                                      selectedOptions={cuotasTable.filters.credito_id_externo || []}
+                                      onChange={val => cuotasTable.setFilter('credito_id_externo', val)}
                                       title="Filtrar IDs..."
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('nro_cuota', sortConfigCuotas, setSortConfigCuotas)}>Cuota {renderSortIcon(sortConfigCuotas, 'nro_cuota')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.nro_cuota || {}} onChange={r => handleFilterChange('nro_cuota', r)} />
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('nro_cuota')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>Cuota <SortIcon columnKey="nro_cuota" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.nro_cuota || {}} onChange={r => cuotasTable.setFilter('nro_cuota', r)} />
+                                  </div>
                                 </th>
-                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort('fecha_vencimiento', sortConfigCuotas, setSortConfigCuotas)}>Vencimiento {renderSortIcon(sortConfigCuotas, 'fecha_vencimiento')}</div>
-                                  <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                                <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('fecha_vencimiento')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>Vencimiento <SortIcon columnKey="fecha_vencimiento" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
                                     <ExcelDateFilter
-                                      availableDates={availableVencimientosCuotas}
-                                      selectedDates={filterCuotas.fecha_vencimiento || []}
-                                      onChange={dates => handleFilterChange('fecha_vencimiento', dates)}
+                                      availableDates={cuotasTable.availableOptions.fecha_vencimiento || []}
+                                      selectedDates={cuotasTable.filters.fecha_vencimiento || []}
+                                      onChange={dates => cuotasTable.setFilter('fecha_vencimiento', dates)}
                                     />
                                   </div>
                                 </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('capital', sortConfigCuotas, setSortConfigCuotas)}>Capital {renderSortIcon(sortConfigCuotas, 'capital')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.capital || {}} onChange={r => handleFilterChange('capital', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('interes', sortConfigCuotas, setSortConfigCuotas)}>Interés {renderSortIcon(sortConfigCuotas, 'interes')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.interes || {}} onChange={r => handleFilterChange('interes', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('iva', sortConfigCuotas, setSortConfigCuotas)}>IVA {renderSortIcon(sortConfigCuotas, 'iva')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.iva || {}} onChange={r => handleFilterChange('iva', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('total', sortConfigCuotas, setSortConfigCuotas)}>Total {renderSortIcon(sortConfigCuotas, 'total')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.total || {}} onChange={r => handleFilterChange('total', r)} />
-                                </th>
-                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('valor_actual', sortConfigCuotas, setSortConfigCuotas)}>Valor Actual {renderSortIcon(sortConfigCuotas, 'valor_actual')}</div>
-                                  <ExcelNumberRangeFilter selectedRange={filterCuotas.valor_actual || {}} onChange={r => handleFilterChange('valor_actual', r)} />
-                                </th>
-                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                  <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }} onClick={() => handleSort('comprada', sortConfigCuotas, setSortConfigCuotas)}>Comprada {renderSortIcon(sortConfigCuotas, 'comprada')}</div>
-                                  <div onClick={e => { e.stopPropagation(); setShowPreviewCompradaFilter(!showPreviewCompradaFilter); }} style={{ width: '100%', marginTop: '4px', padding: '3px 6px', fontSize: '11px', background: 'rgba(255,255,255,0.1)', border: '1px solid var(--border-color)', borderRadius: '4px', textAlign: 'center', cursor: 'pointer' }}>
-                                    {!(filterCuotas.comprada?.length) ? "Todos" : `${filterCuotas.comprada.length} selec.`}
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('capital')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Capital <SortIcon columnKey="capital" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.capital || {}} onChange={r => cuotasTable.setFilter('capital', r)} />
                                   </div>
-                                  {showPreviewCompradaFilter && (
-                                    <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: '100%', right: 0, zIndex: 100, background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px', minWidth: '80px', textAlign: 'left' }}>
-                                      {['Sí', 'No'].map(est => (
-                                        <label key={est} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 'normal', cursor: 'pointer', margin: 0 }}>
-                                          <input type="checkbox" checked={filterCuotas.comprada?.includes(est) || false} onChange={() => {
-                                            const current = filterCuotas.comprada || [];
-                                            handleFilterChange('comprada', current.includes(est) ? current.filter(x => x !== est) : [...current, est]);
-                                          }} />
-                                          {est}
-                                        </label>
-                                      ))}
-                                    </div>
-                                  )}
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('interes')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Interés <SortIcon columnKey="interes" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.interes || {}} onChange={r => cuotasTable.setFilter('interes', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('iva')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>IVA <SortIcon columnKey="iva" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.iva || {}} onChange={r => cuotasTable.setFilter('iva', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('total')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Total <SortIcon columnKey="total" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.total || {}} onChange={r => cuotasTable.setFilter('total', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('valor_actual')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Valor Actual <SortIcon columnKey="valor_actual" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelNumberRangeFilter selectedRange={cuotasTable.filters.valor_actual || {}} onChange={r => cuotasTable.setFilter('valor_actual', r)} />
+                                  </div>
+                                </th>
+                                <th style={{ textAlign: 'center', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => cuotasTable.toggleSort('comprada')}>
+                                  <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', margin: '0 auto' }}>Comprada <SortIcon columnKey="comprada" sortConfig={cuotasTable.sortConfig} /></div>
+                                  <div onClick={e => e.stopPropagation()}>
+                                    <ExcelListFilter
+                                      availableOptions={cuotasTable.availableOptions.comprada || []}
+                                      selectedOptions={cuotasTable.filters.comprada || []}
+                                      onChange={val => cuotasTable.setFilter('comprada', val)}
+                                      title="Filtrar Comprada..."
+                                    />
+                                  </div>
                                 </th>
                               </tr>
                             )}
@@ -1370,40 +1458,8 @@ const PortfolioOriginationPage = () => {
                 })()}
 
                 {previewTab === 'resumen' && (() => {
-                  let resumenData = previewData.resumen;
-                  if (tipoOperacion === 'VENTA') {
-                    const activeCuotas = previewData.cuotas.filter(c => c.incluida && !creditosExcluidos.includes(c.credito_id));
-                    const grouped = {};
-                    activeCuotas.forEach(c => {
-                      const mes = c.fecha_vencimiento ? c.fecha_vencimiento.substring(0, 7) : 'Sin Fecha';
-                      if (!grouped[mes]) grouped[mes] = { fecha_vencimiento: mes, cantidad: 0, capital: 0, interes: 0, iva: 0, total_cuota: 0, valor_actual: 0 };
-                      grouped[mes].cantidad++;
-                      grouped[mes].capital += (c.capital || 0);
-                      grouped[mes].interes += (c.interes || 0);
-                      grouped[mes].iva += (c.iva || 0);
-                      grouped[mes].total_cuota += (c.total_cuota || 0);
-                      grouped[mes].valor_actual += (c.valor_actual || 0);
-                    });
-                    resumenData = Object.values(grouped).sort((a, b) => a.fecha_vencimiento.localeCompare(b.fecha_vencimiento));
-                  }
-
-                  const filtered = resumenData.filter(c => {
-                    return Object.keys(filterResumen).every(key => {
-                      const filterVal = filterResumen[key];
-                      if (filterVal === undefined || filterVal === null || filterVal === '' || (Array.isArray(filterVal) && filterVal.length === 0)) return true;
-                      if (typeof filterVal === 'object' && !Array.isArray(filterVal) && ('min' in filterVal || 'max' in filterVal)) {
-                        const val = Number(c[key] || 0);
-                        if (filterVal.min !== undefined && filterVal.min !== null && filterVal.min !== '' && val < Number(filterVal.min)) return false;
-                        if (filterVal.max !== undefined && filterVal.max !== null && filterVal.max !== '' && val > Number(filterVal.max)) return false;
-                        return true;
-                      }
-                      if (Array.isArray(filterVal)) {
-                        return filterVal.includes(String(c[key] || ''));
-                      }
-                      return String(c[key] || '').toLowerCase().includes(String(filterVal).toLowerCase());
-                    });
-                  });
-                  const sortedResumen = sortData(filtered, sortConfigResumen);
+                  const sortedResumen = resumenTable.sortedData;
+                  const filtered = resumenTable.filteredData;
                   const totalCuotas = filtered.reduce((acc, r) => acc + (tipoOperacion === 'VENTA' ? r.cantidad : r.cantidad_cuotas) || 0, 0);
                   const totalCap = filtered.reduce((acc, r) => acc + (tipoOperacion === 'VENTA' ? r.capital : r.capital_total) || 0, 0);
                   const totalInt = filtered.reduce((acc, r) => acc + (tipoOperacion === 'VENTA' ? r.interes : r.interes_total) || 0, 0);
@@ -1411,63 +1467,75 @@ const PortfolioOriginationPage = () => {
                   const totalTot = filtered.reduce((acc, r) => acc + (tipoOperacion === 'VENTA' ? r.total_cuota : r.monto_total) || 0, 0);
                   const totalVa = filtered.reduce((acc, r) => acc + (r.valor_actual || 0), 0);
 
-                  const handleFilterChange = (key, value) => {
-                    setFilterResumen(prev => ({ ...prev, [key]: value }));
-                  };
+                  const mesKey = tipoOperacion === 'VENTA' ? 'fecha_vencimiento' : 'mes';
+                  const cantKey = tipoOperacion === 'VENTA' ? 'cantidad' : 'cantidad_cuotas';
+                  const capKey = tipoOperacion === 'VENTA' ? 'capital' : 'capital_total';
+                  const intKey = tipoOperacion === 'VENTA' ? 'interes' : 'interes_total';
+                  const ivaKey = tipoOperacion === 'VENTA' ? 'iva' : 'iva_total';
+                  const totKey = tipoOperacion === 'VENTA' ? 'total_cuota' : 'monto_total';
 
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '8px', flexShrink: 0 }}>
-                        <button
-                          className="btn-secondary"
-                          onClick={() => setFilterResumen({})}
-                          title="Limpiar todos los filtros"
-                          style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '32px', padding: '0 12px', fontSize: '12px' }}
-                        >
-                          <FilterX size={14} /> Limpiar Filtros
-                        </button>
-                        <ExportExcelButton data={resumenData} filteredData={filtered} filename="preview_vencimientos" columns={tipoOperacion === 'VENTA' ? COLUMNS_PREVIEW_RESUMEN_VENTA : COLUMNS_PREVIEW_RESUMEN_COMPRA} />
+                        <ClearFiltersButton
+                          activeCount={resumenTable.activeFilterCount}
+                          onClear={resumenTable.clearAllFilters}
+                          style={{ height: '32px', padding: '0 12px', fontSize: '12px' }}
+                        />
+                        <ExportExcelButton data={resumenData} filteredData={sortedResumen} filename="preview_vencimientos" columns={tipoOperacion === 'VENTA' ? COLUMNS_PREVIEW_RESUMEN_VENTA : COLUMNS_PREVIEW_RESUMEN_COMPRA} />
                         <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginLeft: 'auto' }}>
-                          Mostrando {filtered.length} de {resumenData.length} períodos de vencimiento
+                          Mostrando {sortedResumen.length} de {resumenData.length} períodos de vencimiento
                         </span>
                       </div>
                       <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', overflow: 'auto', flex: 1, minHeight: 0 }}>
                         <table className="data-table compact" style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0 }}>
                           <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--bg-panel)', boxShadow: '0 2px 4px rgba(0,0,0,0.3)' }}>
                             <tr>
-                              <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content' }} onClick={() => handleSort(tipoOperacion === 'VENTA' ? 'fecha_vencimiento' : 'mes', sortConfigResumen, setSortConfigResumen)}>{tipoOperacion === 'VENTA' ? 'Mes Vto.' : 'Mes'} {renderSortIcon(sortConfigResumen, tipoOperacion === 'VENTA' ? 'fecha_vencimiento' : 'mes')}</div>
-                                <div style={{ marginTop: '4px' }} onClick={e => e.stopPropagation()}>
+                              <th style={{ textAlign: 'left', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => resumenTable.toggleSort(mesKey)}>
+                                <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content' }}>{tipoOperacion === 'VENTA' ? 'Mes Vto.' : 'Mes'} <SortIcon columnKey={mesKey} sortConfig={resumenTable.sortConfig} /></div>
+                                <div onClick={e => e.stopPropagation()}>
                                   <ExcelDateFilter
-                                    availableDates={availableMesesResumen}
-                                    selectedDates={tipoOperacion === 'VENTA' ? (filterResumen.fecha_vencimiento || []) : (filterResumen.mes || [])}
-                                    onChange={dates => handleFilterChange(tipoOperacion === 'VENTA' ? 'fecha_vencimiento' : 'mes', dates)}
+                                    availableDates={resumenTable.availableOptions[mesKey] || []}
+                                    selectedDates={resumenTable.filters[mesKey] || []}
+                                    onChange={dates => resumenTable.setFilter(mesKey, dates)}
                                   />
                                 </div>
                               </th>
-                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort(tipoOperacion === 'VENTA' ? 'cantidad' : 'cantidad_cuotas', sortConfigResumen, setSortConfigResumen)}>Cuotas {renderSortIcon(sortConfigResumen, tipoOperacion === 'VENTA' ? 'cantidad' : 'cantidad_cuotas')}</div>
-                                <ExcelNumberRangeFilter selectedRange={tipoOperacion === 'VENTA' ? (filterResumen.cantidad || {}) : (filterResumen.cantidad_cuotas || {})} onChange={r => handleFilterChange(tipoOperacion === 'VENTA' ? 'cantidad' : 'cantidad_cuotas', r)} />
+                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => resumenTable.toggleSort(cantKey)}>
+                                <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Cuotas <SortIcon columnKey={cantKey} sortConfig={resumenTable.sortConfig} /></div>
+                                <div onClick={e => e.stopPropagation()}>
+                                  <ExcelNumberRangeFilter selectedRange={resumenTable.filters[cantKey] || {}} onChange={r => resumenTable.setFilter(cantKey, r)} />
+                                </div>
                               </th>
-                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort(tipoOperacion === 'VENTA' ? 'capital' : 'capital_total', sortConfigResumen, setSortConfigResumen)}>Capital Total {renderSortIcon(sortConfigResumen, tipoOperacion === 'VENTA' ? 'capital' : 'capital_total')}</div>
-                                <ExcelNumberRangeFilter selectedRange={tipoOperacion === 'VENTA' ? (filterResumen.capital || {}) : (filterResumen.capital_total || {})} onChange={r => handleFilterChange(tipoOperacion === 'VENTA' ? 'capital' : 'capital_total', r)} />
+                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => resumenTable.toggleSort(capKey)}>
+                                <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Capital Total <SortIcon columnKey={capKey} sortConfig={resumenTable.sortConfig} /></div>
+                                <div onClick={e => e.stopPropagation()}>
+                                  <ExcelNumberRangeFilter selectedRange={resumenTable.filters[capKey] || {}} onChange={r => resumenTable.setFilter(capKey, r)} />
+                                </div>
                               </th>
-                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort(tipoOperacion === 'VENTA' ? 'interes' : 'interes_total', sortConfigResumen, setSortConfigResumen)}>Interés Total {renderSortIcon(sortConfigResumen, tipoOperacion === 'VENTA' ? 'interes' : 'interes_total')}</div>
-                                <ExcelNumberRangeFilter selectedRange={tipoOperacion === 'VENTA' ? (filterResumen.interes || {}) : (filterResumen.interes_total || {})} onChange={r => handleFilterChange(tipoOperacion === 'VENTA' ? 'interes' : 'interes_total', r)} />
+                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => resumenTable.toggleSort(intKey)}>
+                                <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Interés Total <SortIcon columnKey={intKey} sortConfig={resumenTable.sortConfig} /></div>
+                                <div onClick={e => e.stopPropagation()}>
+                                  <ExcelNumberRangeFilter selectedRange={resumenTable.filters[intKey] || {}} onChange={r => resumenTable.setFilter(intKey, r)} />
+                                </div>
                               </th>
-                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort(tipoOperacion === 'VENTA' ? 'iva' : 'iva_total', sortConfigResumen, setSortConfigResumen)}>IVA Total {renderSortIcon(sortConfigResumen, tipoOperacion === 'VENTA' ? 'iva' : 'iva_total')}</div>
-                                <ExcelNumberRangeFilter selectedRange={tipoOperacion === 'VENTA' ? (filterResumen.iva || {}) : (filterResumen.iva_total || {})} onChange={r => handleFilterChange(tipoOperacion === 'VENTA' ? 'iva' : 'iva_total', r)} />
+                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => resumenTable.toggleSort(ivaKey)}>
+                                <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>IVA Total <SortIcon columnKey={ivaKey} sortConfig={resumenTable.sortConfig} /></div>
+                                <div onClick={e => e.stopPropagation()}>
+                                  <ExcelNumberRangeFilter selectedRange={resumenTable.filters[ivaKey] || {}} onChange={r => resumenTable.setFilter(ivaKey, r)} />
+                                </div>
                               </th>
-                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort(tipoOperacion === 'VENTA' ? 'total_cuota' : 'monto_total', sortConfigResumen, setSortConfigResumen)}>Monto Total {renderSortIcon(sortConfigResumen, tipoOperacion === 'VENTA' ? 'total_cuota' : 'monto_total')}</div>
-                                <ExcelNumberRangeFilter selectedRange={tipoOperacion === 'VENTA' ? (filterResumen.total_cuota || {}) : (filterResumen.monto_total || {})} onChange={r => handleFilterChange(tipoOperacion === 'VENTA' ? 'total_cuota' : 'monto_total', r)} />
+                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => resumenTable.toggleSort(totKey)}>
+                                <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Monto Total <SortIcon columnKey={totKey} sortConfig={resumenTable.sortConfig} /></div>
+                                <div onClick={e => e.stopPropagation()}>
+                                  <ExcelNumberRangeFilter selectedRange={resumenTable.filters[totKey] || {}} onChange={r => resumenTable.setFilter(totKey, r)} />
+                                </div>
                               </th>
-                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                                <div style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }} onClick={() => handleSort('valor_actual', sortConfigResumen, setSortConfigResumen)}>Valor Actual {renderSortIcon(sortConfigResumen, 'valor_actual')}</div>
-                                <ExcelNumberRangeFilter selectedRange={filterResumen.valor_actual || {}} onChange={r => handleFilterChange('valor_actual', r)} />
+                              <th style={{ textAlign: 'right', padding: '8px 10px', verticalAlign: 'top', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }} onClick={() => resumenTable.toggleSort('valor_actual')}>
+                                <div style={{ display: 'flex', alignItems: 'center', width: 'fit-content', marginLeft: 'auto' }}>Valor Actual <SortIcon columnKey="valor_actual" sortConfig={resumenTable.sortConfig} /></div>
+                                <div onClick={e => e.stopPropagation()}>
+                                  <ExcelNumberRangeFilter selectedRange={resumenTable.filters.valor_actual || {}} onChange={r => resumenTable.setFilter('valor_actual', r)} />
+                                </div>
                               </th>
                             </tr>
                           </thead>

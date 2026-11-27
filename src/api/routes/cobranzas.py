@@ -2,7 +2,7 @@ from typing import Optional, List
 from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Form, UploadFile, File, Request
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import desc
+from sqlalchemy import desc, asc, or_, func, cast, String, false
 
 from src.database import get_db
 from src.logic.creditos.collections import CollectionManager
@@ -720,14 +720,24 @@ def delete_proceso(proceso_id: int, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error eliminando el proceso: {str(e)}")
 
-@router.get("/cobranzas")
-def get_cobranzas(
-    skip: int = 0,
-    limit: int = 50,
+EMPTY_FILTER_VALUE = "__EMPTY__"
+
+
+def _parse_csv_tokens(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
+def _apply_cobranza_filters(
+    query,
+    *,
+    exclude: Optional[str] = None,
     proceso_id: Optional[str] = None,
     cuil: Optional[str] = None,
     credito_id: Optional[str] = None,
     id_cobranza: Optional[str] = None,
+    cuota_nro: Optional[str] = None,
     tipo: Optional[str] = None,
     capital_min: Optional[float] = None,
     capital_max: Optional[float] = None,
@@ -739,124 +749,347 @@ def get_cobranzas(
     total_max: Optional[float] = None,
     vto_dates: Optional[str] = None,
     pago_dates: Optional[str] = None,
-    db: Session = Depends(get_db)
 ):
-    from src.database.models.creditos.cobranzas import Cobranza
+    from src.database.models.creditos.cobranzas import Cobranza, TipoCobranzaEnum
     from src.database.models import Cuota, Credito
-    
-    base_query = db.query(Cobranza).options(joinedload(Cobranza.cuota).joinedload(Cuota.credito))
-    
-    if proceso_id:
-        base_query = base_query.filter(Cobranza.proceso_id == int(proceso_id))
-    if id_cobranza:
-        base_query = base_query.filter(Cobranza.id == int(id_cobranza))
-    has_cuota_filters = bool(cuil or credito_id or vto_dates)
-    if has_cuota_filters:
-        base_query = base_query.outerjoin(Cuota)
-        if credito_id:
-            credito_id_list = [int(c.strip()) for c in credito_id.split(",") if c.strip().isdigit()]
-            if credito_id_list:
-                base_query = base_query.filter(Cuota.credito_id.in_(credito_id_list))
-        if cuil:
-            base_query = base_query.outerjoin(Credito, Cuota.credito_id == Credito.id).filter(Credito.cliente_cuil.like(f"%{cuil}%"))
-            
-    distinct_tipos = base_query.with_entities(Cobranza.tipo_cobranza).distinct().all()
-    available_tipos = [t[0].value if hasattr(t[0], 'value') else str(t[0]) for t in distinct_tipos]
 
-    vto_query = base_query
-    if not has_cuota_filters:
-        vto_query = vto_query.outerjoin(Cuota)
-    distinct_vto = vto_query.with_entities(Cuota.fecha_vencimiento).filter(Cuota.fecha_vencimiento != None).distinct().all()
-    available_vto_dates = [d[0].strftime("%Y-%m-%d") for d in distinct_vto if d[0]]
+    if exclude != "proceso_id" and proceso_id and proceso_id.strip():
+        tokens = _parse_csv_tokens(proceso_id)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            proc_ints = []
+            for tok in tokens:
+                if tok == EMPTY_FILTER_VALUE:
+                    continue
+                try:
+                    proc_ints.append(int(tok))
+                except ValueError:
+                    pass
+            conds = []
+            if has_empty:
+                conds.append(Cobranza.proceso_id.is_(None))
+            if proc_ints:
+                conds.append(Cobranza.proceso_id.in_(proc_ints))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
 
-    distinct_pago = base_query.with_entities(Cobranza.fecha).filter(Cobranza.fecha != None).distinct().all()
-    available_pago_dates = [d[0].strftime("%Y-%m-%d") for d in distinct_pago if d[0]]
-
-    query = base_query
-    if tipo:
-        tipo_list = [t.strip() for t in tipo.split(",")]
-        query = query.filter(Cobranza.tipo_cobranza.in_(tipo_list))
-
-    if vto_dates:
-        from datetime import datetime
-        vto_list_str = [d.strip() for d in vto_dates.split(",")]
-        vto_list_date = []
-        for d_str in vto_list_str:
+    if exclude != "id_cobranza" and id_cobranza and id_cobranza.strip():
+        raw_id = id_cobranza.strip()
+        if raw_id == EMPTY_FILTER_VALUE:
+            query = query.filter(Cobranza.id.is_(None))
+        else:
             try:
-                vto_list_date.append(datetime.strptime(d_str, "%Y-%m-%d").date())
+                query = query.filter(Cobranza.id == int(raw_id))
             except ValueError:
-                pass
-        if vto_list_date:
-            query = query.filter(Cuota.fecha_vencimiento.in_(vto_list_date))
+                query = query.filter(false())
 
-    if pago_dates:
-        from datetime import datetime
-        pago_list_str = [d.strip() for d in pago_dates.split(",")]
-        pago_list_date = []
-        for d_str in pago_list_str:
-            try:
-                pago_list_date.append(datetime.strptime(d_str, "%Y-%m-%d").date())
-            except ValueError:
-                pass
-        if pago_list_date:
-            query = query.filter(Cobranza.fecha.in_(pago_list_date))
+    if exclude != "cuil" and cuil and cuil.strip():
+        raw_cuil = cuil.strip()
+        if raw_cuil == EMPTY_FILTER_VALUE:
+            query = query.filter(or_(Credito.cliente_cuil.is_(None), func.trim(Credito.cliente_cuil) == ""))
+        else:
+            query = query.filter(Credito.cliente_cuil.ilike(f"%{raw_cuil}%"))
+
+    if exclude != "credito_id" and credito_id and credito_id.strip():
+        tokens = _parse_csv_tokens(credito_id)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            cred_ints = []
+            for tok in tokens:
+                if tok == EMPTY_FILTER_VALUE:
+                    continue
+                try:
+                    cred_ints.append(int(tok))
+                except ValueError:
+                    pass
+            conds = []
+            if has_empty:
+                conds.append(Cuota.credito_id.is_(None))
+            if cred_ints:
+                conds.append(Cuota.credito_id.in_(cred_ints))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
+
+    if exclude != "cuota_nro" and cuota_nro and cuota_nro.strip():
+        tokens = _parse_csv_tokens(cuota_nro)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            cuota_ints = []
+            for tok in tokens:
+                if tok == EMPTY_FILTER_VALUE:
+                    continue
+                try:
+                    cuota_ints.append(int(tok))
+                except ValueError:
+                    pass
+            conds = []
+            if has_empty:
+                conds.append(Cuota.nro_cuota.is_(None))
+            if cuota_ints:
+                conds.append(Cuota.nro_cuota.in_(cuota_ints))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
+
+    if exclude != "tipo" and tipo and tipo.strip():
+        tokens = _parse_csv_tokens(tipo)
+        if tokens:
+            tipo_enum_map = {e.value: e for e in TipoCobranzaEnum}
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            enum_vals = [tipo_enum_map[tok] for tok in tokens if tok in tipo_enum_map]
+            conds = []
+            if has_empty:
+                conds.append(Cobranza.tipo_cobranza.is_(None))
+            if enum_vals:
+                conds.append(Cobranza.tipo_cobranza.in_(enum_vals))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
+
+    if exclude != "vto_dates" and vto_dates and vto_dates.strip():
+        tokens = _parse_csv_tokens(vto_dates)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            parsed_dates = []
+            for tok in tokens:
+                if tok == EMPTY_FILTER_VALUE:
+                    continue
+                try:
+                    parsed_dates.append(datetime.strptime(tok, "%Y-%m-%d").date())
+                except ValueError:
+                    pass
+            conds = []
+            if has_empty:
+                conds.append(Cuota.fecha_vencimiento.is_(None))
+            if parsed_dates:
+                conds.append(Cuota.fecha_vencimiento.in_(parsed_dates))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
+
+    if exclude != "pago_dates" and pago_dates and pago_dates.strip():
+        tokens = _parse_csv_tokens(pago_dates)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            parsed_dates = []
+            for tok in tokens:
+                if tok == EMPTY_FILTER_VALUE:
+                    continue
+                try:
+                    parsed_dates.append(datetime.strptime(tok, "%Y-%m-%d").date())
+                except ValueError:
+                    pass
+            conds = []
+            if has_empty:
+                conds.append(Cobranza.fecha.is_(None))
+            if parsed_dates:
+                conds.append(Cobranza.fecha.in_(parsed_dates))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
 
     if capital_min is not None:
         query = query.filter(Cobranza.capital >= capital_min)
     if capital_max is not None:
         query = query.filter(Cobranza.capital <= capital_max)
-        
+
     if interes_min is not None:
         query = query.filter(Cobranza.interes >= interes_min)
     if interes_max is not None:
         query = query.filter(Cobranza.interes <= interes_max)
-        
+
     if iva_min is not None:
         query = query.filter(Cobranza.iva >= iva_min)
     if iva_max is not None:
         query = query.filter(Cobranza.iva <= iva_max)
-        
+
     if total_min is not None or total_max is not None:
         total_expr = Cobranza.capital + Cobranza.interes + Cobranza.iva
         if total_min is not None:
             query = query.filter(total_expr >= total_min)
         if total_max is not None:
             query = query.filter(total_expr <= total_max)
-            
-    from sqlalchemy import func
-    
-    total = query.count()
-    
+
+    return query
+
+
+@router.get("/cobranzas")
+def get_cobranzas(
+    skip: int = 0,
+    limit: int = 50,
+    proceso_id: Optional[str] = None,
+    cuil: Optional[str] = None,
+    credito_id: Optional[str] = None,
+    id_cobranza: Optional[str] = None,
+    cuota_nro: Optional[str] = None,
+    tipo: Optional[str] = None,
+    capital_min: Optional[float] = None,
+    capital_max: Optional[float] = None,
+    interes_min: Optional[float] = None,
+    interes_max: Optional[float] = None,
+    iva_min: Optional[float] = None,
+    iva_max: Optional[float] = None,
+    total_min: Optional[float] = None,
+    total_max: Optional[float] = None,
+    vto_dates: Optional[str] = None,
+    pago_dates: Optional[str] = None,
+    sort_by: Optional[str] = None,
+    sort_dir: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    from src.database.models.creditos.cobranzas import Cobranza
+    from src.database.models import Cuota, Credito
+
+    def _joined_query():
+        return (
+            db.query(Cobranza)
+            .outerjoin(Cuota, Cobranza.cuota_id == Cuota.id)
+            .outerjoin(Credito, Cuota.credito_id == Credito.id)
+        )
+
+    filter_kwargs = dict(
+        proceso_id=proceso_id,
+        cuil=cuil,
+        credito_id=credito_id,
+        id_cobranza=id_cobranza,
+        cuota_nro=cuota_nro,
+        tipo=tipo,
+        capital_min=capital_min,
+        capital_max=capital_max,
+        interes_min=interes_min,
+        interes_max=interes_max,
+        iva_min=iva_min,
+        iva_max=iva_max,
+        total_min=total_min,
+        total_max=total_max,
+        vto_dates=vto_dates,
+        pago_dates=pago_dates,
+    )
+
+    # Cascading available options (each computed with all active filters except its own)
+    distinct_tipos = [
+        r[0]
+        for r in _apply_cobranza_filters(_joined_query(), exclude="tipo", **filter_kwargs)
+        .with_entities(Cobranza.tipo_cobranza)
+        .distinct()
+        .all()
+    ]
+    has_empty_tipo = any(t is None for t in distinct_tipos)
+    available_tipos = ([EMPTY_FILTER_VALUE] if has_empty_tipo else []) + sorted(
+        {t.value if hasattr(t, "value") else str(t) for t in distinct_tipos if t is not None}
+    )
+
+    distinct_vto = [
+        r[0]
+        for r in _apply_cobranza_filters(_joined_query(), exclude="vto_dates", **filter_kwargs)
+        .with_entities(Cuota.fecha_vencimiento)
+        .distinct()
+        .all()
+    ]
+    has_empty_vto = any(d is None for d in distinct_vto)
+    available_vto_dates = ([EMPTY_FILTER_VALUE] if has_empty_vto else []) + sorted(
+        {d.strftime("%Y-%m-%d") for d in distinct_vto if d is not None}
+    )
+
+    distinct_pago = [
+        r[0]
+        for r in _apply_cobranza_filters(_joined_query(), exclude="pago_dates", **filter_kwargs)
+        .with_entities(Cobranza.fecha)
+        .distinct()
+        .all()
+    ]
+    has_empty_pago = any(d is None for d in distinct_pago)
+    available_pago_dates = ([EMPTY_FILTER_VALUE] if has_empty_pago else []) + sorted(
+        {d.strftime("%Y-%m-%d") for d in distinct_pago if d is not None}
+    )
+
+    distinct_creditos = [
+        r[0]
+        for r in _apply_cobranza_filters(_joined_query(), exclude="credito_id", **filter_kwargs)
+        .with_entities(Cuota.credito_id)
+        .distinct()
+        .all()
+    ]
+    has_empty_cred = any(c is None for c in distinct_creditos)
+    available_credito_ids = ([EMPTY_FILTER_VALUE] if has_empty_cred else []) + [
+        str(c) for c in sorted({int(c) for c in distinct_creditos if c is not None})
+    ]
+
+    distinct_procesos = [
+        r[0]
+        for r in _apply_cobranza_filters(_joined_query(), exclude="proceso_id", **filter_kwargs)
+        .with_entities(Cobranza.proceso_id)
+        .distinct()
+        .all()
+    ]
+    has_empty_proc = any(p is None for p in distinct_procesos)
+    available_proceso_ids = ([EMPTY_FILTER_VALUE] if has_empty_proc else []) + [
+        str(p) for p in sorted({int(p) for p in distinct_procesos if p is not None})
+    ]
+
+    query = _apply_cobranza_filters(_joined_query(), exclude=None, **filter_kwargs)
+
+    total = query.with_entities(func.count(Cobranza.id)).scalar() or 0
+
     agg_query = query.with_entities(
         func.sum(Cobranza.capital).label("total_capital"),
         func.sum(Cobranza.interes).label("total_interes"),
         func.sum(Cobranza.iva).label("total_iva"),
         func.sum(Cobranza.capital + Cobranza.interes + Cobranza.iva).label("total_general")
     ).first()
-    
+
     global_totals = {
-        "capital": float(agg_query.total_capital or 0),
-        "interes": float(agg_query.total_interes or 0),
-        "iva": float(agg_query.total_iva or 0),
-        "total": float(agg_query.total_general or 0)
+        "capital": float(agg_query.total_capital or 0) if agg_query else 0.0,
+        "interes": float(agg_query.total_interes or 0) if agg_query else 0.0,
+        "iva": float(agg_query.total_iva or 0) if agg_query else 0.0,
+        "total": float(agg_query.total_general or 0) if agg_query else 0.0,
     }
 
-    cobranzas = query.order_by(desc(Cobranza.fecha)).offset(skip).limit(limit).all()
-    
+    sort_map = {
+        "id": Cobranza.id,
+        "ID": Cobranza.id,
+        "proceso_id": Cobranza.proceso_id,
+        "Proceso ID": Cobranza.proceso_id,
+        "cuil": Credito.cliente_cuil,
+        "cliente_cuil": Credito.cliente_cuil,
+        "Cliente CUIL": Credito.cliente_cuil,
+        "credito_id": Cuota.credito_id,
+        "Credito ID": Cuota.credito_id,
+        "cuota_nro": Cuota.nro_cuota,
+        "Cuota Nro": Cuota.nro_cuota,
+        "fecha_vencimiento": Cuota.fecha_vencimiento,
+        "Fecha Vencimiento": Cuota.fecha_vencimiento,
+        "tipo": cast(Cobranza.tipo_cobranza, String),
+        "Tipo": cast(Cobranza.tipo_cobranza, String),
+        "capital": Cobranza.capital,
+        "Capital": Cobranza.capital,
+        "interes": Cobranza.interes,
+        "Interes": Cobranza.interes,
+        "iva": Cobranza.iva,
+        "IVA": Cobranza.iva,
+        "total": (Cobranza.capital + Cobranza.interes + Cobranza.iva),
+        "Total": (Cobranza.capital + Cobranza.interes + Cobranza.iva),
+        "fecha": Cobranza.fecha,
+        "fecha_emision": Cobranza.fecha,
+        "Fecha Emision": Cobranza.fecha,
+    }
+
+    items_query = query.options(joinedload(Cobranza.cuota).joinedload(Cuota.credito))
+    sort_col = sort_map.get(sort_by) if sort_by else None
+    if sort_col is not None:
+        if (sort_dir or "").lower() == "desc":
+            items_query = items_query.order_by(sort_col.desc().nullslast(), desc(Cobranza.id))
+        else:
+            items_query = items_query.order_by(sort_col.asc().nullslast(), asc(Cobranza.id))
+    else:
+        items_query = items_query.order_by(desc(Cobranza.fecha), desc(Cobranza.id))
+
+    cobranzas = items_query.offset(skip).limit(limit).all()
+
     result = []
     for c in cobranzas:
-        cuota_nro = str(c.cuota.nro_cuota) if c.cuota else "-"
+        cuota_nro_str = str(c.cuota.nro_cuota) if c.cuota else "-"
         cuota_vto = c.cuota.fecha_vencimiento.strftime("%Y-%m-%d") if c.cuota and c.cuota.fecha_vencimiento else "-"
         credito_id_str = str(c.cuota.credito_id) if c.cuota else "-"
         cliente_cuil_str = c.cuota.credito.cliente_cuil if c.cuota and c.cuota.credito else "-"
-        
+
         result.append({
             "ID": c.id,
             "Proceso ID": str(c.proceso_id) if c.proceso_id else "-",
             "Fecha Emision": c.fecha.strftime("%Y-%m-%d") if c.fecha else "-",
             "Credito ID": credito_id_str,
             "Cliente CUIL": cliente_cuil_str,
-            "Cuota Nro": cuota_nro,
+            "Cuota Nro": cuota_nro_str,
             "Fecha Vencimiento": cuota_vto,
             "Tipo": c.tipo_cobranza.value if hasattr(c.tipo_cobranza, 'value') else str(c.tipo_cobranza),
             "Capital": float(c.capital),
@@ -870,6 +1103,8 @@ def get_cobranzas(
         "available_tipos": available_tipos,
         "available_vto_dates": available_vto_dates,
         "available_pago_dates": available_pago_dates,
+        "available_credito_ids": available_credito_ids,
+        "available_proceso_ids": available_proceso_ids,
         "global_totals": global_totals
     }
 

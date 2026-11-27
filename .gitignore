@@ -253,3 +253,8 @@ scratch/
 *.run.xml
 
 /prompts
+
+# Node / E2E
+node_modules/
+test-results/
+playwright-report/

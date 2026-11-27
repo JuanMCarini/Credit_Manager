@@ -1,5 +1,4 @@
 import { useState, useMemo } from 'react';
-import { FilterX } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
@@ -8,7 +7,9 @@ import ClientCCModal from '../components/ClientCCModal';
 import ClientViewModal from '../components/ClientViewModal';
 import ExportExcelButton from '../components/ExportExcelButton';
 import ExcelListFilter from '../components/ExcelListFilter';
-import { CreditCard, Eye, Edit, Trash2 } from 'lucide-react';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import { useAuthStore } from '../store/useAuthStore';
 
 const ClientListPage = () => {
@@ -16,10 +17,6 @@ const ClientListPage = () => {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
   const isAuditor = user?.rol === 'Auditor / Solo Lectura';
-
-  const [filter, setFilter] = useState({ CUIL: [], Documento: [], Apellido: [], Nombre: [], Estado: [], Mail: [], Teléfono: [] });
-  
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
 
   const [editCuil, setEditCuil] = useState(null);
   const [ccCuil, setCcCuil] = useState(null);
@@ -49,6 +46,31 @@ const ClientListPage = () => {
   const clients = useMemo(() => data?.items || [], [data]);
   const totalItems = data?.total || 0;
 
+  const columns = useMemo(() => [
+    { key: 'CUIL', type: 'text' },
+    { key: 'Documento', type: 'text' },
+    { key: 'Apellido', type: 'text' },
+    { key: 'Nombre', type: 'text' },
+    { key: 'Estado', type: 'list' },
+    { key: 'Mail', type: 'text' },
+    { key: 'Teléfono', type: 'text' },
+  ], []);
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(clients, columns, {
+    sortCycle: 'tri-state',
+    treatDashAsEmpty: true,
+  });
+
   const handleDelete = async (cuil) => {
     if (!window.confirm(`¿Está seguro que desea eliminar al cliente con CUIL ${cuil}?`)) return;
     try {
@@ -58,69 +80,6 @@ const ClientListPage = () => {
     } catch (error) {
       alert("Error eliminando cliente: " + error.message);
     }
-  };
-
-  const handleSort = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') {
-      direction = 'desc';
-    }
-    setSortConfig({ key, direction });
-  };
-
-  const filteredAndSortedClients = useMemo(() => {
-    let result = [...clients];
-
-    // Filtros locales
-    if (filter.CUIL && filter.CUIL.length > 0) {
-      result = result.filter(c => filter.CUIL.includes(c.CUIL));
-    }
-    if (filter.Documento && filter.Documento.length > 0) {
-      result = result.filter(c => filter.Documento.includes(c.Documento));
-    }
-    if (filter.Apellido && filter.Apellido.length > 0) {
-      result = result.filter(c => filter.Apellido.includes(c.Apellido));
-    }
-    if (filter.Nombre && filter.Nombre.length > 0) {
-      result = result.filter(c => filter.Nombre.includes(c.Nombre));
-    }
-    if (filter.Estado && filter.Estado.length > 0) {
-      result = result.filter(c => filter.Estado.includes(c.Estado));
-    }
-    if (filter.Mail && filter.Mail.length > 0) {
-      result = result.filter(c => filter.Mail.includes(c.Mail));
-    }
-    if (filter.Teléfono && filter.Teléfono.length > 0) {
-      result = result.filter(c => filter.Teléfono.includes(c["Teléfono"]));
-    }
-
-    // Sort
-    if (sortConfig.key) {
-      result.sort((a, b) => {
-        let valA = a[sortConfig.key] || '';
-        let valB = b[sortConfig.key] || '';
-        if (typeof valA === 'string') valA = valA.toLowerCase();
-        if (typeof valB === 'string') valB = valB.toLowerCase();
-        
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-    return result;
-  }, [clients, filter, sortConfig]);
-
-  const AVAILABLE_CUIL = useMemo(() => [...new Set(clients.map(c => c.CUIL).filter(Boolean))].sort(), [clients]);
-  const AVAILABLE_DOCUMENTO = useMemo(() => [...new Set(clients.map(c => c.Documento).filter(Boolean))].sort(), [clients]);
-  const AVAILABLE_APELLIDO = useMemo(() => [...new Set(clients.map(c => c.Apellido).filter(Boolean))].sort(), [clients]);
-  const AVAILABLE_NOMBRE = useMemo(() => [...new Set(clients.map(c => c.Nombre).filter(Boolean))].sort(), [clients]);
-  const AVAILABLE_ESTADO = useMemo(() => [...new Set(clients.map(c => c.Estado).filter(Boolean))].sort(), [clients]);
-  const AVAILABLE_MAIL = useMemo(() => [...new Set(clients.map(c => c.Mail).filter(Boolean))].sort(), [clients]);
-  const AVAILABLE_TELEFONO = useMemo(() => [...new Set(clients.map(c => c["Teléfono"]).filter(Boolean))].sort(), [clients]);
-
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.3, marginLeft: '5px' }}>↕</span>;
-    return <span style={{ marginLeft: '5px' }}>{sortConfig.direction === 'asc' ? '↑' : '↓'}</span>;
   };
 
   return (
@@ -134,17 +93,10 @@ const ClientListPage = () => {
           <button className="btn-primary" onClick={() => queryClient.invalidateQueries({ queryKey: ['clientes'] })} disabled={loading || isFetching} style={{ width: 'auto' }}>
             {(loading || isFetching) ? "Actualizando..." : "Actualizar Datos"}
           </button>
-          <button 
-            className="btn-secondary" 
-            onClick={() => setFilter({ CUIL: [], Documento: [], Apellido: [], Nombre: [], Estado: [], Mail: [], Teléfono: [] })}
-            title="Limpiar todos los filtros"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '100%', padding: '0 12px' }}
-          >
-            <FilterX size={16} /> Limpiar Filtros
-          </button>
+          <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} style={{ height: '100%', padding: '0 12px' }} />
           <ExportExcelButton 
             data={clients} 
-            filteredData={filteredAndSortedClients} 
+            filteredData={sortedData} 
             filename="clientes_export" 
           />
         </div>
@@ -163,95 +115,101 @@ const ClientListPage = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th onClick={() => handleSort('CUIL')} style={{ cursor: 'pointer', minWidth: '130px' }}>
-                  CUIL <SortIcon columnKey="CUIL" />
-                  <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                    <ExcelListFilter 
-                      availableOptions={AVAILABLE_CUIL} 
-                      selectedOptions={filter.CUIL} 
-                      onChange={val => setFilter({ ...filter, CUIL: val })} 
+                <th onClick={() => toggleSort('CUIL')} style={{ cursor: 'pointer', minWidth: '130px', verticalAlign: 'top' }}>
+                  CUIL <SortIcon columnKey="CUIL" sortConfig={sortConfig} />
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter 
+                      value={filters.CUIL || ''} 
+                      onChange={val => setFilter('CUIL', val)} 
+                      placeholder="Filtrar..." 
                       title="Filtrar CUIL..." 
+                      hasEmpty={Boolean(hasEmptyOptions.CUIL)} 
                     />
                   </div>
                 </th>
-                <th onClick={() => handleSort('Documento')} style={{ cursor: 'pointer', minWidth: '110px' }}>
-                  Documento <SortIcon columnKey="Documento" />
-                  <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                    <ExcelListFilter 
-                      availableOptions={AVAILABLE_DOCUMENTO} 
-                      selectedOptions={filter.Documento} 
-                      onChange={val => setFilter({ ...filter, Documento: val })} 
-                      title="Filtrar Doc..." 
+                <th onClick={() => toggleSort('Documento')} style={{ cursor: 'pointer', minWidth: '110px', verticalAlign: 'top' }}>
+                  Documento <SortIcon columnKey="Documento" sortConfig={sortConfig} />
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter 
+                      value={filters.Documento || ''} 
+                      onChange={val => setFilter('Documento', val)} 
+                      placeholder="Filtrar..." 
+                      title="Filtrar Documento..." 
+                      hasEmpty={Boolean(hasEmptyOptions.Documento)} 
                     />
                   </div>
                 </th>
-                <th onClick={() => handleSort('Apellido')} style={{ cursor: 'pointer', minWidth: '130px' }}>
-                  Apellido <SortIcon columnKey="Apellido" />
-                  <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                    <ExcelListFilter 
-                      availableOptions={AVAILABLE_APELLIDO} 
-                      selectedOptions={filter.Apellido} 
-                      onChange={val => setFilter({ ...filter, Apellido: val })} 
+                <th onClick={() => toggleSort('Apellido')} style={{ cursor: 'pointer', minWidth: '130px', verticalAlign: 'top' }}>
+                  Apellido <SortIcon columnKey="Apellido" sortConfig={sortConfig} />
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter 
+                      value={filters.Apellido || ''} 
+                      onChange={val => setFilter('Apellido', val)} 
+                      placeholder="Filtrar..." 
                       title="Filtrar Apellido..." 
+                      hasEmpty={Boolean(hasEmptyOptions.Apellido)} 
                     />
                   </div>
                 </th>
-                <th onClick={() => handleSort('Nombre')} style={{ cursor: 'pointer', minWidth: '130px' }}>
-                  Nombre <SortIcon columnKey="Nombre" />
-                  <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                    <ExcelListFilter 
-                      availableOptions={AVAILABLE_NOMBRE} 
-                      selectedOptions={filter.Nombre} 
-                      onChange={val => setFilter({ ...filter, Nombre: val })} 
+                <th onClick={() => toggleSort('Nombre')} style={{ cursor: 'pointer', minWidth: '130px', verticalAlign: 'top' }}>
+                  Nombre <SortIcon columnKey="Nombre" sortConfig={sortConfig} />
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter 
+                      value={filters.Nombre || ''} 
+                      onChange={val => setFilter('Nombre', val)} 
+                      placeholder="Filtrar..." 
                       title="Filtrar Nombre..." 
+                      hasEmpty={Boolean(hasEmptyOptions.Nombre)} 
                     />
                   </div>
                 </th>
-                <th onClick={() => handleSort('Estado')} style={{ cursor: 'pointer', minWidth: '120px' }}>
-                  Estado <SortIcon columnKey="Estado" />
-                  <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
+                <th onClick={() => toggleSort('Estado')} style={{ cursor: 'pointer', minWidth: '120px', verticalAlign: 'top' }}>
+                  Estado <SortIcon columnKey="Estado" sortConfig={sortConfig} />
+                  <div onClick={e => e.stopPropagation()}>
                     <ExcelListFilter 
-                      availableOptions={AVAILABLE_ESTADO} 
-                      selectedOptions={filter.Estado} 
-                      onChange={val => setFilter({ ...filter, Estado: val })} 
+                      availableOptions={availableOptions.Estado || []} 
+                      selectedOptions={filters.Estado || []} 
+                      onChange={val => setFilter('Estado', val)} 
                       title="Filtrar Estado..." 
                     />
                   </div>
                 </th>
-                <th onClick={() => handleSort('Mail')} style={{ cursor: 'pointer', minWidth: '150px' }}>
-                  Email <SortIcon columnKey="Mail" />
-                  <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                    <ExcelListFilter 
-                      availableOptions={AVAILABLE_MAIL} 
-                      selectedOptions={filter.Mail} 
-                      onChange={val => setFilter({ ...filter, Mail: val })} 
+                <th onClick={() => toggleSort('Mail')} style={{ cursor: 'pointer', minWidth: '150px', verticalAlign: 'top' }}>
+                  Email <SortIcon columnKey="Mail" sortConfig={sortConfig} />
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter 
+                      value={filters.Mail || ''} 
+                      onChange={val => setFilter('Mail', val)} 
+                      placeholder="Filtrar..." 
                       title="Filtrar Email..." 
+                      hasEmpty={Boolean(hasEmptyOptions.Mail)} 
                     />
                   </div>
                 </th>
-                <th onClick={() => handleSort('Teléfono')} style={{ cursor: 'pointer', minWidth: '120px' }}>
-                  Teléfono <SortIcon columnKey="Teléfono" />
-                  <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                    <ExcelListFilter 
-                      availableOptions={AVAILABLE_TELEFONO} 
-                      selectedOptions={filter.Teléfono} 
-                      onChange={val => setFilter({ ...filter, Teléfono: val })} 
-                      title="Filtrar Tel..." 
+                <th onClick={() => toggleSort('Teléfono')} style={{ cursor: 'pointer', minWidth: '120px', verticalAlign: 'top' }}>
+                  Teléfono <SortIcon columnKey="Teléfono" sortConfig={sortConfig} />
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter 
+                      value={filters['Teléfono'] || ''} 
+                      onChange={val => setFilter('Teléfono', val)} 
+                      placeholder="Filtrar..." 
+                      title="Filtrar Teléfono..." 
+                      hasEmpty={Boolean(hasEmptyOptions['Teléfono'])} 
                     />
                   </div>
                 </th>
-                <th>Acciones</th>
+                <th style={{ verticalAlign: 'top' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
-              {filteredAndSortedClients.length === 0 ? (
+              {sortedData.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="text-center empty-state" style={{ padding: '40px' }}>
                     {loading ? "Cargando..." : "No se encontraron resultados."}
                   </td>
                 </tr>
               ) : (
-                filteredAndSortedClients.map(c => (
+                sortedData.map(c => (
                   <tr key={c.CUIL}>
                     <td>{c.CUIL}</td>
                     <td>{c.Documento}</td>
@@ -288,7 +246,7 @@ const ClientListPage = () => {
                             <button className="btn-secondary" onClick={() => setEditCuil(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
                               ✏️
                             </button>
-                            <button className="btn-secondary" onClick={() => handleDelete(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }} title="Eliminar">
+                            <button className="btn-secondary" onClick={() => handleDelete(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
                               🗑️
                             </button>
                           </>
@@ -302,7 +260,7 @@ const ClientListPage = () => {
             <tfoot>
               <tr>
                 <td colSpan="8" style={{ textAlign: 'right', fontWeight: 'bold' }}>
-                  TOTALES (Mostrando {filteredAndSortedClients.length} de {clients.length})
+                  TOTALES (Mostrando {sortedData.length} de {totalItems || clients.length})
                 </td>
               </tr>
             </tfoot>

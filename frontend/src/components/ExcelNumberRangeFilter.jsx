@@ -1,160 +1,351 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { Filter } from 'lucide-react';
+import { computePopoverPosition } from '../utils/tableFilterUtils';
 
-const ExcelNumberRangeFilter = ({ selectedRange, onChange }) => {
+const hasBoundValue = (val) =>
+  val !== undefined && val !== null && String(val).trim() !== '';
+
+const parseInputBound = (raw) => {
+  if (!hasBoundValue(raw)) return undefined;
+  const num = Number(String(raw).trim());
+  return Number.isFinite(num) ? num : undefined;
+};
+
+const ExcelNumberRangeFilter = ({
+  selectedRange = {},
+  onChange,
+  title = 'Filtrar rango...',
+  placeholderMin = 'Min...',
+  placeholderMax = 'Max...',
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const [minVal, setMinVal] = useState('');
   const [maxVal, setMaxVal] = useState('');
-  const dropdownRef = useRef(null);
-  const popupRef = useRef(null);
   const [coords, setCoords] = useState(null);
 
-  // Update position for portal
-  useEffect(() => {
+  const dropdownRef = useRef(null);
+  const triggerRef = useRef(null);
+  const popupRef = useRef(null);
+  const minInputRef = useRef(null);
+  const wasOpenRef = useRef(false);
+
+  const hasCoords = Boolean(coords);
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setCoords(null);
+      return;
+    }
+
     const updatePosition = () => {
-      if (isOpen && dropdownRef.current) {
-        const rect = dropdownRef.current.getBoundingClientRect();
-        setCoords({
-          left: rect.left,
-          top: rect.bottom + 4,
-          width: Math.max(200, rect.width)
-        });
-      }
+      if (!triggerRef.current) return;
+      const next = computePopoverPosition(triggerRef.current, popupRef.current, {
+        minWidth: 220,
+        estimatedHeight: 210,
+      });
+      if (!next) return;
+      setCoords((prev) => {
+        if (
+          prev &&
+          prev.top === next.top &&
+          prev.left === next.left &&
+          prev.width === next.width &&
+          prev.placement === next.placement
+        ) {
+          return prev;
+        }
+        return next;
+      });
     };
 
-    if (isOpen) {
-      updatePosition();
-      window.addEventListener('scroll', updatePosition, true);
-      window.addEventListener('resize', updatePosition);
-    }
-    
+    updatePosition();
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+
     return () => {
       window.removeEventListener('scroll', updatePosition, true);
       window.removeEventListener('resize', updatePosition);
     };
-  }, [isOpen]);
+  }, [isOpen, hasCoords]);
 
   useEffect(() => {
-    if (isOpen) {
-      setMinVal(selectedRange?.min !== undefined ? selectedRange.min : '');
-      setMaxVal(selectedRange?.max !== undefined ? selectedRange.max : '');
+    if (isOpen && !wasOpenRef.current) {
+      setMinVal(hasBoundValue(selectedRange?.min) ? String(selectedRange.min) : '');
+      setMaxVal(hasBoundValue(selectedRange?.max) ? String(selectedRange.max) : '');
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, selectedRange]);
 
   useEffect(() => {
+    if (isOpen && hasCoords) {
+      minInputRef.current?.focus();
+    }
+  }, [isOpen, hasCoords]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
     const handleClickOutside = (e) => {
       if (
-        dropdownRef.current && !dropdownRef.current.contains(e.target) &&
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target) &&
         (!popupRef.current || !popupRef.current.contains(e.target))
       ) {
         setIsOpen(false);
       }
     };
-    if (isOpen) document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+
+    const handleDocumentKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        setIsOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleDocumentKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleDocumentKeyDown);
+    };
   }, [isOpen]);
 
-  const handleApply = () => {
-    onChange({ 
-      min: minVal === '' ? undefined : Number(minVal), 
-      max: maxVal === '' ? undefined : Number(maxVal) 
+  const handleAceptar = () => {
+    onChange({
+      min: parseInputBound(minVal),
+      max: parseInputBound(maxVal),
     });
     setIsOpen(false);
   };
 
-  const handleClear = () => {
+  const handleLimpiar = () => {
     setMinVal('');
     setMaxVal('');
     onChange({ min: undefined, max: undefined });
     setIsOpen(false);
   };
 
-  const isActive = selectedRange && (selectedRange.min !== undefined || selectedRange.max !== undefined);
+  const handleCancelar = () => {
+    setIsOpen(false);
+  };
+
+  const handlePopupKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent?.stopImmediatePropagation?.();
+      handleCancelar();
+    } else if (e.key === 'Enter') {
+      const targetEl = e.target;
+      const isInteractiveControl =
+        targetEl?.tagName === 'BUTTON' ||
+        targetEl?.getAttribute?.('role') === 'checkbox' ||
+        targetEl?.getAttribute?.('role') === 'button' ||
+        Boolean(targetEl?.closest?.('button, [role="button"], [role="checkbox"]'));
+      if (isInteractiveControl) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      handleAceptar();
+    }
+  };
+
+  const hasMin = hasBoundValue(selectedRange?.min);
+  const hasMax = hasBoundValue(selectedRange?.max);
+  const isActive = Boolean(hasMin || hasMax);
 
   return (
-    <div className="excel-filter-container" ref={dropdownRef} style={{ position: 'relative', display: 'inline-block', width: '100%', marginTop: '5px' }}>
-      <button 
+    <div
+      ref={dropdownRef}
+      className="excel-filter-container"
+      style={{ position: 'relative', display: 'inline-block', width: '100%', boxSizing: 'border-box' }}
+    >
+      <button
+        ref={triggerRef}
         type="button"
         className={`excel-filter-trigger ${isActive ? 'active' : ''}`}
-        onClick={(e) => { e.stopPropagation(); setIsOpen(!isOpen); }}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsOpen((prev) => !prev);
+        }}
+        title={title}
         style={{
           width: '100%',
+          marginTop: '5px',
+          padding: '4px 8px',
+          fontSize: '12px',
+          fontWeight: 'normal',
+          textTransform: 'none',
+          background: isActive ? 'rgba(16, 185, 129, 0.15)' : 'var(--surface-color)',
+          color: 'var(--text-primary)',
+          border: `1px solid ${isActive ? 'var(--accent-secondary)' : 'var(--border-color)'}`,
+          borderRadius: '4px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '4px 8px',
-          background: isActive ? 'var(--primary)' : 'var(--surface-color)',
-          color: isActive ? 'white' : 'var(--text-color)',
-          border: `1px solid ${isActive ? 'var(--primary)' : 'var(--border-color)'}`,
-          borderRadius: '4px',
+          gap: '6px',
           cursor: 'pointer',
-          fontSize: '12px'
+          boxSizing: 'border-box',
+          height: '26px',
         }}
       >
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {isActive 
-            ? `Rango: ${selectedRange.min !== undefined ? selectedRange.min : '-'} a ${selectedRange.max !== undefined ? selectedRange.max : '-'}`
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 'normal' }}>
+          {isActive
+            ? `Rango: ${hasMin ? selectedRange.min : '-'} a ${hasMax ? selectedRange.max : '-'}`
             : 'Todos'}
         </span>
-        <span style={{ opacity: 0.7, fontSize: '10px' }}>▼</span>
+        <Filter size={12} color={isActive ? 'var(--accent-secondary)' : 'currentColor'} />
       </button>
 
-      {isOpen && coords && createPortal(
-        <div className="excel-filter-dropdown" ref={popupRef} onClick={e => e.stopPropagation()} style={{
-          position: 'fixed',
-          top: coords.top,
-          left: coords.left,
-          background: 'var(--surface-color)',
-          border: '1px solid var(--border-color)',
-          borderRadius: '6px',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
-          zIndex: 9999,
-          width: `${coords.width}px`,
-          padding: '12px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px'
-        }}>
-          <div>
-            <label style={{ display: 'block', fontSize: '12px', marginBottom: '4px', color: 'var(--text-secondary)', textAlign: 'left' }}>Desde:</label>
-            <input 
-              type="number" 
-              value={minVal} 
-              onChange={e => setMinVal(e.target.value)}
-              placeholder="Min..."
-              style={{ width: '100%', padding: '6px', fontSize: '12px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.2)', color: 'var(--text-color)' }}
-            />
-          </div>
-          <div>
-            <label style={{ display: 'block', fontSize: '12px', marginBottom: '4px', color: 'var(--text-secondary)', textAlign: 'left' }}>Hasta:</label>
-            <input 
-              type="number" 
-              value={maxVal} 
-              onChange={e => setMaxVal(e.target.value)}
-              placeholder="Max..."
-              style={{ width: '100%', padding: '6px', fontSize: '12px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.2)', color: 'var(--text-color)' }}
-            />
-          </div>
-          
-          <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
-            <button 
-              type="button" 
-              onClick={handleClear}
-              style={{ flex: 1, padding: '6px', fontSize: '12px', background: 'transparent', border: '1px solid var(--border-color)', borderRadius: '4px', color: 'var(--text-color)', cursor: 'pointer' }}
-            >
-              Limpiar
-            </button>
-            <button 
-              type="button" 
-              onClick={handleApply}
-              style={{ flex: 1, padding: '6px', fontSize: '12px', background: 'var(--primary)', border: 'none', borderRadius: '4px', color: 'white', cursor: 'pointer' }}
-            >
-              Aplicar
-            </button>
-          </div>
-        </div>,
-        document.body
-      )}
+      {isOpen &&
+        coords &&
+        createPortal(
+          <div
+            ref={popupRef}
+            className="excel-filter-dropdown excel-filter-popover"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={handlePopupKeyDown}
+            style={{
+              position: 'fixed',
+              top: coords.top,
+              left: coords.left,
+              background: 'var(--surface-color)',
+              border: '1px solid var(--border-color)',
+              borderRadius: '6px',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+              zIndex: 9999,
+              width: `${coords.width}px`,
+              padding: '10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              color: 'var(--text-primary)',
+              textAlign: 'left',
+              fontWeight: 'normal',
+              textTransform: 'none',
+              boxSizing: 'border-box',
+            }}
+          >
+            <div>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  marginBottom: '4px',
+                  color: 'var(--text-secondary)',
+                  textAlign: 'left',
+                }}
+              >
+                Desde:
+              </label>
+              <input
+                ref={minInputRef}
+                type="number"
+                step="any"
+                className="excel-filter-input"
+                value={minVal}
+                onChange={(e) => setMinVal(e.target.value)}
+                placeholder={placeholderMin}
+                style={{
+                  width: '100%',
+                  padding: '6px 8px',
+                  fontSize: '12px',
+                  borderRadius: '4px',
+                  border: '1px solid var(--border-color)',
+                  background: 'rgba(255,255,255,0.05)',
+                  color: 'var(--text-primary)',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </div>
+            <div>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  marginBottom: '4px',
+                  color: 'var(--text-secondary)',
+                  textAlign: 'left',
+                }}
+              >
+                Hasta:
+              </label>
+              <input
+                type="number"
+                step="any"
+                className="excel-filter-input"
+                value={maxVal}
+                onChange={(e) => setMaxVal(e.target.value)}
+                placeholder={placeholderMax}
+                style={{
+                  width: '100%',
+                  padding: '6px 8px',
+                  fontSize: '12px',
+                  borderRadius: '4px',
+                  border: '1px solid var(--border-color)',
+                  background: 'rgba(255,255,255,0.05)',
+                  color: 'var(--text-primary)',
+                  boxSizing: 'border-box',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: '6px', justifyContent: 'space-between', marginTop: '4px' }}>
+              <button
+                type="button"
+                onClick={handleLimpiar}
+                style={{
+                  padding: '4px 8px',
+                  fontSize: '12px',
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: '4px',
+                  color: 'var(--error)',
+                  cursor: 'pointer',
+                  fontWeight: 'bold',
+                }}
+              >
+                Limpiar
+              </button>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={handleCancelar}
+                  style={{
+                    padding: '4px 8px',
+                    fontSize: '12px',
+                    background: 'transparent',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '4px',
+                    color: 'var(--text-primary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAceptar}
+                  style={{
+                    padding: '4px 8px',
+                    fontSize: '12px',
+                    background: 'var(--accent-primary)',
+                    border: 'none',
+                    borderRadius: '4px',
+                    color: 'white',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Aceptar
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

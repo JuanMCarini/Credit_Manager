@@ -1,8 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
-import { Trash2, DollarSign, FilterX } from 'lucide-react';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExportExcelButton from '../components/ExportExcelButton';
 import { getLocalDateISO } from '../utils/dates';
 
@@ -36,6 +39,48 @@ const PROCESOS_LIQUIDACION_COLUMNS = [
   { key: 'Fecha Ejecución', label: 'Fecha Ejecución' }
 ];
 
+const LIQUIDACIONES_FILTER_COLUMNS = [
+  { key: 'id', type: 'number' },
+  { key: 'proceso_id', type: 'list' },
+  { key: 'socio_comercial', type: 'list' },
+  { key: 'cartera_id', type: 'number' },
+  { key: 'cuota_id', type: 'number' },
+  { key: 'cobranza_id', type: 'number' },
+  { key: 'fecha_emision_cobranza', type: 'date' },
+  { key: 'tipo_liquidacion', type: 'list' },
+  { key: 'credito_id', type: 'list' },
+  { key: 'id_externo', type: 'list' },
+  { key: 'nro_cuota', type: 'number' },
+  { key: 'fecha_vencimiento', type: 'date' },
+  { key: 'capital', type: 'number' },
+  { key: 'interes', type: 'number' },
+  { key: 'iva', type: 'number' },
+  { key: 'importe_total', type: 'number' },
+  { key: 'fecha_pago', type: 'date' },
+  {
+    key: 'cancelada',
+    type: 'list',
+    accessor: (row) => (row.cancelada ? 'Cancelada' : 'Pendiente'),
+  },
+];
+
+const PROCESOS_FILTER_COLUMNS = [
+  { key: 'ID', type: 'number' },
+  {
+    key: 'Dueño',
+    type: 'list',
+    accessor: (row) => row.Dueño || row.dueño || '-',
+  },
+  { key: 'Tipo', type: 'list' },
+  { key: 'Estado', type: 'list' },
+  { key: 'Descripción', type: 'text' },
+  {
+    key: 'Fecha Ejecución',
+    type: 'date',
+    accessor: (row) => row['Fecha Ejecución'],
+  },
+];
+
 const PortfolioLiquidationsPage = () => {
   const [activeTab, setActiveTab] = useState('liquidaciones');
   const [liquidaciones, setLiquidaciones] = useState([]);
@@ -52,129 +97,17 @@ const PortfolioLiquidationsPage = () => {
     amount: 0,
     fechaPago: getLocalDateISO()
   });
-  const initialFilter = {
-    id: '', 
-    proceso_id: [], 
-    socio_comercial: [], 
-    cartera_id: '', 
-    cuota_id: '', 
-    cobranza_id: '',
-    tipo_liquidacion: [], 
-    credito_id: [], 
-    id_externo: [],
-    nro_cuota: '', 
-    fecha_vencimiento: [],
-    capital: '', 
-    interes: '', 
-    iva: '', 
-    importe_total: '', 
-    fecha_pago: [], 
-    cancelada: '', 
-    fecha_emision_cobranza: []
-  };
+  const liqTable = useTableFilters(liquidaciones, LIQUIDACIONES_FILTER_COLUMNS, {
+    treatDashAsEmpty: true,
+  });
+  const procTable = useTableFilters(procesos, PROCESOS_FILTER_COLUMNS, {
+    treatDashAsEmpty: true,
+  });
 
-  const [filter, setFilter] = useState(initialFilter);
-  const [filterProcesos, setFilterProcesos] = useState({ dueño: [] });
-
-  const matchesFilter = (item, currentFilter, excludeField = null) => {
-    if (excludeField !== 'id' && currentFilter.id && !String(item.id).includes(currentFilter.id)) return false;
-    if (excludeField !== 'proceso_id' && currentFilter.proceso_id && currentFilter.proceso_id.length > 0 && !currentFilter.proceso_id.includes(String(item.proceso_id))) return false;
-    if (excludeField !== 'cartera_id' && currentFilter.cartera_id && !String(item.cartera_id || '').includes(currentFilter.cartera_id)) return false;
-    if (excludeField !== 'cuota_id' && currentFilter.cuota_id && !String(item.cuota_id || '').includes(currentFilter.cuota_id)) return false;
-    if (excludeField !== 'cobranza_id' && currentFilter.cobranza_id && !String(item.cobranza_id || '').includes(currentFilter.cobranza_id)) return false;
-    if (excludeField !== 'tipo_liquidacion' && currentFilter.tipo_liquidacion && currentFilter.tipo_liquidacion.length > 0 && !currentFilter.tipo_liquidacion.includes(item.tipo_liquidacion)) return false;
-    if (excludeField !== 'credito_id' && currentFilter.credito_id && currentFilter.credito_id.length > 0 && !currentFilter.credito_id.includes(String(item.credito_id))) return false;
-    if (excludeField !== 'id_externo' && currentFilter.id_externo && currentFilter.id_externo.length > 0 && !currentFilter.id_externo.includes(String(item.id_externo))) return false;
-    if (excludeField !== 'nro_cuota' && currentFilter.nro_cuota && !String(item.nro_cuota || '').includes(currentFilter.nro_cuota)) return false;
-    if (excludeField !== 'fecha_vencimiento' && currentFilter.fecha_vencimiento && currentFilter.fecha_vencimiento.length > 0 && !currentFilter.fecha_vencimiento.includes(item.fecha_vencimiento)) return false;
-    if (excludeField !== 'capital' && currentFilter.capital && !String(item.capital || '').includes(currentFilter.capital)) return false;
-    if (excludeField !== 'interes' && currentFilter.interes && !String(item.interes || '').includes(currentFilter.interes)) return false;
-    if (excludeField !== 'iva' && currentFilter.iva && !String(item.iva || '').includes(currentFilter.iva)) return false;
-    if (excludeField !== 'importe_total' && currentFilter.importe_total && !String(item.importe_total || '').includes(currentFilter.importe_total)) return false;
-    if (excludeField !== 'fecha_pago' && currentFilter.fecha_pago && currentFilter.fecha_pago.length > 0 && !currentFilter.fecha_pago.includes(item.fecha_pago)) return false;
-    if (excludeField !== 'socio_comercial' && currentFilter.socio_comercial && currentFilter.socio_comercial.length > 0 && !currentFilter.socio_comercial.includes(String(item.socio_comercial))) return false;
-    if (excludeField !== 'cancelada' && currentFilter.cancelada !== '') {
-      const isCancelada = currentFilter.cancelada === 'true';
-      if (item.cancelada !== isCancelada) return false;
-    }
-    if (excludeField !== 'fecha_emision_cobranza' && currentFilter.fecha_emision_cobranza && currentFilter.fecha_emision_cobranza.length > 0 && !currentFilter.fecha_emision_cobranza.includes(item.fecha_emision_cobranza)) return false;
-    return true;
-  };
-
-  const [showTipoFilter, setShowTipoFilter] = useState(false);
-  const TIPOS_DISPONIBLES = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'tipo_liquidacion'));
-    return [...new Set(data.map(l => l.tipo_liquidacion).filter(Boolean))];
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_FECHAS_VENCIMIENTO = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'fecha_vencimiento'));
-    return [...new Set(data.map(l => l.fecha_vencimiento).filter(Boolean))].sort();
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_FECHAS_PAGO = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'fecha_pago'));
-    return [...new Set(data.map(l => l.fecha_pago).filter(Boolean))].sort();
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_CREDIT_IDS = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'credito_id'));
-    return [...new Set(data.map(l => l.credito_id).filter(Boolean))].sort((a,b)=>a-b).map(String);
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_ID_EXTERNO = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'id_externo'));
-    return [...new Set(data.map(l => l.id_externo).filter(Boolean))].sort();
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_SOCIOS = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'socio_comercial'));
-    return [...new Set(data.map(l => l.socio_comercial).filter(Boolean))].sort();
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_FECHAS_EMISION_COBRANZA = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'fecha_emision_cobranza'));
-    return [...new Set(data.map(l => l.fecha_emision_cobranza).filter(Boolean))].sort();
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_PROCESO_IDS = useMemo(() => {
-    const data = liquidaciones.filter(l => matchesFilter(l, filter, 'proceso_id'));
-    return [...new Set(data.map(l => l.proceso_id).filter(Boolean))].sort((a, b) => Number(b) - Number(a)).map(String);
-  }, [liquidaciones, filter]);
-
-  const handleTipoToggle = (tipo) => {
-    setFilter(prev => {
-      const current = prev.tipo_liquidacion;
-      if (current.includes(tipo)) {
-        return { ...prev, tipo_liquidacion: current.filter(t => t !== tipo) };
-      } else {
-        return { ...prev, tipo_liquidacion: [...current, tipo] };
-      }
-    });
-  };
-
-  const filteredLiquidaciones = useMemo(() => {
-    return liquidaciones.filter(l => matchesFilter(l, filter));
-  }, [liquidaciones, filter]);
-
-  const AVAILABLE_DUEÑOS_PROCESOS = useMemo(() => {
-    return [...new Set(procesos.map(p => p.Dueño || p.dueño).filter(d => d && d !== '-'))].sort();
-  }, [procesos]);
-
-  const filteredProcesos = useMemo(() => {
-    if (!filterProcesos.dueño || filterProcesos.dueño.length === 0) return procesos;
-    return procesos.filter(p => {
-      const d = p.Dueño || p.dueño || '-';
-      return filterProcesos.dueño.includes(d);
-    });
-  }, [procesos, filterProcesos]);
-
-  const handleFilterChange = (field, value) => setFilter(prev => ({ ...prev, [field]: value }));
-
-  const totalCapital = filteredLiquidaciones.reduce((acc, curr) => acc + Number(curr.capital || 0), 0);
-  const totalInteres = filteredLiquidaciones.reduce((acc, curr) => acc + Number(curr.interes || 0), 0);
-  const totalIva = filteredLiquidaciones.reduce((acc, curr) => acc + Number(curr.iva || 0), 0);
-  const totalImporte = filteredLiquidaciones.reduce((acc, curr) => acc + Number(curr.importe_total || 0), 0);
+  const totalCapital = liqTable.filteredData.reduce((acc, curr) => acc + Number(curr.capital || 0), 0);
+  const totalInteres = liqTable.filteredData.reduce((acc, curr) => acc + Number(curr.interes || 0), 0);
+  const totalIva = liqTable.filteredData.reduce((acc, curr) => acc + Number(curr.iva || 0), 0);
+  const totalImporte = liqTable.filteredData.reduce((acc, curr) => acc + Number(curr.importe_total || 0), 0);
 
   const formatMoney = (amount) => {
     return '$ ' + new Intl.NumberFormat('es-AR', {
@@ -182,17 +115,6 @@ const PortfolioLiquidationsPage = () => {
       maximumFractionDigits: 2
     }).format(Number(amount));
   };
-
-  const renderInput = (field, placeholder = 'Filtro...') => (
-    <input 
-      type="text" 
-      placeholder={placeholder} 
-      value={filter[field]} 
-      onChange={e => handleFilterChange(field, e.target.value)} 
-      onClick={e => e.stopPropagation()} 
-      style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box' }} 
-    />
-  );
 
 
   const fetchLiquidacionesYProcesos = async () => {
@@ -337,17 +259,13 @@ const PortfolioLiquidationsPage = () => {
           </button>
           {activeTab === 'liquidaciones' && (
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button 
-                className="btn-secondary" 
-                onClick={() => setFilter(initialFilter)}
-                title="Limpiar todos los filtros"
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '100%' }}
-              >
-                <FilterX size={16} /> Limpiar Filtros
-              </button>
+              <ClearFiltersButton
+                activeCount={liqTable.activeFilterCount}
+                onClear={liqTable.clearAllFilters}
+              />
               <ExportExcelButton 
                 data={liquidaciones} 
-                filteredData={filteredLiquidaciones} 
+                filteredData={liqTable.sortedData} 
                 filename="liquidaciones_cartera_export" 
                 columns={LIQUIDACIONES_COLUMNS}
               />
@@ -355,19 +273,13 @@ const PortfolioLiquidationsPage = () => {
           )}
           {activeTab === 'procesos' && (
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              {filterProcesos.dueño.length > 0 && (
-                <button 
-                  className="btn-secondary" 
-                  onClick={() => setFilterProcesos({ dueño: [] })}
-                  title="Limpiar filtros"
-                  style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '100%' }}
-                >
-                  <FilterX size={16} /> Limpiar Filtros
-                </button>
-              )}
+              <ClearFiltersButton
+                activeCount={procTable.activeFilterCount}
+                onClear={procTable.clearAllFilters}
+              />
               <ExportExcelButton 
                 data={procesos} 
-                filteredData={filteredProcesos} 
+                filteredData={procTable.sortedData} 
                 filename="procesos_liquidaciones_export" 
                 columns={PROCESOS_LIQUIDACION_COLUMNS}
               />
@@ -386,138 +298,199 @@ const PortfolioLiquidationsPage = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{minWidth: '70px'}}>ID <br/>{renderInput('id', '...')}</th>
-                <th style={{minWidth: '100px'}}>
-                  Proceso ID <br/>
-                  <div style={{ marginTop: '5px' }}>
+                <th style={{ minWidth: '85px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('id')}>
+                  ID <SortIcon columnKey="id" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.id || {}}
+                      onChange={(val) => liqTable.setFilter('id', val)}
+                      title="Filtrar ID..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('proceso_id')}>
+                  Proceso ID <SortIcon columnKey="proceso_id" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
                     <ExcelListFilter 
-                      availableOptions={AVAILABLE_PROCESO_IDS}
-                      selectedOptions={filter.proceso_id}
-                      onChange={val => handleFilterChange('proceso_id', val)}
+                      availableOptions={liqTable.availableOptions.proceso_id || []}
+                      selectedOptions={liqTable.filters.proceso_id || []}
+                      onChange={(val) => liqTable.setFilter('proceso_id', val)}
                       title="Filtrar Procesos..."
                     />
                   </div>
                 </th>
-                <th style={{minWidth: '150px'}}>
-                  Socio Comercial <br/>
-                  <div style={{ marginTop: '5px' }}>
+                <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('socio_comercial')}>
+                  Socio Comercial <SortIcon columnKey="socio_comercial" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
                     <ExcelListFilter 
-                      availableOptions={AVAILABLE_SOCIOS}
-                      selectedOptions={filter.socio_comercial}
-                      onChange={val => handleFilterChange('socio_comercial', val)}
+                      availableOptions={liqTable.availableOptions.socio_comercial || []}
+                      selectedOptions={liqTable.filters.socio_comercial || []}
+                      onChange={(val) => liqTable.setFilter('socio_comercial', val)}
                       title="Filtrar Socios..."
                     />
                   </div>
                 </th>
-                <th style={{minWidth: '90px'}}>Cartera ID <br/>{renderInput('cartera_id', '...')}</th>
-                <th style={{minWidth: '90px'}}>Cuota ID <br/>{renderInput('cuota_id', '...')}</th>
-                <th style={{minWidth: '100px'}}>Cobranza ID <br/>{renderInput('cobranza_id', '...')}</th>
-                <th style={{minWidth: '110px'}}>
-                  Fecha Emisión Cob. <br/>
-                  <ExcelDateFilter 
-                    availableDates={AVAILABLE_FECHAS_EMISION_COBRANZA}
-                    selectedDates={filter.fecha_emision_cobranza}
-                    onChange={dates => handleFilterChange('fecha_emision_cobranza', dates)}
-                  />
-                </th>
-                <th style={{minWidth: '100px'}}>
-                  Tipo <br/>
-                  <div 
-                    onClick={e => { e.stopPropagation(); setShowTipoFilter(!showTipoFilter); }}
-                    style={{ 
-                      width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', 
-                      background: 'var(--surface-color)', border: '1px solid var(--border-color)', 
-                      borderRadius: '4px', textAlign: 'center', cursor: 'pointer', boxSizing: 'border-box'
-                    }}
-                  >
-                    {filter.tipo_liquidacion.length === 0 ? "Todos" : `${filter.tipo_liquidacion.length} selec.`}
+                <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('cartera_id')}>
+                  Cartera ID <SortIcon columnKey="cartera_id" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.cartera_id || {}}
+                      onChange={(val) => liqTable.setFilter('cartera_id', val)}
+                      title="Filtrar Cartera ID..."
+                    />
                   </div>
-                  {showTipoFilter && (
-                    <div 
-                      onClick={e => e.stopPropagation()} 
-                      style={{
-                        position: 'absolute', top: '100%', left: 0, zIndex: 100,
-                        background: 'var(--surface-color)', border: '1px solid var(--border-color)',
-                        borderRadius: '4px', padding: '8px', display: 'flex', flexDirection: 'column',
-                        gap: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px',
-                        minWidth: '120px'
-                      }}
-                    >
-                      {TIPOS_DISPONIBLES.map(tipo => (
-                        <label key={tipo} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 'normal', cursor: 'pointer' }}>
-                          <input 
-                            type="checkbox" 
-                            checked={filter.tipo_liquidacion.includes(tipo)}
-                            onChange={() => handleTipoToggle(tipo)}
-                          />
-                          {tipo}
-                        </label>
-                      ))}
-                    </div>
-                  )}
                 </th>
-                <th style={{minWidth: '90px'}}>
-                  ID Crédito <br/>
-                  <div style={{ marginTop: '5px' }}>
+                <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('cuota_id')}>
+                  Cuota ID <SortIcon columnKey="cuota_id" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.cuota_id || {}}
+                      onChange={(val) => liqTable.setFilter('cuota_id', val)}
+                      title="Filtrar Cuota ID..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('cobranza_id')}>
+                  Cobranza ID <SortIcon columnKey="cobranza_id" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.cobranza_id || {}}
+                      onChange={(val) => liqTable.setFilter('cobranza_id', val)}
+                      title="Filtrar Cobranza ID..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '130px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('fecha_emision_cobranza')}>
+                  Fecha Emisión Cob. <SortIcon columnKey="fecha_emision_cobranza" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelDateFilter 
+                      availableDates={liqTable.availableOptions.fecha_emision_cobranza || []}
+                      selectedDates={liqTable.filters.fecha_emision_cobranza || []}
+                      onChange={(dates) => liqTable.setFilter('fecha_emision_cobranza', dates)}
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('tipo_liquidacion')}>
+                  Tipo <SortIcon columnKey="tipo_liquidacion" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={liqTable.availableOptions.tipo_liquidacion || []}
+                      selectedOptions={liqTable.filters.tipo_liquidacion || []}
+                      onChange={(val) => liqTable.setFilter('tipo_liquidacion', val)}
+                      title="Filtrar Tipos..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('credito_id')}>
+                  ID Crédito <SortIcon columnKey="credito_id" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
                     <ExcelListFilter 
-                      availableOptions={AVAILABLE_CREDIT_IDS}
-                      selectedOptions={filter.credito_id}
-                      onChange={val => handleFilterChange('credito_id', val)}
+                      availableOptions={liqTable.availableOptions.credito_id || []}
+                      selectedOptions={liqTable.filters.credito_id || []}
+                      onChange={(val) => liqTable.setFilter('credito_id', val)}
                       title="Filtrar IDs..."
                     />
                   </div>
                 </th>
-                <th style={{minWidth: '110px'}}>
-                  ID Externo <br/>
-                  <div style={{ marginTop: '5px' }}>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('id_externo')}>
+                  ID Externo <SortIcon columnKey="id_externo" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
                     <ExcelListFilter 
-                      availableOptions={AVAILABLE_ID_EXTERNO}
-                      selectedOptions={filter.id_externo}
-                      onChange={val => handleFilterChange('id_externo', val)}
+                      availableOptions={liqTable.availableOptions.id_externo || []}
+                      selectedOptions={liqTable.filters.id_externo || []}
+                      onChange={(val) => liqTable.setFilter('id_externo', val)}
                       title="Filtrar Ext..."
                     />
                   </div>
                 </th>
-                <th style={{minWidth: '90px'}}>Nro. Cuota <br/>{renderInput('nro_cuota', '...')}</th>
-                <th style={{minWidth: '110px'}}>
-                  Vencimiento <br/>
-                  <ExcelDateFilter 
-                    availableDates={AVAILABLE_FECHAS_VENCIMIENTO}
-                    selectedDates={filter.fecha_vencimiento}
-                    onChange={dates => handleFilterChange('fecha_vencimiento', dates)}
-                  />
+                <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('nro_cuota')}>
+                  Nro. Cuota <SortIcon columnKey="nro_cuota" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.nro_cuota || {}}
+                      onChange={(val) => liqTable.setFilter('nro_cuota', val)}
+                      title="Filtrar Cuota..."
+                    />
+                  </div>
                 </th>
-                <th style={{minWidth: '90px'}}>Capital <br/>{renderInput('capital', '...')}</th>
-                <th style={{minWidth: '90px'}}>Interés <br/>{renderInput('interes', '...')}</th>
-                <th style={{minWidth: '90px'}}>IVA <br/>{renderInput('iva', '...')}</th>
-                <th style={{minWidth: '90px'}}>Total <br/>{renderInput('importe_total', '...')}</th>
-                <th style={{minWidth: '110px'}}>
-                  Fecha Pago <br/>
-                  <ExcelDateFilter 
-                    availableDates={AVAILABLE_FECHAS_PAGO}
-                    selectedDates={filter.fecha_pago}
-                    onChange={dates => handleFilterChange('fecha_pago', dates)}
-                  />
+                <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('fecha_vencimiento')}>
+                  Vencimiento <SortIcon columnKey="fecha_vencimiento" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelDateFilter 
+                      availableDates={liqTable.availableOptions.fecha_vencimiento || []}
+                      selectedDates={liqTable.filters.fecha_vencimiento || []}
+                      onChange={(dates) => liqTable.setFilter('fecha_vencimiento', dates)}
+                    />
+                  </div>
                 </th>
-                <th style={{minWidth: '100px'}}>
-                  Estado <br/>
-                  <select 
-                    value={filter.cancelada} 
-                    onChange={e => handleFilterChange('cancelada', e.target.value)}
-                    style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box' }}
-                  >
-                    <option value="">Todos</option>
-                    <option value="true">Cancelada</option>
-                    <option value="false">Pendiente</option>
-                  </select>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('capital')}>
+                  Capital <SortIcon columnKey="capital" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.capital || {}}
+                      onChange={(val) => liqTable.setFilter('capital', val)}
+                      title="Filtrar Capital..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('interes')}>
+                  Interés <SortIcon columnKey="interes" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.interes || {}}
+                      onChange={(val) => liqTable.setFilter('interes', val)}
+                      title="Filtrar Interés..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('iva')}>
+                  IVA <SortIcon columnKey="iva" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.iva || {}}
+                      onChange={(val) => liqTable.setFilter('iva', val)}
+                      title="Filtrar IVA..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('importe_total')}>
+                  Total <SortIcon columnKey="importe_total" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={liqTable.filters.importe_total || {}}
+                      onChange={(val) => liqTable.setFilter('importe_total', val)}
+                      title="Filtrar Total..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('fecha_pago')}>
+                  Fecha Pago <SortIcon columnKey="fecha_pago" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelDateFilter 
+                      availableDates={liqTable.availableOptions.fecha_pago || []}
+                      selectedDates={liqTable.filters.fecha_pago || []}
+                      onChange={(dates) => liqTable.setFilter('fecha_pago', dates)}
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => liqTable.toggleSort('cancelada')}>
+                  Estado <SortIcon columnKey="cancelada" sortConfig={liqTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={liqTable.availableOptions.cancelada || []}
+                      selectedOptions={liqTable.filters.cancelada || []}
+                      onChange={(val) => liqTable.setFilter('cancelada', val)}
+                      title="Filtrar Estado..."
+                    />
+                  </div>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {filteredLiquidaciones.length === 0 ? (
+              {liqTable.sortedData.length === 0 ? (
                 <tr><td colSpan="18" className="text-center empty-state">{loading ? "Cargando..." : "No hay liquidaciones."}</td></tr>
               ) : (
-                filteredLiquidaciones.map(l => (
+                liqTable.sortedData.map(l => (
                   <tr key={l.id}>
                     <td>{l.id}</td>
                     <td>{l.proceso_id || '-'}</td>
@@ -560,47 +533,96 @@ const PortfolioLiquidationsPage = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th>ID Proceso</th>
-                <th style={{ minWidth: '150px' }}>
-                  Dueño
-                  <div style={{ marginTop: '5px' }}>
+                <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => procTable.toggleSort('ID')}>
+                  ID Proceso <SortIcon columnKey="ID" sortConfig={procTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={procTable.filters.ID || {}}
+                      onChange={(val) => procTable.setFilter('ID', val)}
+                      title="Filtrar ID..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => procTable.toggleSort('Dueño')}>
+                  Dueño <SortIcon columnKey="Dueño" sortConfig={procTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
                     <ExcelListFilter 
-                      availableOptions={AVAILABLE_DUEÑOS_PROCESOS}
-                      selectedOptions={filterProcesos.dueño}
-                      onChange={val => setFilterProcesos(prev => ({ ...prev, dueño: val }))}
+                      availableOptions={procTable.availableOptions['Dueño'] || []}
+                      selectedOptions={procTable.filters['Dueño'] || []}
+                      onChange={(val) => procTable.setFilter('Dueño', val)}
                       title="Filtrar Dueños..."
                     />
                   </div>
                 </th>
-                <th>Tipo</th>
-                <th>Estado</th>
-                <th>Descripción</th>
-                <th>Fecha Ejecución</th>
-                <th style={{width: '80px', textAlign: 'center'}}>Acciones</th>
+                <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => procTable.toggleSort('Tipo')}>
+                  Tipo <SortIcon columnKey="Tipo" sortConfig={procTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={procTable.availableOptions.Tipo || []}
+                      selectedOptions={procTable.filters.Tipo || []}
+                      onChange={(val) => procTable.setFilter('Tipo', val)}
+                      title="Filtrar Tipo..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => procTable.toggleSort('Estado')}>
+                  Estado <SortIcon columnKey="Estado" sortConfig={procTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={procTable.availableOptions.Estado || []}
+                      selectedOptions={procTable.filters.Estado || []}
+                      onChange={(val) => procTable.setFilter('Estado', val)}
+                      title="Filtrar Estado..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '180px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => procTable.toggleSort('Descripción')}>
+                  Descripción <SortIcon columnKey="Descripción" sortConfig={procTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={procTable.filters['Descripción'] || ''}
+                      onChange={(val) => procTable.setFilter('Descripción', val)}
+                      hasEmpty={procTable.hasEmptyOptions['Descripción']}
+                      title="Filtrar Descripción..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => procTable.toggleSort('Fecha Ejecución')}>
+                  Fecha Ejecución <SortIcon columnKey="Fecha Ejecución" sortConfig={procTable.sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelDateFilter
+                      availableDates={procTable.availableOptions['Fecha Ejecución'] || []}
+                      selectedDates={procTable.filters['Fecha Ejecución'] || []}
+                      onChange={(dates) => procTable.setFilter('Fecha Ejecución', dates)}
+                    />
+                  </div>
+                </th>
+                <th style={{ width: '80px', textAlign: 'center', verticalAlign: 'top' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
-              {filteredProcesos.length === 0 ? (
+              {procTable.sortedData.length === 0 ? (
                 <tr><td colSpan="7" className="text-center empty-state">{loading ? "Cargando..." : "No hay procesos de liquidación."}</td></tr>
               ) : (
-                filteredProcesos.map(p => (
+                procTable.sortedData.map(p => (
                   <tr key={p.ID}>
                     <td>{p.ID}</td>
                     <td><strong>{p.Dueño || p.dueño || '-'}</strong></td>
                     <td>{p.Tipo}</td>
                     <td>
-                      <span className={`status-badge status-${p.Estado.toLowerCase()}`}>
+                      <span className={`status-badge status-${(p.Estado || '').toLowerCase()}`}>
                         {p.Estado}
                       </span>
                     </td>
                     <td>{p.Descripción}</td>
-                    <td>{new Date(p['Fecha Ejecución']).toLocaleString()}</td>
+                    <td>{p['Fecha Ejecución'] && p['Fecha Ejecución'] !== '-' ? new Date(p['Fecha Ejecución']).toLocaleString() : '-'}</td>
                     <td style={{ textAlign: 'center', display: 'flex', justifyContent: 'center', gap: '8px' }}>
                       <button 
                         className="btn-secondary" 
                         title="Ver Liquidaciones"
                         onClick={() => {
-                          setFilter({ ...initialFilter, proceso_id: [String(p.ID)] });
+                          liqTable.clearAllFilters();
+                          liqTable.setFilter('proceso_id', [String(p.ID)]);
                           setActiveTab('liquidaciones');
                         }}
                         style={{ padding: '4px 8px', fontSize: '14px' }}
@@ -613,7 +635,7 @@ const PortfolioLiquidationsPage = () => {
                             className="btn-secondary" 
                             title="Ingresar Pago"
                             onClick={() => handlePayProceso(p.ID)}
-                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--primary-color)' }}
+                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--accent-primary)' }}
                           >
                             💲
                           </button>
@@ -621,7 +643,7 @@ const PortfolioLiquidationsPage = () => {
                             className="btn-secondary" 
                             title="Eliminar Proceso"
                             onClick={() => handleDeleteProceso(p.ID)}
-                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }}
+                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
                             disabled={loadingActions[`delete-${p.ID}`]}
                           >
                             {loadingActions[`delete-${p.ID}`] ? '⏳' : '🗑️'}

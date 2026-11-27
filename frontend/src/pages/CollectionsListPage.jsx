@@ -1,17 +1,62 @@
 import { useState, useMemo, useEffect } from 'react';
-import { FilterX } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useQuery, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
-import { useDebounce } from '../hooks/useDebounce';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExportExcelButton from '../components/ExportExcelButton';
 
 const formatCurrency = (num) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(num);
 };
+
+const PROCESO_ESTADOS_OPTIONS = ['COMPLETADO', 'REVERTIDO', 'PROCESANDO', 'FALLIDO'];
+
+const INITIAL_COBRANZAS_FILTER = {
+  ID: '',
+  ProcesoID: [],
+  CUIL: '',
+  CreditoID: [],
+  CuotaNro: '',
+  FechaVto: [],
+  Tipo: [],
+  Capital: {},
+  Interes: {},
+  IVA: {},
+  Total: {},
+  FechaPago: [],
+};
+
+const isRangeActive = (range) =>
+  range &&
+  ((range.min !== undefined && range.min !== null && String(range.min).trim() !== '') ||
+    (range.max !== undefined && range.max !== null && String(range.max).trim() !== ''));
+
+const buildCobranzasParams = (f, sort, { skip, limit: reqLimit }) => ({
+  skip,
+  limit: reqLimit,
+  ...(f.ID && { id_cobranza: f.ID }),
+  ...(Array.isArray(f.ProcesoID) && f.ProcesoID.length > 0 && { proceso_id: f.ProcesoID.join(',') }),
+  ...(f.CUIL && { cuil: f.CUIL }),
+  ...(Array.isArray(f.CreditoID) && f.CreditoID.length > 0 && { credito_id: f.CreditoID.join(',') }),
+  ...(f.CuotaNro && { cuota_nro: f.CuotaNro }),
+  ...(Array.isArray(f.Tipo) && f.Tipo.length > 0 && { tipo: f.Tipo.join(',') }),
+  ...(f.Capital?.min !== undefined && { capital_min: f.Capital.min }),
+  ...(f.Capital?.max !== undefined && { capital_max: f.Capital.max }),
+  ...(f.Interes?.min !== undefined && { interes_min: f.Interes.min }),
+  ...(f.Interes?.max !== undefined && { interes_max: f.Interes.max }),
+  ...(f.IVA?.min !== undefined && { iva_min: f.IVA.min }),
+  ...(f.IVA?.max !== undefined && { iva_max: f.IVA.max }),
+  ...(f.Total?.min !== undefined && { total_min: f.Total.min }),
+  ...(f.Total?.max !== undefined && { total_max: f.Total.max }),
+  ...(Array.isArray(f.FechaVto) && f.FechaVto.length > 0 && { vto_dates: f.FechaVto.join(',') }),
+  ...(Array.isArray(f.FechaPago) && f.FechaPago.length > 0 && { pago_dates: f.FechaPago.join(',') }),
+  ...(sort?.key && sort?.direction && { sort_by: sort.key, sort_dir: sort.direction }),
+});
 
 const CollectionsListPage = () => {
   const location = useLocation();
@@ -20,33 +65,20 @@ const CollectionsListPage = () => {
   const queryClient = useQueryClient();
 
   // Tab State
-  const [activeTab, setActiveTab] = useState(initialProcesoId ? 'cobranzas' : 'cobranzas');
+  const [activeTab, setActiveTab] = useState('cobranzas');
 
   // --- COBRANZAS STATE ---
   const limit = 1000;
-  
-  const [filter, setFilter] = useState({ 
-    ID: '', 
-    ProcesoID: initialProcesoId, 
-    CUIL: '', 
-    CreditoID: [], 
-    Tipo: '',
-    FechaVto: [],
-    Capital: {},
-    Interes: {},
-    IVA: {},
-    Total: {}
-  });
-  
-  const debouncedFilter = useDebounce(filter, 500);
+
+  const [filter, setFilter] = useState(() => ({
+    ...INITIAL_COBRANZAS_FILTER,
+    ProcesoID: initialProcesoId ? [String(initialProcesoId)] : [],
+  }));
+  const [cobranzasSort, setCobranzasSort] = useState({ key: null, direction: null });
 
   // --- PROCESOS STATE ---
   const [procesos, setProcesos] = useState([]);
   const [loadingProcesos, setLoadingProcesos] = useState(false);
-  const [filterProcesos, setFilterProcesos] = useState({ ID: '', Tipo: [], Estado: [], Fecha: [], FechaCobro: [] });
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
-  const [showTipoFilter, setShowTipoFilter] = useState(false);
-  const [showEstadoFilter, setShowEstadoFilter] = useState(false);
 
   // Edit Modal State for Procesos
   const [isEditing, setIsEditing] = useState(false);
@@ -54,57 +86,44 @@ const CollectionsListPage = () => {
   const [editFormData, setEditFormData] = useState({ estado: '', descripcion: '' });
   const [feedback, setFeedback] = useState(null);
 
-  const TIPOS_DISPONIBLES = ['INDIVIDUAL', 'MASIVO_CSV', 'RECURSO'];
-  const ESTADOS_DISPONIBLES = ['COMPLETADO', 'REVERTIDO', 'PROCESANDO', 'FALLIDO'];
-  const AVAILABLE_FECHAS = useMemo(() => [...new Set(procesos.map(p => p["Fecha Ejecución"]).filter(Boolean))], [procesos]);
-  const AVAILABLE_FECHAS_COBRO = useMemo(() => [...new Set(procesos.map(p => p["Fecha de Cobro"] || p["Fecha Emisión Cobranza"]).filter(Boolean))].sort(), [procesos]);
+  const toggleCobranzasSort = (key) => {
+    setCobranzasSort((prev) => {
+      if (prev.key !== key) return { key, direction: 'asc' };
+      if (prev.direction === 'asc') return { key, direction: 'desc' };
+      return { key: null, direction: null };
+    });
+  };
 
   // --- COBRANZAS FETCH ---
   const fetchCobranzas = async ({ pageParam = 0, queryKey }) => {
-    const [_key, filters] = queryKey;
-    const f = { ...filters };
-    const p = { 
-        skip: pageParam * limit, 
-        limit: limit,
-        ...(f.ID && { id_cobranza: f.ID }),
-        ...(f.ProcesoID && { proceso_id: f.ProcesoID }),
-        ...(f.CUIL && { cuil: f.CUIL }),
-        ...(f.CreditoID && f.CreditoID.length > 0 && { credito_id: f.CreditoID.join(',') }),
-        ...(f.Tipo && { tipo: f.Tipo }),
-        ...(f.Capital?.min !== undefined && { capital_min: f.Capital.min }),
-        ...(f.Capital?.max !== undefined && { capital_max: f.Capital.max }),
-        ...(f.Interes?.min !== undefined && { interes_min: f.Interes.min }),
-        ...(f.Interes?.max !== undefined && { interes_max: f.Interes.max }),
-        ...(f.IVA?.min !== undefined && { iva_min: f.IVA.min }),
-        ...(f.IVA?.max !== undefined && { iva_max: f.IVA.max }),
-        ...(f.Total?.min !== undefined && { total_min: f.Total.min }),
-        ...(f.Total?.max !== undefined && { total_max: f.Total.max }),
-        ...(f.FechaVto && f.FechaVto.length > 0 && { vto_dates: f.FechaVto.join(',') }),
-        ...(f.FechaPago && f.FechaPago.length > 0 && { pago_dates: f.FechaPago.join(',') }),
-    };
-    
+    const [_key, filters, sort] = queryKey;
+    const p = buildCobranzasParams(filters, sort, {
+      skip: pageParam * limit,
+      limit,
+    });
+
     const res = await axiosClient.get('/api/v1/cobranzas', { params: p });
     return res.data;
   };
 
-  const { 
-    data, 
-    isLoading, 
-    isError, 
-    error, 
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
     isFetching,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage
   } = useInfiniteQuery({
-    queryKey: ['cobranzas', debouncedFilter],
+    queryKey: ['cobranzas', filter, cobranzasSort],
     queryFn: fetchCobranzas,
     getNextPageParam: (lastPage, pages) => {
-       const loadedItems = pages.length * limit;
-       if (loadedItems < lastPage.total) {
-           return pages.length;
-       }
-       return undefined;
+      const loadedItems = pages.length * limit;
+      if (loadedItems < lastPage.total) {
+        return pages.length;
+      }
+      return undefined;
     }
   });
 
@@ -118,17 +137,36 @@ const CollectionsListPage = () => {
 
   const cobranzas = useMemo(() => data?.pages.flatMap(page => page.items) || [], [data]);
 
-  const AVAILABLE_CREDIT_IDS = useMemo(() => {
-    return [...new Set(cobranzas.map(c => c["Credito ID"]).filter(Boolean))].sort((a,b)=>a-b).map(String);
-  }, [cobranzas]);
-
   const totalItems = data?.pages[0]?.total || 0;
-  const availableTipos = data?.pages[0]?.available_tipos || ['COMUN', 'ANTICIPO', 'CANCELACION ANTICIPADA', 'BONIFICACION POR CANCELACION ANTICIPADA', 'CUOTA NO COMPRADA', 'PENALTY', 'RECURSO', 'AJUSTE'];
+  const availableTipos = data?.pages[0]?.available_tipos || [];
   const availableVtoDates = data?.pages[0]?.available_vto_dates || [];
   const availablePagoDates = data?.pages[0]?.available_pago_dates || [];
+  const availableCreditoIds = data?.pages[0]?.available_credito_ids || [];
+  const availableProcesoIds = data?.pages[0]?.available_proceso_ids || [];
+
+  const activeCobranzasFilterCount = useMemo(() => {
+    let count = 0;
+    if (filter.ID && String(filter.ID).trim() !== '') count++;
+    if (Array.isArray(filter.ProcesoID) && filter.ProcesoID.length > 0) count++;
+    if (filter.CUIL && String(filter.CUIL).trim() !== '') count++;
+    if (Array.isArray(filter.CreditoID) && filter.CreditoID.length > 0) count++;
+    if (filter.CuotaNro && String(filter.CuotaNro).trim() !== '') count++;
+    if (Array.isArray(filter.FechaVto) && filter.FechaVto.length > 0) count++;
+    if (Array.isArray(filter.Tipo) && filter.Tipo.length > 0) count++;
+    if (isRangeActive(filter.Capital)) count++;
+    if (isRangeActive(filter.Interes)) count++;
+    if (isRangeActive(filter.IVA)) count++;
+    if (isRangeActive(filter.Total)) count++;
+    if (Array.isArray(filter.FechaPago) && filter.FechaPago.length > 0) count++;
+    return count;
+  }, [filter]);
 
   const handleFilterChange = (key, value) => {
     setFilter(prev => ({ ...prev, [key]: value }));
+  };
+
+  const clearCobranzasFilters = () => {
+    setFilter({ ...INITIAL_COBRANZAS_FILTER });
   };
 
   const handleDeleteCobranza = async (id) => {
@@ -137,9 +175,9 @@ const CollectionsListPage = () => {
         await axiosClient.delete(`/api/v1/cobranzas/${id}`);
         queryClient.invalidateQueries({ queryKey: ['cobranzas'] });
         alert('Cobranza eliminada exitosamente.');
-      } catch (error) {
-        console.error('Error al eliminar cobranza:', error);
-        alert(`Error al eliminar cobranza: ${error.response?.data?.detail || error.message}`);
+      } catch (err) {
+        console.error('Error al eliminar cobranza:', err);
+        alert(`Error al eliminar cobranza: ${err.response?.data?.detail || err.message}`);
       }
     }
   };
@@ -162,8 +200,8 @@ const CollectionsListPage = () => {
     try {
       const res = await axiosClient.get('/api/v1/procesos');
       setProcesos(res.data);
-    } catch (error) {
-      alert("Error cargando procesos: " + error.message);
+    } catch (err) {
+      alert("Error cargando procesos: " + err.message);
     } finally {
       setLoadingProcesos(false);
     }
@@ -183,8 +221,8 @@ const CollectionsListPage = () => {
       fetchProcesos();
       // Invalidate cobranzas query as they might have been deleted
       queryClient.invalidateQueries({ queryKey: ['cobranzas'] });
-    } catch (error) {
-      alert("Error eliminando proceso: " + (error.response?.data?.detail || error.message));
+    } catch (err) {
+      alert("Error eliminando proceso: " + (err.response?.data?.detail || err.message));
     }
   };
 
@@ -216,91 +254,56 @@ const CollectionsListPage = () => {
       await fetchProcesos();
       queryClient.invalidateQueries({ queryKey: ['procesos_list'] });
       setTimeout(() => handleEditClose(), 1500);
-    } catch (error) {
-      setFeedback({ type: 'error', message: error.response?.data?.detail || "Error al actualizar el proceso." });
+    } catch (err) {
+      setFeedback({ type: 'error', message: err.response?.data?.detail || "Error al actualizar el proceso." });
     }
   };
 
-  const handleSortProcesos = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
-    setSortConfig({ key, direction });
-  };
+  const ingestionProcesos = useMemo(
+    () => procesos.filter(p => !(p.Tipo || '').startsWith('LIQUIDACIONES_')),
+    [procesos]
+  );
 
-  const handleTipoToggle = (tipo) => {
-    setFilterProcesos(prev => {
-      const current = prev.Tipo;
-      if (current.includes(tipo)) return { ...prev, Tipo: current.filter(e => e !== tipo) };
-      return { ...prev, Tipo: [...current, tipo] };
-    });
-  };
+  const procesosColumns = useMemo(() => [
+    { key: 'ID', type: 'text', sortAccessor: (r) => Number(r.ID) },
+    { key: 'Tipo', type: 'list' },
+    { key: 'Estado', type: 'list' },
+    { key: 'Descripción', type: 'text' },
+    {
+      key: 'FechaCobro',
+      type: 'date',
+      accessor: (r) => r['Fecha de Cobro'] || r['Fecha Emisión Cobranza']
+    },
+    { key: 'Fecha Ejecución', type: 'date' },
+  ], []);
 
-  const handleEstadoToggle = (estado) => {
-    setFilterProcesos(prev => {
-      const current = prev.Estado;
-      if (current.includes(estado)) return { ...prev, Estado: current.filter(e => e !== estado) };
-      return { ...prev, Estado: [...current, estado] };
-    });
-  };
-
-  const filteredAndSortedProcesos = useMemo(() => {
-    let result = procesos.filter(p => !p.Tipo.startsWith('LIQUIDACIONES_'));
-
-    if (filterProcesos.ID) result = result.filter(p => String(p.ID).includes(filterProcesos.ID));
-    if (filterProcesos.Tipo.length > 0) result = result.filter(p => filterProcesos.Tipo.includes(p.Tipo));
-    if (filterProcesos.Estado.length > 0) result = result.filter(p => filterProcesos.Estado.includes(p.Estado));
-    if (filterProcesos.Fecha && filterProcesos.Fecha.length > 0) result = result.filter(p => filterProcesos.Fecha.includes(p["Fecha Ejecución"]));
-    if (filterProcesos.FechaCobro && filterProcesos.FechaCobro.length > 0) {
-      result = result.filter(p => filterProcesos.FechaCobro.includes(p["Fecha de Cobro"] || p["Fecha Emisión Cobranza"]));
-    }
-
-    if (sortConfig.key) {
-      result.sort((a, b) => {
-        let valA = a[sortConfig.key] ?? (sortConfig.key === 'Fecha de Cobro' ? a["Fecha Emisión Cobranza"] : '');
-        let valB = b[sortConfig.key] ?? (sortConfig.key === 'Fecha de Cobro' ? b["Fecha Emisión Cobranza"] : '');
-        if (typeof valA === 'string') valA = valA.toLowerCase();
-        if (typeof valB === 'string') valB = valB.toLowerCase();
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-    return result;
-  }, [procesos, filterProcesos, sortConfig]);
-
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.3, marginLeft: '5px' }}>↕</span>;
-    return <span style={{ marginLeft: '5px' }}>{sortConfig.direction === 'asc' ? '↑' : '↓'}</span>;
-  };
+  const {
+    filters: procesosFilters,
+    setFilter: setProcesosFilter,
+    clearAllFilters: clearAllProcesosFilters,
+    activeFilterCount: activeProcesosFilterCount,
+    availableOptions: procesosAvailableOptions,
+    hasEmptyOptions: procesosHasEmptyOptions,
+    sortedData: filteredAndSortedProcesos,
+    sortConfig: procesosSortConfig,
+    toggleSort: toggleProcesosSort,
+  } = useTableFilters(ingestionProcesos, procesosColumns, { treatDashAsEmpty: true });
 
   const fetchExportData = async (type) => {
     if (type === 'completa') {
-        const res = await axiosClient.get('/api/v1/cobranzas', { params: { skip: 0, limit: 1000000 } });
-        return res.data.items;
+      const res = await axiosClient.get('/api/v1/cobranzas', { params: { skip: 0, limit: 1000000 } });
+      return res.data.items;
     } else {
-        const f = { ...debouncedFilter };
-        const p = { 
-            skip: 0, 
-            limit: 1000000,
-            ...(f.ID && { id_cobranza: f.ID }),
-            ...(f.ProcesoID && { proceso_id: f.ProcesoID }),
-            ...(f.CUIL && { cuil: f.CUIL }),
-            ...(f.CreditoID && f.CreditoID.length > 0 && { credito_id: f.CreditoID.join(',') }),
-            ...(f.Tipo && { tipo: f.Tipo }),
-            ...(f.Capital?.min !== undefined && { capital_min: f.Capital.min }),
-            ...(f.Capital?.max !== undefined && { capital_max: f.Capital.max }),
-            ...(f.Interes?.min !== undefined && { interes_min: f.Interes.min }),
-            ...(f.Interes?.max !== undefined && { interes_max: f.Interes.max }),
-            ...(f.IVA?.min !== undefined && { iva_min: f.IVA.min }),
-            ...(f.IVA?.max !== undefined && { iva_max: f.IVA.max }),
-            ...(f.Total?.min !== undefined && { total_min: f.Total.min }),
-            ...(f.Total?.max !== undefined && { total_max: f.Total.max }),
-            ...(f.FechaVto && f.FechaVto.length > 0 && { vto_dates: f.FechaVto.join(',') }),
-        };
-        const res = await axiosClient.get('/api/v1/cobranzas', { params: p });
-        return res.data.items;
+      const p = buildCobranzasParams(filter, cobranzasSort, { skip: 0, limit: 1000000 });
+      const res = await axiosClient.get('/api/v1/cobranzas', { params: p });
+      return res.data.items;
     }
   };
+
+  const singleSelectedProceso = useMemo(() => {
+    if (filter.ProcesoID.length !== 1 || !procesosData) return null;
+    return procesosData.find(p => String(p.ID) === String(filter.ProcesoID[0])) || null;
+  }, [filter.ProcesoID, procesosData]);
 
   return (
     <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>
@@ -312,36 +315,28 @@ const CollectionsListPage = () => {
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           {activeTab === 'cobranzas' && (
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button 
-                className="btn-secondary" 
-                onClick={() => setFilter({ ProcesoID: '', CreditoID: [], CUIL: '', ID: '', Tipo: '', MediosPago: [], Capital: {}, Interes: {}, IVA: {}, Total: {}, Fecha: { start: '', end: '' }, FechaVto: [], FechaPago: [], Estado: [] })}
-                title="Limpiar todos los filtros"
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '100%', padding: '0 12px' }}
-              >
-                <FilterX size={16} /> Limpiar Filtros
-              </button>
-              <ExportExcelButton 
-                data={cobranzas} 
-                filteredData={cobranzas} 
-                filename="cobranzas_export" 
+              <ClearFiltersButton
+                activeCount={activeCobranzasFilterCount}
+                onClear={clearCobranzasFilters}
+              />
+              <ExportExcelButton
+                data={cobranzas}
+                filteredData={cobranzas}
+                filename="cobranzas_export"
                 fetchData={fetchExportData}
               />
             </div>
           )}
           {activeTab === 'procesos' && (
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button 
-                className="btn-secondary" 
-                onClick={() => setFilterProcesos({ ID: '', Tipo: [], Estado: [], Fecha: [], FechaCobro: [] })}
-                title="Limpiar todos los filtros"
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '100%', padding: '0 12px' }}
-              >
-                <FilterX size={16} /> Limpiar Filtros
-              </button>
-              <ExportExcelButton 
-                data={procesos} 
-                filteredData={filteredAndSortedProcesos} 
-                filename="procesos_ingesta_export" 
+              <ClearFiltersButton
+                activeCount={activeProcesosFilterCount}
+                onClear={clearAllProcesosFilters}
+              />
+              <ExportExcelButton
+                data={ingestionProcesos}
+                filteredData={filteredAndSortedProcesos}
+                filename="procesos_ingesta_export"
               />
             </div>
           )}
@@ -358,9 +353,9 @@ const CollectionsListPage = () => {
           <div className="filter-panel glass-panel" style={{ marginBottom: '15px', padding: '15px', display: 'flex', gap: '15px', alignItems: 'flex-end' }}>
             <div style={{ flex: 1 }}>
               <label style={{ display: 'block', marginBottom: '5px', fontSize: '12px', fontWeight: 'bold' }}>Filtrar por Proceso de Ingesta</label>
-              <select 
-                value={filter.ProcesoID} 
-                onChange={e => handleFilterChange('ProcesoID', e.target.value)}
+              <select
+                value={filter.ProcesoID.length === 1 ? filter.ProcesoID[0] : ''}
+                onChange={e => handleFilterChange('ProcesoID', e.target.value ? [e.target.value] : [])}
                 style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-base)', color: 'var(--text-primary)' }}
               >
                 <option value="">-- Todos los Procesos --</option>
@@ -370,19 +365,15 @@ const CollectionsListPage = () => {
                   </option>
                 ))}
               </select>
-              {filter.ProcesoID && procesosData && (() => {
-                const selectedProceso = procesosData.find(p => String(p.ID) === String(filter.ProcesoID));
-                if (!selectedProceso) return null;
-                return (
-                  <div style={{ marginTop: '8px', fontSize: '12px', fontWeight: 'bold', display: 'flex', gap: '15px', padding: '6px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Fecha Cobro: {selectedProceso["Fecha de Cobro"] || selectedProceso["Fecha Emisión Cobranza"] || "-"}</span>
-                    <span style={{ color: 'var(--text-secondary)' }}>Capital: {formatCurrency(selectedProceso.Capital)}</span>
-                    <span style={{ color: 'var(--text-secondary)' }}>Interés: {formatCurrency(selectedProceso.Interes)}</span>
-                    <span style={{ color: 'var(--text-secondary)' }}>IVA: {formatCurrency(selectedProceso.IVA)}</span>
-                    <span style={{ color: 'var(--accent-primary)' }}>Total: {formatCurrency(selectedProceso.Total)}</span>
-                  </div>
-                );
-              })()}
+              {singleSelectedProceso && (
+                <div style={{ marginTop: '8px', fontSize: '12px', fontWeight: 'bold', display: 'flex', gap: '15px', padding: '6px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>Fecha Cobro: {singleSelectedProceso["Fecha de Cobro"] || singleSelectedProceso["Fecha Emisión Cobranza"] || "-"}</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Capital: {formatCurrency(singleSelectedProceso.Capital)}</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>Interés: {formatCurrency(singleSelectedProceso.Interes)}</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>IVA: {formatCurrency(singleSelectedProceso.IVA)}</span>
+                  <span style={{ color: 'var(--accent-primary)' }}>Total: {formatCurrency(singleSelectedProceso.Total)}</span>
+                </div>
+              )}
             </div>
             <div style={{ flex: 1 }}>
                 <p style={{ fontSize: '12px', opacity: 0.7 }}>
@@ -397,104 +388,135 @@ const CollectionsListPage = () => {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>
-                      ID
-                      <input type="text" placeholder="ID..." value={filter.ID} onChange={e => handleFilterChange('ID', e.target.value)} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px' }} />
+                    <th onClick={() => toggleCobranzasSort('id')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>ID <SortIcon columnKey="id" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelTextFilter
+                          value={filter.ID}
+                          onChange={val => handleFilterChange('ID', val)}
+                          placeholder="ID..."
+                          title="Filtrar ID..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      Lote
+                    <th onClick={() => toggleCobranzasSort('proceso_id')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Lote <SortIcon columnKey="proceso_id" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelListFilter
+                          availableOptions={availableProcesoIds}
+                          selectedOptions={filter.ProcesoID}
+                          onChange={val => handleFilterChange('ProcesoID', val)}
+                          title="Filtrar Lote..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      CUIL
-                      <input type="text" placeholder="CUIL..." value={filter.CUIL} onChange={e => handleFilterChange('CUIL', e.target.value)} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px' }} />
+                    <th onClick={() => toggleCobranzasSort('cuil')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>CUIL <SortIcon columnKey="cuil" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelTextFilter
+                          value={filter.CUIL}
+                          onChange={val => handleFilterChange('CUIL', val)}
+                          placeholder="CUIL..."
+                          title="Filtrar CUIL..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      Crédito
-                      <div style={{ marginTop: '5px' }}>
-                        <ExcelListFilter 
-                          availableOptions={AVAILABLE_CREDIT_IDS}
+                    <th onClick={() => toggleCobranzasSort('credito_id')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Crédito <SortIcon columnKey="credito_id" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelListFilter
+                          availableOptions={availableCreditoIds}
                           selectedOptions={filter.CreditoID}
                           onChange={val => handleFilterChange('CreditoID', val)}
                           title="Filtrar IDs..."
                         />
                       </div>
                     </th>
-                    <th>Cuota</th>
-                    <th>
-                      Fecha Vto
-                      <div style={{ marginTop: '5px' }}>
-                        <ExcelDateFilter 
+                    <th onClick={() => toggleCobranzasSort('cuota_nro')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Cuota <SortIcon columnKey="cuota_nro" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelTextFilter
+                          value={filter.CuotaNro}
+                          onChange={val => handleFilterChange('CuotaNro', val)}
+                          placeholder="Cuota..."
+                          title="Filtrar Cuota..."
+                        />
+                      </div>
+                    </th>
+                    <th onClick={() => toggleCobranzasSort('fecha_vencimiento')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Fecha Vto <SortIcon columnKey="fecha_vencimiento" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelDateFilter
                           availableDates={availableVtoDates}
                           selectedDates={filter.FechaVto || []}
                           onChange={dates => handleFilterChange('FechaVto', dates)}
+                          title="Filtrar Fecha Vto..."
                         />
                       </div>
                     </th>
-                    <th>
-                      Tipo
-                      <details style={{ position: 'relative', marginTop: '5px' }}>
-                        <summary style={{ fontSize: '11px', padding: '4px', cursor: 'pointer', background: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '4px', listStyle: 'none', userSelect: 'none' }}>
-                          {filter.Tipo ? `${filter.Tipo.split(',').length} seleccionados` : 'Todos...'}
-                        </summary>
-                        <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 100, background: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px', width: '200px', maxHeight: '250px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', textAlign: 'left' }}>
-                           {[
-                             { val: 'COMUN', label: 'COMUN' },
-                             { val: 'ANTICIPO', label: 'ANTICIPO' },
-                             { val: 'CANCELACION ANTICIPADA', label: 'CANCELACION ANT.' },
-                             { val: 'BONIFICACION POR CANCELACION ANTICIPADA', label: 'BONIFICACION CA' },
-                             { val: 'CUOTA NO COMPRADA', label: 'CUOTA NO COMPRADA' },
-                             { val: 'PENALTY', label: 'PENALTY' },
-                             { val: 'RECURSO', label: 'RECURSO' },
-                             { val: 'AJUSTE', label: 'AJUSTE' }
-                           ].filter(op => availableTipos.includes(op.val)).map(op => {
-                             const currentSelected = filter.Tipo ? filter.Tipo.split(',') : [];
-                             const isChecked = currentSelected.includes(op.val);
-                             const handleChange = (e) => {
-                               let newSelected = [...currentSelected];
-                               if (e.target.checked) newSelected.push(op.val);
-                               else newSelected = newSelected.filter(v => v !== op.val);
-                               handleFilterChange('Tipo', newSelected.join(','));
-                             };
-                             return (
-                               <label key={op.val} style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', cursor: 'pointer', fontWeight: 'normal' }}>
-                                 <input type="checkbox" checked={isChecked} onChange={handleChange} />
-                                 {op.label}
-                               </label>
-                             );
-                           })}
-                           {availableTipos.length === 0 && (
-                             <div style={{ fontSize: '11px', color: 'var(--text-muted)', padding: '4px' }}>No hay tipos disponibles</div>
-                           )}
-                        </div>
-                      </details>
+                    <th onClick={() => toggleCobranzasSort('tipo')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Tipo <SortIcon columnKey="tipo" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelListFilter
+                          availableOptions={availableTipos}
+                          selectedOptions={filter.Tipo}
+                          onChange={val => handleFilterChange('Tipo', val)}
+                          title="Filtrar Tipo..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      Capital
-                      <ExcelNumberRangeFilter selectedRange={filter.Capital} onChange={r => handleFilterChange('Capital', r)} />
+                    <th onClick={() => toggleCobranzasSort('capital')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Capital <SortIcon columnKey="capital" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelNumberRangeFilter
+                          selectedRange={filter.Capital}
+                          onChange={r => handleFilterChange('Capital', r)}
+                          title="Filtrar Capital..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      Interés
-                      <ExcelNumberRangeFilter selectedRange={filter.Interes} onChange={r => handleFilterChange('Interes', r)} />
+                    <th onClick={() => toggleCobranzasSort('interes')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Interés <SortIcon columnKey="interes" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelNumberRangeFilter
+                          selectedRange={filter.Interes}
+                          onChange={r => handleFilterChange('Interes', r)}
+                          title="Filtrar Interés..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      IVA
-                      <ExcelNumberRangeFilter selectedRange={filter.IVA} onChange={r => handleFilterChange('IVA', r)} />
+                    <th onClick={() => toggleCobranzasSort('iva')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>IVA <SortIcon columnKey="iva" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelNumberRangeFilter
+                          selectedRange={filter.IVA}
+                          onChange={r => handleFilterChange('IVA', r)}
+                          title="Filtrar IVA..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      Total Cobrado
-                      <ExcelNumberRangeFilter selectedRange={filter.Total} onChange={r => handleFilterChange('Total', r)} />
+                    <th onClick={() => toggleCobranzasSort('total')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Total Cobrado <SortIcon columnKey="total" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelNumberRangeFilter
+                          selectedRange={filter.Total}
+                          onChange={r => handleFilterChange('Total', r)}
+                          title="Filtrar Total..."
+                        />
+                      </div>
                     </th>
-                    <th>
-                      Fecha Pago
-                      <div style={{ marginTop: '5px' }}>
-                        <ExcelDateFilter 
+                    <th onClick={() => toggleCobranzasSort('fecha_emision')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      <div>Fecha Pago <SortIcon columnKey="fecha_emision" sortConfig={cobranzasSort} /></div>
+                      <div onClick={e => e.stopPropagation()}>
+                        <ExcelDateFilter
                           availableDates={availablePagoDates}
                           selectedDates={filter.FechaPago || []}
                           onChange={dates => handleFilterChange('FechaPago', dates)}
+                          title="Filtrar Fecha Pago..."
                         />
                       </div>
                     </th>
-                    <th>Acciones</th>
+                    <th style={{ verticalAlign: 'top' }}>Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -506,7 +528,7 @@ const CollectionsListPage = () => {
                     </tr>
                   ) : isError ? (
                     <tr>
-                      <td colSpan="13" className="text-center empty-state" style={{ padding: '40px', color: 'red' }}>
+                      <td colSpan="13" className="text-center empty-state" style={{ padding: '40px', color: 'var(--error)' }}>
                         Error cargando datos: {error.message}
                       </td>
                     </tr>
@@ -536,11 +558,11 @@ const CollectionsListPage = () => {
                         <td style={{ fontWeight: 'bold' }}>{formatCurrency(c.Total)}</td>
                         <td>{c["Fecha Emision"]}</td>
                         <td>
-                          <button 
-                            className="btn-danger" 
+                          <button
+                            className="btn-danger"
                             onClick={() => handleDeleteCobranza(c.ID)}
                             title="Eliminar Cobranza"
-                            style={{ padding: '5px 10px', fontSize: '14px', background: 'transparent', color: 'var(--danger-color)' }}
+                            style={{ padding: '5px 10px', fontSize: '14px', background: 'transparent', color: 'var(--error)' }}
                           >
                             🗑️
                           </button>
@@ -551,8 +573,8 @@ const CollectionsListPage = () => {
                   {hasNextPage && (
                     <tr>
                       <td colSpan="13" style={{ textAlign: 'center', padding: '15px' }}>
-                        <button 
-                          className="btn-primary" 
+                        <button
+                          className="btn-primary"
                           onClick={() => fetchNextPage()}
                           disabled={isFetchingNextPage}
                           style={{ width: 'auto', padding: '8px 20px', margin: '0 auto', display: 'block' }}
@@ -566,24 +588,21 @@ const CollectionsListPage = () => {
                 <tfoot>
                   {(() => {
                     let loteRow = null;
-                    
-                    if (filter.ProcesoID && procesosData) {
-                      const selectedProceso = procesosData.find(p => String(p.ID) === String(filter.ProcesoID));
-                      if (selectedProceso) {
-                        loteRow = (
-                          <tr style={{ opacity: 0.8, fontSize: '0.95em' }}>
-                            <td colSpan="7" style={{ textAlign: 'right' }}>TOTALES (Lote #{selectedProceso.ID}):</td>
-                            <td>{formatCurrency(selectedProceso.Capital)}</td>
-                            <td>{formatCurrency(selectedProceso.Interes)}</td>
-                            <td>{formatCurrency(selectedProceso.IVA)}</td>
-                            <td style={{ color: 'var(--text-muted)' }}>{formatCurrency(selectedProceso.Total)}</td>
-                            <td></td>
-                            <td></td>
-                          </tr>
-                        );
-                      }
+
+                    if (singleSelectedProceso) {
+                      loteRow = (
+                        <tr style={{ opacity: 0.8, fontSize: '0.95em' }}>
+                          <td colSpan="7" style={{ textAlign: 'right' }}>TOTALES (Lote #{singleSelectedProceso.ID}):</td>
+                          <td>{formatCurrency(singleSelectedProceso.Capital)}</td>
+                          <td>{formatCurrency(singleSelectedProceso.Interes)}</td>
+                          <td>{formatCurrency(singleSelectedProceso.IVA)}</td>
+                          <td style={{ color: 'var(--text-muted)' }}>{formatCurrency(singleSelectedProceso.Total)}</td>
+                          <td></td>
+                          <td></td>
+                        </tr>
+                      );
                     }
-                    
+
                     return (
                       <>
                         {loteRow}
@@ -602,7 +621,7 @@ const CollectionsListPage = () => {
                 </tfoot>
               </table>
             </div>
-            
+
           </div>
         </>
       )}
@@ -618,72 +637,81 @@ const CollectionsListPage = () => {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th onClick={() => handleSortProcesos('ID')} style={{ cursor: 'pointer' }}>
-                    ID Lote <SortIcon columnKey="ID" />
-                    <input type="text" placeholder="Filtrar ID..." value={filterProcesos.ID} onChange={e => setFilterProcesos({ ...filterProcesos, ID: e.target.value })} onClick={e => e.stopPropagation()} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px' }} />
-                  </th>
-                  
-                  <th onClick={() => handleSortProcesos('Tipo')} style={{ cursor: 'pointer' }}>
-                    Tipo <SortIcon columnKey="Tipo" />
-                    <div onClick={e => { e.stopPropagation(); setShowTipoFilter(!showTipoFilter); }} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', textAlign: 'center', cursor: 'pointer' }}>
-                      {filterProcesos.Tipo.length === 0 ? "Todos" : `${filterProcesos.Tipo.length} selec.`}
-                    </div>
-                    {showTipoFilter && (
-                      <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100, background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px' }}>
-                        {TIPOS_DISPONIBLES.map(est => (
-                          <label key={est} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 'normal', cursor: 'pointer' }}>
-                            <input type="checkbox" checked={filterProcesos.Tipo.includes(est)} onChange={() => handleTipoToggle(est)} />
-                            {est}
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </th>
-                  
-                  <th onClick={() => handleSortProcesos('Estado')} style={{ cursor: 'pointer' }}>
-                    Estado <SortIcon columnKey="Estado" />
-                    <div onClick={e => { e.stopPropagation(); setShowEstadoFilter(!showEstadoFilter); }} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', textAlign: 'center', cursor: 'pointer' }}>
-                      {filterProcesos.Estado.length === 0 ? "Todos" : `${filterProcesos.Estado.length} selec.`}
-                    </div>
-                    {showEstadoFilter && (
-                      <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100, background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px' }}>
-                        {ESTADOS_DISPONIBLES.map(est => (
-                          <label key={est} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 'normal', cursor: 'pointer' }}>
-                            <input type="checkbox" checked={filterProcesos.Estado.includes(est)} onChange={() => handleEstadoToggle(est)} />
-                            {est}
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </th>
-
-                  <th onClick={() => handleSortProcesos('Descripción')} style={{ cursor: 'pointer' }}>
-                    Descripción <SortIcon columnKey="Descripción" />
-                  </th>
-
-                  <th onClick={() => handleSortProcesos('Fecha de Cobro')} style={{ cursor: 'pointer' }}>
-                    Fecha de Cobro <SortIcon columnKey="Fecha de Cobro" />
-                    <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                      <ExcelDateFilter 
-                        availableDates={AVAILABLE_FECHAS_COBRO}
-                        selectedDates={filterProcesos.FechaCobro || []}
-                        onChange={dates => setFilterProcesos({ ...filterProcesos, FechaCobro: dates })}
+                  <th onClick={() => toggleProcesosSort('ID')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div>ID Lote <SortIcon columnKey="ID" sortConfig={procesosSortConfig} /></div>
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelTextFilter
+                        value={procesosFilters.ID || ''}
+                        onChange={val => setProcesosFilter('ID', val)}
+                        placeholder="Filtrar ID..."
+                        title="Filtrar ID..."
+                        hasEmpty={procesosHasEmptyOptions.ID}
                       />
                     </div>
                   </th>
 
-                  <th onClick={() => handleSortProcesos('Fecha Ejecución')} style={{ cursor: 'pointer' }}>
-                    Fecha Ejecución <SortIcon columnKey="Fecha Ejecución" />
-                    <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                      <ExcelDateFilter 
-                        availableDates={AVAILABLE_FECHAS}
-                        selectedDates={filterProcesos.Fecha}
-                        onChange={dates => setFilterProcesos({ ...filterProcesos, Fecha: dates })}
+                  <th onClick={() => toggleProcesosSort('Tipo')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div>Tipo <SortIcon columnKey="Tipo" sortConfig={procesosSortConfig} /></div>
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={procesosAvailableOptions.Tipo || []}
+                        selectedOptions={procesosFilters.Tipo || []}
+                        onChange={vals => setProcesosFilter('Tipo', vals)}
+                        title="Filtrar Tipo..."
                       />
                     </div>
                   </th>
-                  
-                  <th style={{textAlign: 'center'}}>Acciones</th>
+
+                  <th onClick={() => toggleProcesosSort('Estado')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div>Estado <SortIcon columnKey="Estado" sortConfig={procesosSortConfig} /></div>
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={procesosAvailableOptions.Estado || []}
+                        selectedOptions={procesosFilters.Estado || []}
+                        onChange={vals => setProcesosFilter('Estado', vals)}
+                        title="Filtrar Estado..."
+                      />
+                    </div>
+                  </th>
+
+                  <th onClick={() => toggleProcesosSort('Descripción')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div>Descripción <SortIcon columnKey="Descripción" sortConfig={procesosSortConfig} /></div>
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelTextFilter
+                        value={procesosFilters['Descripción'] || ''}
+                        onChange={val => setProcesosFilter('Descripción', val)}
+                        placeholder="Filtrar Descripción..."
+                        title="Filtrar Descripción..."
+                        hasEmpty={procesosHasEmptyOptions['Descripción']}
+                      />
+                    </div>
+                  </th>
+
+                  <th onClick={() => toggleProcesosSort('FechaCobro')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div>Fecha de Cobro <SortIcon columnKey="FechaCobro" sortConfig={procesosSortConfig} /></div>
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelDateFilter
+                        availableDates={procesosAvailableOptions.FechaCobro || []}
+                        selectedDates={procesosFilters.FechaCobro || []}
+                        onChange={dates => setProcesosFilter('FechaCobro', dates)}
+                        title="Filtrar Fecha de Cobro..."
+                      />
+                    </div>
+                  </th>
+
+                  <th onClick={() => toggleProcesosSort('Fecha Ejecución')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div>Fecha Ejecución <SortIcon columnKey="Fecha Ejecución" sortConfig={procesosSortConfig} /></div>
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelDateFilter
+                        availableDates={procesosAvailableOptions['Fecha Ejecución'] || []}
+                        selectedDates={procesosFilters['Fecha Ejecución'] || []}
+                        onChange={dates => setProcesosFilter('Fecha Ejecución', dates)}
+                        title="Filtrar Fecha Ejecución..."
+                      />
+                    </div>
+                  </th>
+
+                  <th style={{ textAlign: 'center', verticalAlign: 'top' }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
@@ -713,7 +741,7 @@ const CollectionsListPage = () => {
                       <td>
                         <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
                           <button className="btn-secondary" onClick={() => {
-                            setFilter(prev => ({ ...prev, ProcesoID: String(p.ID) }));
+                            setFilter(prev => ({ ...prev, ProcesoID: [String(p.ID)] }));
                             setActiveTab('cobranzas');
                           }} style={{ padding: '4px 8px', fontSize: '14px' }} title="Ver Cobranzas del Lote">
                             👁️
@@ -721,7 +749,7 @@ const CollectionsListPage = () => {
                           <button className="btn-secondary" onClick={() => handleEditOpen(p)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar Proceso">
                             ✏️
                           </button>
-                          <button className="btn-secondary" onClick={() => handleDeleteProceso(p.ID)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }} title="Eliminar Proceso">
+                          <button className="btn-secondary" onClick={() => handleDeleteProceso(p.ID)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar Proceso">
                             🗑️
                           </button>
                         </div>
@@ -752,12 +780,12 @@ const CollectionsListPage = () => {
             <h3 style={{ marginBottom: '24px', fontFamily: 'var(--font-heading)' }}>
               Editar Proceso #{editingRecord?.ID}
             </h3>
-            
+
             {feedback && (
-              <div style={{ 
+              <div style={{
                 marginBottom: '20px', padding: '12px', borderRadius: '8px', fontSize: '14px',
-                backgroundColor: feedback.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)', 
-                color: feedback.type === 'error' ? 'var(--danger-color)' : 'var(--success-color)' 
+                backgroundColor: feedback.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
+                color: feedback.type === 'error' ? 'var(--error)' : 'var(--accent-secondary)'
               }}>
                 {feedback.message}
               </div>
@@ -766,21 +794,21 @@ const CollectionsListPage = () => {
             <form onSubmit={handleEditSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div className="form-group">
                 <label>Estado del Proceso</label>
-                <select 
-                  value={editFormData.estado} 
+                <select
+                  value={editFormData.estado}
                   onChange={e => setEditFormData({...editFormData, estado: e.target.value})}
                   className="input-field"
                   required
                 >
                   <option value="">Seleccione Estado...</option>
-                  {ESTADOS_DISPONIBLES.map(est => <option key={est} value={est}>{est}</option>)}
+                  {PROCESO_ESTADOS_OPTIONS.map(est => <option key={est} value={est}>{est}</option>)}
                 </select>
               </div>
 
               <div className="form-group">
                 <label>Descripción / Observaciones</label>
-                <textarea 
-                  value={editFormData.descripcion} 
+                <textarea
+                  value={editFormData.descripcion}
                   onChange={e => setEditFormData({...editFormData, descripcion: e.target.value})}
                   className="input-field"
                   rows="3"

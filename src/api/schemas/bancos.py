@@ -150,3 +150,36 @@ class MovimientoResponse(MovimientoBase):
     cheque_id: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CuentaSummaryResponse(CuentaBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+    banco: Optional[BancoResponse] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MovimientoListItemResponse(MovimientoBase):
+    id: int
+    created_at: datetime
+    updated_at: datetime
+    concepto: Optional[ConceptoResponse] = None
+    cuenta: Optional[CuentaSummaryResponse] = None
+    monto_asignado: Optional[float] = 0.0
+    saldo_disponible: Optional[float] = 0.0
+    cheque_id: Optional[int] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MovimientoPaginatedResponse(BaseModel):
+    items: List[MovimientoListItemResponse]
+    total: int
+    available_dates: List[str] = []
+    available_conceptos: List[str] = []
+    available_clasificaciones: List[str] = []
+    has_empty_nro_comprobante: bool = False
+    has_empty_descripcion: bool = False
+    has_empty_info_adicional: bool = False

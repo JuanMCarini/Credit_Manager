@@ -3,9 +3,12 @@ import { useAuthStore } from '../store/useAuthStore';
 import useAppStore from '../store/useAppStore';
 import axiosClient from '../api/axiosClient';
 import CurrencyInput from '../components/CurrencyInput';
-import { FilterX } from 'lucide-react';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { getLocalDateISO } from '../utils/dates';
 
 const ChequesPage = () => {
@@ -61,59 +64,34 @@ const ChequesPage = () => {
   const [movimientoSearch, setMovimientoSearch] = useState('');
 
   // Filtros y Ordenamiento
-  const [filter, setFilter] = useState({ ID: '', Emisor: [], Beneficiario: [], Numero: '', Pago: [], Estado: [] });
-  const [sortConfig, setSortConfig] = useState({ key: 'ID', direction: 'desc' });
+  const chequeColumns = useMemo(() => [
+    { key: 'id', type: 'text', accessor: 'id' },
+    { key: 'emisor', type: 'list', accessor: (c) => c.emisor?.razon_social },
+    { key: 'beneficiario', type: 'list', accessor: (c) => c.beneficiario?.razon_social },
+    { key: 'numero', type: 'text', accessor: 'numero' },
+    { key: 'monto', type: 'number', accessor: 'monto' },
+    { key: 'fecha_pago', type: 'date', accessor: 'fecha_pago' },
+    { key: 'estado', type: 'list', accessor: 'estado' },
+  ], []);
 
-  const handleSort = (key) => {
-    setSortConfig(prev => ({
-      key, direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc'
-    }));
-  };
-
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.3, fontSize: '10px', marginLeft: '4px' }}>↕</span>;
-    return sortConfig.direction === 'asc' ? <span style={{ fontSize: '10px', marginLeft: '4px' }}>↑</span> : <span style={{ fontSize: '10px', marginLeft: '4px' }}>↓</span>;
-  };
-
-  const filteredAndSortedCheques = useMemo(() => {
-    let result = [...cheques];
-    if (filter.ID) result = result.filter(c => c.id.toString().includes(filter.ID));
-    if (filter.Emisor.length > 0) result = result.filter(c => filter.Emisor.includes(c.emisor?.razon_social));
-    if (filter.Beneficiario.length > 0) result = result.filter(c => filter.Beneficiario.includes(c.beneficiario?.razon_social));
-    if (filter.Numero) result = result.filter(c => c.numero.toLowerCase().includes(filter.Numero.toLowerCase()));
-    if (filter.Pago.length > 0) result = result.filter(c => filter.Pago.includes(c.fecha_pago));
-    if (filter.Estado.length > 0) result = result.filter(c => filter.Estado.includes(c.estado));
-
-    if (sortConfig.key) {
-      result.sort((a, b) => {
-        let valA, valB;
-        if (sortConfig.key === 'ID') { valA = a.id; valB = b.id; }
-        else if (sortConfig.key === 'Emisor') { valA = a.emisor?.razon_social || ''; valB = b.emisor?.razon_social || ''; }
-        else if (sortConfig.key === 'Beneficiario') { valA = a.beneficiario?.razon_social || ''; valB = b.beneficiario?.razon_social || ''; }
-        else if (sortConfig.key === 'Número') { valA = a.numero; valB = b.numero; }
-        else if (sortConfig.key === 'Monto') { valA = parseFloat(a.monto); valB = parseFloat(b.monto); }
-        else if (sortConfig.key === 'Pago') { valA = a.fecha_pago; valB = b.fecha_pago; }
-        else if (sortConfig.key === 'Estado') { valA = a.estado; valB = b.estado; }
-        
-        if (typeof valA === 'string') valA = valA.toLowerCase();
-        if (typeof valB === 'string') valB = valB.toLowerCase();
-        
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-    return result;
-  }, [cheques, filter, sortConfig]);
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData: filteredAndSortedCheques,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(cheques, chequeColumns, {
+    initialSort: { key: 'id', direction: 'desc' },
+    treatDashAsEmpty: true,
+  });
 
   const totalMonto = useMemo(() => {
     return filteredAndSortedCheques.reduce((sum, c) => sum + parseFloat(c.monto || 0), 0);
   }, [filteredAndSortedCheques]);
-
-  const AVAILABLE_EMISORES = useMemo(() => [...new Set(cheques.map(c => c.emisor?.razon_social).filter(Boolean))].sort(), [cheques]);
-  const AVAILABLE_BENEFICIARIOS = useMemo(() => [...new Set(cheques.map(c => c.beneficiario?.razon_social).filter(Boolean))].sort(), [cheques]);
-  const AVAILABLE_ESTADOS = useMemo(() => [...new Set(cheques.map(c => c.estado).filter(Boolean))].sort(), [cheques]);
-  const AVAILABLE_PAGOS = useMemo(() => [...new Set(cheques.map(c => c.fecha_pago).filter(Boolean))].sort(), [cheques]);
   
   // Initial Forms
   const initialChequeForm = {
@@ -420,14 +398,11 @@ const ChequesPage = () => {
           <p className="page-subtitle">Gestión de cheques propios y de terceros</p>
         </div>
         <div style={{ display: 'flex', gap: '10px' }}>
-          <button 
+          <ClearFiltersButton
+            activeCount={activeFilterCount}
+            onClear={clearAllFilters}
             className="btn btn-secondary"
-            onClick={() => setFilter({ ID: '', Emisor: [], Beneficiario: [], Numero: '', Pago: [], Estado: [] })}
-            title="Limpiar todos los filtros"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            <FilterX size={16} /> Limpiar Filtros
-          </button>
+          />
           {!isAuditor && (
             <button className="btn btn-primary" onClick={() => setShowNuevoCheque(true)}>
               Nuevo Cheque
@@ -440,44 +415,82 @@ const ChequesPage = () => {
         <table className="data-table">
           <thead>
             <tr>
-              <th onClick={() => handleSort('ID')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>ID <SortIcon columnKey="ID" /></div>
+              <th onClick={() => toggleSort('id')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>ID <SortIcon columnKey="id" sortConfig={sortConfig} /></div>
                 <div onClick={e => e.stopPropagation()} style={{ padding: '0 2px' }}>
-                  <input type="text" placeholder="Filtrar..." value={filter.ID} onChange={e => setFilter({ ...filter, ID: e.target.value })} style={{ width: '100%', marginTop: '5px', padding: '4px 6px', fontSize: '11px', boxSizing: 'border-box', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-color)', height: '26px' }} />
+                  <ExcelTextFilter
+                    value={filters.id || ''}
+                    onChange={val => setFilter('id', val)}
+                    placeholder="Filtrar ID..."
+                    title="Filtrar ID..."
+                    hasEmpty={hasEmptyOptions.id}
+                  />
                 </div>
               </th>
-              <th onClick={() => handleSort('Emisor')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Emisor <SortIcon columnKey="Emisor" /></div>
+              <th onClick={() => toggleSort('emisor')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Emisor <SortIcon columnKey="emisor" sortConfig={sortConfig} /></div>
                 <div onClick={e => e.stopPropagation()}>
-                  <ExcelListFilter availableOptions={AVAILABLE_EMISORES} selectedOptions={filter.Emisor} onChange={val => setFilter({ ...filter, Emisor: val })} title="Filtrar Emisor..." />
+                  <ExcelListFilter
+                    availableOptions={availableOptions.emisor || []}
+                    selectedOptions={filters.emisor || []}
+                    onChange={val => setFilter('emisor', val)}
+                    title="Filtrar Emisor..."
+                  />
                 </div>
               </th>
-              <th onClick={() => handleSort('Beneficiario')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Beneficiario <SortIcon columnKey="Beneficiario" /></div>
+              <th onClick={() => toggleSort('beneficiario')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Beneficiario <SortIcon columnKey="beneficiario" sortConfig={sortConfig} /></div>
                 <div onClick={e => e.stopPropagation()}>
-                  <ExcelListFilter availableOptions={AVAILABLE_BENEFICIARIOS} selectedOptions={filter.Beneficiario} onChange={val => setFilter({ ...filter, Beneficiario: val })} title="Filtrar Beneficiario..." />
+                  <ExcelListFilter
+                    availableOptions={availableOptions.beneficiario || []}
+                    selectedOptions={filters.beneficiario || []}
+                    onChange={val => setFilter('beneficiario', val)}
+                    title="Filtrar Beneficiario..."
+                  />
                 </div>
               </th>
-              <th onClick={() => handleSort('Número')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Número <SortIcon columnKey="Número" /></div>
+              <th onClick={() => toggleSort('numero')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Número <SortIcon columnKey="numero" sortConfig={sortConfig} /></div>
                 <div onClick={e => e.stopPropagation()} style={{ padding: '0 2px' }}>
-                  <input type="text" placeholder="Filtrar..." value={filter.Numero} onChange={e => setFilter({ ...filter, Numero: e.target.value })} style={{ width: '100%', marginTop: '5px', padding: '4px 6px', fontSize: '11px', boxSizing: 'border-box', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-color)', height: '26px' }} />
+                  <ExcelTextFilter
+                    value={filters.numero || ''}
+                    onChange={val => setFilter('numero', val)}
+                    placeholder="Filtrar número..."
+                    title="Filtrar Número..."
+                    hasEmpty={hasEmptyOptions.numero}
+                  />
                 </div>
               </th>
-              <th onClick={() => handleSort('Monto')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Monto <SortIcon columnKey="Monto" /></div>
-                <div style={{ height: '31px' }}></div>
-              </th>
-              <th onClick={() => handleSort('Pago')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Pago <SortIcon columnKey="Pago" /></div>
+              <th onClick={() => toggleSort('monto')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Monto <SortIcon columnKey="monto" sortConfig={sortConfig} /></div>
                 <div onClick={e => e.stopPropagation()}>
-                  <ExcelDateFilter selectedDates={filter.Pago} onChange={val => setFilter({ ...filter, Pago: val })} availableDates={AVAILABLE_PAGOS} />
+                  <ExcelNumberRangeFilter
+                    selectedRange={filters.monto || {}}
+                    onChange={val => setFilter('monto', val)}
+                    title="Filtrar Monto..."
+                  />
                 </div>
               </th>
-              <th onClick={() => handleSort('Estado')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Estado <SortIcon columnKey="Estado" /></div>
+              <th onClick={() => toggleSort('fecha_pago')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Pago <SortIcon columnKey="fecha_pago" sortConfig={sortConfig} /></div>
                 <div onClick={e => e.stopPropagation()}>
-                  <ExcelListFilter availableOptions={AVAILABLE_ESTADOS} selectedOptions={filter.Estado} onChange={val => setFilter({ ...filter, Estado: val })} title="Filtrar Estado..." />
+                  <ExcelDateFilter
+                    availableDates={availableOptions.fecha_pago || []}
+                    selectedDates={filters.fecha_pago || []}
+                    onChange={val => setFilter('fecha_pago', val)}
+                    title="Filtrar Pago..."
+                  />
+                </div>
+              </th>
+              <th onClick={() => toggleSort('estado')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top', padding: '10px 5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '8px', minHeight: '20px' }}>Estado <SortIcon columnKey="estado" sortConfig={sortConfig} /></div>
+                <div onClick={e => e.stopPropagation()}>
+                  <ExcelListFilter
+                    availableOptions={availableOptions.estado || []}
+                    selectedOptions={filters.estado || []}
+                    onChange={val => setFilter('estado', val)}
+                    title="Filtrar Estado..."
+                  />
                 </div>
               </th>
               <th style={{ textAlign: 'center', verticalAlign: 'top', padding: '10px 5px' }}>
@@ -502,13 +515,13 @@ const ChequesPage = () => {
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap', alignItems: 'center' }}>
                     {c.movimiento_id ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <span className="badge" style={{ backgroundColor: 'var(--success-color)', fontSize: '10px' }} title={`Movimiento Bancario ID: ${c.movimiento_id}`}>
+                        <span className="badge" style={{ backgroundColor: 'var(--accent-secondary)', fontSize: '10px' }} title={`Movimiento Bancario ID: ${c.movimiento_id}`}>
                           🏦 Vinculado
                         </span>
                         {!isAuditor && (
                           <button 
                             className="btn-secondary"
-                            style={{ padding: '2px 6px', fontSize: '12px', color: 'var(--danger-color)', border: 'none', background: 'transparent' }}
+                            style={{ padding: '2px 6px', fontSize: '12px', color: 'var(--error)', border: 'none', background: 'transparent' }}
                             title="Desvincular Movimiento"
                             onClick={() => handleDesasignarMovimiento(c)}
                           >
@@ -521,7 +534,7 @@ const ChequesPage = () => {
                         {!isAuditor && c.es_propio && c.estado !== 'DEBITADO' && (
                           <button 
                             className="btn-secondary"
-                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }}
+                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
                             title="Debitar Cheque"
                             onClick={() => abrirModalMovimiento(c)}
                           >
@@ -531,7 +544,7 @@ const ChequesPage = () => {
                         {!isAuditor && !c.es_propio && c.is_beneficiario_empresa && c.estado !== 'ACREDITADO' && (
                           <button 
                             className="btn-secondary"
-                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--success-color)' }}
+                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--accent-secondary)' }}
                             title="Acreditar Cheque"
                             onClick={() => abrirModalMovimiento(c)}
                           >
@@ -580,7 +593,7 @@ const ChequesPage = () => {
                         </button>
                         <button 
                           className="btn-secondary"
-                          style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }}
+                          style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
                           title="Eliminar"
                           onClick={() => handleBorrarCheque(c.id)}
                         >
@@ -592,10 +605,9 @@ const ChequesPage = () => {
                 </td>
               </tr>
             ))}
-            {cheques.length === 0 && (
+            {cheques.length === 0 ? (
               <tr><td colSpan="8" style={{ textAlign: 'center', padding: '20px' }}>No hay cheques en cartera.</td></tr>
-            )}
-            {filteredAndSortedCheques.length === 0 && (
+            ) : filteredAndSortedCheques.length === 0 && (
               <tr><td colSpan="8" style={{ textAlign: 'center', padding: '20px' }}>No hay cheques para los filtros seleccionados</td></tr>
             )}
           </tbody>
@@ -664,7 +676,7 @@ const ChequesPage = () => {
                   <label>Imagen del Cheque (Opcional)</label>
                   <input type="file" className="form-control" accept="image/jpeg,image/png,application/pdf" onChange={e => setImagenFile(e.target.files[0])} />
                   {editingChequeId && selectedCheque?.imagen_path && (
-                     <small style={{ color: 'var(--text-color)', opacity: 0.8, display: 'block', marginTop: '5px' }}>
+                     <small style={{ color: 'var(--text-primary)', opacity: 0.8, display: 'block', marginTop: '5px' }}>
                        Ya tiene una imagen subida. Seleccionar una nueva la reemplazará.
                      </small>
                   )}
@@ -697,10 +709,10 @@ const ChequesPage = () => {
               fontSize: '14px',
               flexWrap: 'wrap'
             }}>
-               <div><span style={{color: 'var(--text-color)', opacity: 0.7}}>Emisor:</span> <strong>{selectedCheque.emisor?.razon_social} {selectedCheque.es_propio && <span className="badge">PROPIO</span>}</strong></div>
-               <div><span style={{color: 'var(--text-color)', opacity: 0.7}}>Fecha Emisión:</span> <strong>{selectedCheque.fecha_emision.split('-').reverse().join('/')}</strong></div>
-               <div><span style={{color: 'var(--text-color)', opacity: 0.7}}>Fecha Pago:</span> <strong>{selectedCheque.fecha_pago.split('-').reverse().join('/')}</strong></div>
-               <div><span style={{color: 'var(--text-color)', opacity: 0.7}}>Monto:</span> <strong style={{color: 'var(--success-color)'}}>${Number(selectedCheque.monto).toLocaleString('es-AR', {minimumFractionDigits: 2})}</strong></div>
+               <div><span style={{color: 'var(--text-primary)', opacity: 0.7}}>Emisor:</span> <strong>{selectedCheque.emisor?.razon_social} {selectedCheque.es_propio && <span className="badge">PROPIO</span>}</strong></div>
+               <div><span style={{color: 'var(--text-primary)', opacity: 0.7}}>Fecha Emisión:</span> <strong>{selectedCheque.fecha_emision.split('-').reverse().join('/')}</strong></div>
+               <div><span style={{color: 'var(--text-primary)', opacity: 0.7}}>Fecha Pago:</span> <strong>{selectedCheque.fecha_pago.split('-').reverse().join('/')}</strong></div>
+               <div><span style={{color: 'var(--text-primary)', opacity: 0.7}}>Monto:</span> <strong style={{color: 'var(--accent-secondary)'}}>${Number(selectedCheque.monto).toLocaleString('es-AR', {minimumFractionDigits: 2})}</strong></div>
             </div>
             <form onSubmit={handleOperarCheque}>
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
@@ -793,7 +805,7 @@ const ChequesPage = () => {
                         flexDirection: 'column',
                         justifyContent: 'center'
                       }}>
-                        <h4 style={{ margin: '0 0 15px 0', fontSize: '15px', color: 'var(--primary-color)', textAlign: 'center' }}>Vista Previa de Liquidación</h4>
+                        <h4 style={{ margin: '0 0 15px 0', fontSize: '15px', color: 'var(--accent-primary)', textAlign: 'center' }}>Vista Previa de Liquidación</h4>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                             <span>Plazo Calculado:</span> <strong>{plazo} días</strong>
@@ -802,19 +814,19 @@ const ChequesPage = () => {
                             <span>Valor Nominal:</span> <strong>{formatter.format(monto)}</strong>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Intereses:</span> <strong style={{ color: 'var(--danger-color)' }}>- {formatter.format(intereses)}</strong>
+                            <span>Intereses:</span> <strong style={{ color: 'var(--error)' }}>- {formatter.format(intereses)}</strong>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Gastos:</span> <strong style={{ color: 'var(--danger-color)' }}>- {formatter.format(gastos)}</strong>
+                            <span>Gastos:</span> <strong style={{ color: 'var(--error)' }}>- {formatter.format(gastos)}</strong>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                            <span>IVA (21%):</span> <strong style={{ color: 'var(--danger-color)' }}>- {formatter.format(iva)}</strong>
+                            <span>IVA (21%):</span> <strong style={{ color: 'var(--error)' }}>- {formatter.format(iva)}</strong>
                           </div>
                         </div>
                         <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '15px 0' }} />
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '16px', fontWeight: 'bold' }}>
                           <span>Neto a {selectedCheque.es_propio ? 'Recibir' : 'Pagar'}:</span> 
-                          <span style={{ color: 'var(--success-color)' }}>{formatter.format(importe_neto)}</span>
+                          <span style={{ color: 'var(--accent-secondary)' }}>{formatter.format(importe_neto)}</span>
                         </div>
                       </div>
                     );
@@ -895,7 +907,7 @@ const ChequesPage = () => {
                   )}
                </div>
             ) : (
-               <p style={{ textAlign: 'center', color: 'var(--text-color)', opacity: 0.8, marginBottom: '20px' }}>
+               <p style={{ textAlign: 'center', color: 'var(--text-primary)', opacity: 0.8, marginBottom: '20px' }}>
                   No hay imagen subida para este cheque.
                </p>
             )}
@@ -950,19 +962,19 @@ const ChequesPage = () => {
                     {operacionesList.map(op => (
                       <tr key={op.id} style={{ background: 'rgba(255,255,255,0.05)', borderRadius: '8px', fontSize: '13px' }}>
                         <td style={{ padding: '15px 12px' }}>{op.fecha_operacion.split('-').reverse().join('/')}</td>
-                        <td style={{ padding: '15px 12px' }}><span className={`badge`} style={{ background: op.tipo_operacion === 'COMPRA' ? 'var(--primary-color)' : 'var(--secondary-color)', fontSize: '11px'}}>{op.tipo_operacion}</span></td>
+                        <td style={{ padding: '15px 12px' }}><span className={`badge`} style={{ background: op.tipo_operacion === 'COMPRA' ? 'var(--accent-primary)' : 'var(--accent-secondary)', fontSize: '11px'}}>{op.tipo_operacion}</span></td>
                         <td style={{ padding: '15px 12px', fontWeight: 'bold' }}>{operadores.find(o => o.cuit === op.operador_cuil)?.razon_social || op.operador_cuil}</td>
                         <td style={{ padding: '15px 12px', textAlign: 'right' }}>{(op.tna_descuento * 100).toFixed(2)}%</td>
                         <td style={{ padding: '15px 12px', textAlign: 'right' }}>{op.plazo_dias + op.dias_castigo} d</td>
-                        <td style={{ padding: '15px 12px', textAlign: 'right', color: 'var(--danger-color)' }}>{formatter.format(op.intereses)}</td>
-                        <td style={{ padding: '15px 12px', textAlign: 'right', color: 'var(--danger-color)' }}>{formatter.format(op.gastos)} <br/><span style={{fontSize: '10px', opacity: 0.7}}>({(op.porcentaje_gastos * 100).toFixed(2)}%)</span></td>
-                        <td style={{ padding: '15px 12px', textAlign: 'right', color: 'var(--danger-color)' }}>{formatter.format(op.iva)}</td>
-                        <td style={{ padding: '15px 12px', textAlign: 'right', fontWeight: 'bold', color: 'var(--danger-color)' }}>{formatter.format(op.monto_descontado)}</td>
-                        <td style={{ padding: '15px 12px', textAlign: 'right', fontWeight: 'bold', color: 'var(--success-color)' }}>{formatter.format(op.importe_neto_recibir)}</td>
+                        <td style={{ padding: '15px 12px', textAlign: 'right', color: 'var(--error)' }}>{formatter.format(op.intereses)}</td>
+                        <td style={{ padding: '15px 12px', textAlign: 'right', color: 'var(--error)' }}>{formatter.format(op.gastos)} <br/><span style={{fontSize: '10px', opacity: 0.7}}>({(op.porcentaje_gastos * 100).toFixed(2)}%)</span></td>
+                        <td style={{ padding: '15px 12px', textAlign: 'right', color: 'var(--error)' }}>{formatter.format(op.iva)}</td>
+                        <td style={{ padding: '15px 12px', textAlign: 'right', fontWeight: 'bold', color: 'var(--error)' }}>{formatter.format(op.monto_descontado)}</td>
+                        <td style={{ padding: '15px 12px', textAlign: 'right', fontWeight: 'bold', color: 'var(--accent-secondary)' }}>{formatter.format(op.importe_neto_recibir)}</td>
                         <td style={{ padding: '15px 12px' }}>
                           <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
                             <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '15px' }} title="Editar" onClick={() => handleEditarOperacion(op)}>✏️</button>
-                            <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '15px', color: 'var(--danger-color)' }} title="Eliminar" onClick={() => handleBorrarOperacion(op)}>🗑️</button>
+                            <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '15px', color: 'var(--error)' }} title="Eliminar" onClick={() => handleBorrarOperacion(op)}>🗑️</button>
                           </div>
                         </td>
                       </tr>
@@ -1032,7 +1044,7 @@ const ChequesPage = () => {
                           {m.descripcion && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{m.descripcion}</div>}
                         </td>
                         <td>{m.nro_comprobante || '-'}</td>
-                        <td style={{ color: m.monto < 0 ? 'var(--danger-color)' : 'var(--success-color)', fontWeight: 'bold' }}>
+                        <td style={{ color: m.monto < 0 ? 'var(--error)' : 'var(--accent-secondary)', fontWeight: 'bold' }}>
                           ${Number(m.monto).toLocaleString('es-AR', {minimumFractionDigits: 2})}
                         </td>
                         <td>

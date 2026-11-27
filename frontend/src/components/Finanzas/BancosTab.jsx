@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { DollarSign, Plus, Edit2, Trash2, Calendar, Landmark, Settings, Upload } from 'lucide-react';
+import { DollarSign, Plus, Landmark, Settings, Upload } from 'lucide-react';
 import axiosClient from '../../api/axiosClient';
 import CuentaModal from './CuentaModal';
 import MovimientoModal from './MovimientoModal';
@@ -7,21 +7,16 @@ import MovimientoPagoModal from './MovimientoPagoModal';
 import ModalAsignarCheque from './ModalAsignarCheque';
 import ExcelDateFilter from '../ExcelDateFilter';
 import ExcelListFilter from '../ExcelListFilter';
+import ExcelTextFilter from '../ExcelTextFilter';
+import ExcelNumberRangeFilter from '../ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../TableFilterControls';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { useDebounce } from '../../hooks/useDebounce';
 import useAppStore from '../../store/useAppStore';
 
-const FilterInput = ({ col, columnFilters, setColumnFilters }) => (
-  <div onClick={e => e.stopPropagation()}>
-    <input 
-      type="text" 
-      placeholder="Filtrar..." 
-      value={columnFilters[col] || ''} 
-      onChange={(e) => setColumnFilters(prev => ({ ...prev, [col]: e.target.value }))}
-      style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box', fontWeight: 'normal' }}
-    />
-  </div>
-);
+const isRangeActive = (range) =>
+  range &&
+  ((range.min !== undefined && range.min !== null && String(range.min).trim() !== '') ||
+    (range.max !== undefined && range.max !== null && String(range.max).trim() !== ''));
 
 const BancosTab = () => {
   const queryClient = useQueryClient();
@@ -30,7 +25,6 @@ const BancosTab = () => {
   const [cuentas, setCuentas] = useState([]);
   const [selectedCuentaId, setSelectedCuentaId] = useState('');
   const [kpis, setKpis] = useState({ saldo: 0, saldo_fci: 0, saldo_plazo_fijo: 0 });
-  const [loading, setLoading] = useState(false);
 
   // Modals state
   const [isCuentaModalOpen, setIsCuentaModalOpen] = useState(false);
@@ -41,10 +35,11 @@ const BancosTab = () => {
   const [isPagoModalOpen, setIsPagoModalOpen] = useState(false);
   const [selectedPagoMovimiento, setSelectedPagoMovimiento] = useState(null);
 
-  // Filters for Movimientos
+  // Filters & Sorting for Movimientos
   const [filtroDesde, setFiltroDesde] = useState('');
   const [filtroHasta, setFiltroHasta] = useState('');
   const [columnFilters, setColumnFilters] = useState({});
+  const [sortConfig, setSortConfig] = useState({ key: null, direction: null });
 
   // Bulk Edit State
   const [selectedMovimientoIds, setSelectedMovimientoIds] = useState([]);
@@ -52,6 +47,52 @@ const BancosTab = () => {
   const [bulkConceptoId, setBulkConceptoId] = useState('');
   const [bulkGuardarRelacion, setBulkGuardarRelacion] = useState(true);
   const [bulkUpdating, setBulkUpdating] = useState(false);
+
+  const setColumnFilter = useCallback((key, value) => {
+    setColumnFilters((prev) => {
+      const isArrayCol = key === 'fecha' || key === 'concepto' || key === 'clasificacion';
+      const isRangeCol = key === 'ingreso' || key === 'egreso';
+      const isEmpty = isArrayCol
+        ? !Array.isArray(value) || value.length === 0
+        : isRangeCol
+        ? !isRangeActive(value)
+        : !value || String(value).trim() === '';
+
+      if (isEmpty) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: value };
+    });
+  }, []);
+
+  const clearAllFilters = useCallback(() => {
+    setFiltroDesde('');
+    setFiltroHasta('');
+    setColumnFilters({});
+  }, []);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (filtroDesde) count++;
+    if (filtroHasta) count++;
+    count += Object.keys(columnFilters).length;
+    return count;
+  }, [filtroDesde, filtroHasta, columnFilters]);
+
+  const toggleSort = useCallback((key) => {
+    setSortConfig((prev) => {
+      if (prev.key !== key) return { key, direction: 'asc' };
+      if (prev.direction === 'asc') return { key, direction: 'desc' };
+      return { key: null, direction: null };
+    });
+  }, []);
+
+  useEffect(() => {
+    setSelectedMovimientoIds([]);
+  }, [selectedCuentaId]);
 
   const fetchCuentas = useCallback(async () => {
     try {
@@ -65,8 +106,6 @@ const BancosTab = () => {
     }
   }, [selectedCuentaId]);
 
-  const debouncedColumnFilters = useDebounce(columnFilters, 500);
-
   const fetchKpis = useCallback(async () => {
     if (!selectedCuentaId) return;
     try {
@@ -78,28 +117,28 @@ const BancosTab = () => {
   }, [selectedCuentaId, filtroDesde, filtroHasta]);
 
   const fetchMovimientos = async ({ pageParam = 0, queryKey }) => {
-    const [_key, cuentaId, desde, hasta, filters] = queryKey;
+    const [_key, cuentaId, desde, hasta, filters, sort] = queryKey;
     if (!cuentaId) return { items: [], total: 0 };
-    
+
     const p = {
       skip: pageParam * limit,
       limit: limit,
       cuenta_id: cuentaId,
       fecha_desde: desde || undefined,
       fecha_hasta: hasta || undefined,
+      ...(Array.isArray(filters.fecha) && filters.fecha.length > 0 && { fechas: filters.fecha.join(',') }),
+      ...(Array.isArray(filters.concepto) && filters.concepto.length > 0 && { concepto_nombre: filters.concepto.join(',') }),
+      ...(Array.isArray(filters.clasificacion) && filters.clasificacion.length > 0 && { clasificacion_nombre: filters.clasificacion.join(',') }),
       ...(filters.nro_comprobante && { nro_comprobante: filters.nro_comprobante }),
       ...(filters.descripcion && { descripcion: filters.descripcion }),
       ...(filters.info_adicional && { info_adicional: filters.info_adicional }),
-      ...(filters.concepto && filters.concepto.length > 0 && { concepto_nombre: filters.concepto.join(',') }),
-      ...(filters.clasificacion && filters.clasificacion.length > 0 && { clasificacion_nombre: filters.clasificacion.join(',') }),
-      ...(filters.ingreso && { ingreso_str: filters.ingreso }),
-      ...(filters.egreso && { egreso_str: filters.egreso }),
+      ...(filters.ingreso?.min !== undefined && { ingreso_min: filters.ingreso.min }),
+      ...(filters.ingreso?.max !== undefined && { ingreso_max: filters.ingreso.max }),
+      ...(filters.egreso?.min !== undefined && { egreso_min: filters.egreso.min }),
+      ...(filters.egreso?.max !== undefined && { egreso_max: filters.egreso.max }),
+      ...(sort?.key && sort?.direction && { sort_by: sort.key, sort_dir: sort.direction }),
     };
-    
-    // We do local filtering on 'fecha' in the frontend using list filters, so if they pass 'fecha', send it as fecha_desde/hasta
-    // But since the frontend uses it as an ExcelListFilter (specific dates), we can just filter it locally later or send it.
-    // For now, let's just let the endpoint return what it returns, and we can do small local filtering if needed, or pass it to backend.
-    
+
     const res = await axiosClient.get('/api/finanzas/movimientos', { params: p });
     return res.data;
   };
@@ -112,20 +151,26 @@ const BancosTab = () => {
     hasNextPage,
     isFetchingNextPage
   } = useInfiniteQuery({
-    queryKey: ['movimientos', selectedCuentaId, filtroDesde, filtroHasta, debouncedColumnFilters],
+    queryKey: ['movimientos', selectedCuentaId, filtroDesde, filtroHasta, columnFilters, sortConfig],
     queryFn: fetchMovimientos,
     enabled: !!selectedCuentaId,
     getNextPageParam: (lastPage, pages) => {
-       const loadedItems = pages.length * limit;
-       if (loadedItems < (lastPage?.total || 0)) {
-           return pages.length;
-       }
-       return undefined;
+      const loadedItems = pages.length * limit;
+      if (loadedItems < (lastPage?.total || 0)) {
+        return pages.length;
+      }
+      return undefined;
     }
   });
 
   const movimientos = useMemo(() => data?.pages.flatMap(page => page.items) || [], [data]);
   const totalItems = data?.pages[0]?.total || 0;
+  const availableDates = data?.pages[0]?.available_dates || [];
+  const availableConceptos = data?.pages[0]?.available_conceptos || [];
+  const availableClasificaciones = data?.pages[0]?.available_clasificaciones || [];
+  const hasEmptyNroComprobante = Boolean(data?.pages[0]?.has_empty_nro_comprobante);
+  const hasEmptyDescripcion = Boolean(data?.pages[0]?.has_empty_descripcion);
+  const hasEmptyInfoAdicional = Boolean(data?.pages[0]?.has_empty_info_adicional);
 
   useEffect(() => {
     fetchCuentas();
@@ -168,14 +213,14 @@ const BancosTab = () => {
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
-      setSelectedMovimientoIds(filteredMovimientos.map(m => m.id));
+      setSelectedMovimientoIds(movimientos.map(m => m.id));
     } else {
       setSelectedMovimientoIds([]);
     }
   };
 
   const handleSelectMovimiento = (id) => {
-    setSelectedMovimientoIds(prev => 
+    setSelectedMovimientoIds(prev =>
       prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
     );
   };
@@ -266,32 +311,10 @@ const BancosTab = () => {
     }).format(value || 0);
   };
 
-  const uniqueDates = useMemo(() => {
-    return [...new Set(movimientos.map(m => m.fecha))].filter(Boolean).sort();
-  }, [movimientos]);
-
-  const uniqueConceptos = useMemo(() => {
-    const list = movimientos.map(m => m.concepto?.name).filter(Boolean);
-    return [...new Set(list)].sort();
-  }, [movimientos]);
-
-  const uniqueClasificaciones = useMemo(() => {
-    const list = movimientos.map(m => m.concepto?.clasificacion?.name).filter(Boolean);
-    return [...new Set(list)].sort();
-  }, [movimientos]);
-
-  const filteredMovimientos = useMemo(() => {
-    let result = movimientos;
-    if (debouncedColumnFilters['fecha'] && debouncedColumnFilters['fecha'].length > 0) {
-      result = result.filter(m => debouncedColumnFilters['fecha'].includes(m.fecha));
-    }
-    return result;
-  }, [movimientos, debouncedColumnFilters]);
-
   const subtotals = useMemo(() => {
     let ingresos = 0;
     let egresos = 0;
-    filteredMovimientos.forEach(mov => {
+    movimientos.forEach(mov => {
       const cat = mov.concepto?.tipo_movimiento;
       const isIngreso = cat === 'Ingreso' || cat === 'Rescate FCI' || cat === 'Egresos de plazo fijo';
       if (isIngreso) {
@@ -301,7 +324,7 @@ const BancosTab = () => {
       }
     });
     return { ingresos, egresos };
-  }, [filteredMovimientos]);
+  }, [movimientos]);
 
   const selectedCuenta = useMemo(() => {
     return cuentas.find(c => c.id == selectedCuentaId);
@@ -311,7 +334,7 @@ const BancosTab = () => {
 
   return (
     <div style={{ animation: 'fadeIn 0.3s ease-in-out' }}>
-      
+
       {/* Controls Header */}
       <div className="card" style={{ marginBottom: '24px', display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <div style={{ flex: '1', minWidth: '250px' }}>
@@ -319,9 +342,9 @@ const BancosTab = () => {
             <Landmark size={16} /> Cuenta Bancaria
           </label>
           <div style={{ display: 'flex', gap: '8px' }}>
-            <select 
-              className="form-control" 
-              value={selectedCuentaId} 
+            <select
+              className="form-control"
+              value={selectedCuentaId}
               onChange={(e) => setSelectedCuentaId(e.target.value)}
               style={{ flex: 1 }}
             >
@@ -343,21 +366,21 @@ const BancosTab = () => {
 
       {/* KPIs */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '24px', marginBottom: '32px' }}>
-        
-        <div className="stat-card" style={{ background: 'var(--surface-color)', padding: '24px', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-sm)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '20px' }}>
-          <div className="stat-icon" style={{ background: 'rgba(var(--primary-rgb), 0.1)', color: 'var(--primary-color)', padding: '16px', borderRadius: '50%' }}>
+
+        <div className="stat-card" style={{ background: 'var(--surface-color)', padding: '24px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '20px' }}>
+          <div className="stat-icon" style={{ background: 'rgba(59, 130, 246, 0.1)', color: 'var(--accent-primary)', padding: '16px', borderRadius: '50%' }}>
             <DollarSign size={32} />
           </div>
           <div className="stat-content">
             <p className="stat-label" style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '4px', fontWeight: '500' }}>Saldo Disponible (Cuenta)</p>
-            <h3 className="stat-value" style={{ fontSize: '28px', fontWeight: 'bold', margin: 0, color: kpis.saldo < 0 ? 'var(--danger-color)' : 'inherit' }}>
+            <h3 className="stat-value" style={{ fontSize: '28px', fontWeight: 'bold', margin: 0, color: kpis.saldo < 0 ? 'var(--error)' : 'inherit' }}>
               {formatCurrency(kpis.saldo)}
             </h3>
           </div>
         </div>
 
-        <div className="stat-card" style={{ background: 'var(--surface-color)', padding: '24px', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-sm)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '20px' }}>
-          <div className="stat-icon" style={{ background: 'rgba(var(--secondary-rgb), 0.1)', color: 'var(--secondary-color)', padding: '16px', borderRadius: '50%' }}>
+        <div className="stat-card" style={{ background: 'var(--surface-color)', padding: '24px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '20px' }}>
+          <div className="stat-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: 'var(--accent-secondary)', padding: '16px', borderRadius: '50%' }}>
             <Landmark size={32} />
           </div>
           <div className="stat-content">
@@ -368,8 +391,8 @@ const BancosTab = () => {
           </div>
         </div>
 
-        <div className="stat-card" style={{ background: 'var(--surface-color)', padding: '24px', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-sm)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '20px' }}>
-          <div className="stat-icon" style={{ background: 'rgba(var(--warning-rgb), 0.1)', color: '#d97706', padding: '16px', borderRadius: '50%' }}>
+        <div className="stat-card" style={{ background: 'var(--surface-color)', padding: '24px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '20px' }}>
+          <div className="stat-icon" style={{ background: 'rgba(245, 158, 11, 0.1)', color: 'var(--warning)', padding: '16px', borderRadius: '50%' }}>
             <DollarSign size={32} />
           </div>
           <div className="stat-content">
@@ -385,36 +408,45 @@ const BancosTab = () => {
       {/* Movements Table */}
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-          <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 'bold' }}>Movimientos</h3>
-          
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-            <input 
-              type="date" 
-              className="form-control" 
-              placeholder="Desde" 
-              value={filtroDesde} 
-              onChange={(e) => setFiltroDesde(e.target.value)} 
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 'bold' }}>Movimientos</h3>
+            {isFetching && !isMovsLoading && (
+              <span style={{ fontSize: '12px', color: 'var(--accent-primary)' }}>Actualizando...</span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              type="date"
+              className="form-control"
+              placeholder="Desde"
+              value={filtroDesde}
+              onChange={(e) => setFiltroDesde(e.target.value)}
             />
             <span>-</span>
-            <input 
-              type="date" 
-              className="form-control" 
-              placeholder="Hasta" 
-              value={filtroHasta} 
-              onChange={(e) => setFiltroHasta(e.target.value)} 
+            <input
+              type="date"
+              className="form-control"
+              placeholder="Hasta"
+              value={filtroHasta}
+              onChange={(e) => setFiltroHasta(e.target.value)}
             />
-            <input 
-              type="file" 
-              ref={fileInputRef} 
-              style={{ display: 'none' }} 
-              accept=".xls,.xlsx" 
-              onChange={handleFileUpload} 
+            <ClearFiltersButton
+              activeCount={activeFilterCount}
+              onClear={clearAllFilters}
+            />
+            <input
+              type="file"
+              ref={fileInputRef}
+              style={{ display: 'none' }}
+              accept=".xls,.xlsx"
+              onChange={handleFileUpload}
             />
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-              <button 
-                className="btn btn-secondary" 
-                onClick={() => fileInputRef.current && fileInputRef.current.click()} 
-                disabled={!selectedCuentaId || isUploading} 
+              <button
+                className="btn btn-secondary"
+                onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                disabled={!selectedCuentaId || isUploading}
                 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
               >
                 <Upload size={18} /> {isUploading ? 'Importando...' : 'Importar'}
@@ -432,10 +464,10 @@ const BancosTab = () => {
         </div>
 
         {selectedMovimientoIds.length > 0 && (
-          <div style={{ background: 'var(--surface-color)', border: '1px solid var(--border-color)', padding: '12px 16px', borderRadius: 'var(--radius)', display: 'flex', gap: '16px', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', boxShadow: 'var(--shadow-sm)' }}>
-            <span style={{ fontWeight: '500', color: 'var(--text-color)' }}>{selectedMovimientoIds.length} movimientos seleccionados</span>
-            <select 
-              className="form-control" 
+          <div style={{ background: 'var(--surface-color)', border: '1px solid var(--border-color)', padding: '12px 16px', borderRadius: 'var(--radius-md)', display: 'flex', gap: '16px', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: '500', color: 'var(--text-primary)' }}>{selectedMovimientoIds.length} movimientos seleccionados</span>
+            <select
+              className="form-control"
               value={bulkConceptoId}
               onChange={e => setBulkConceptoId(e.target.value)}
               style={{ flex: 1, minWidth: '200px', maxWidth: '400px' }}
@@ -453,18 +485,18 @@ const BancosTab = () => {
               />
               Guardar relación para futuras importaciones
             </label>
-            <button 
-              className="btn btn-primary" 
+            <button
+              className="btn btn-primary"
               style={{ padding: '6px 12px', fontSize: '13px', width: 'auto' }}
               onClick={handleBulkUpdate}
               disabled={!bulkConceptoId || bulkUpdating}
             >
               {bulkUpdating ? 'Actualizando...' : 'Aplicar Concepto'}
             </button>
-            <button 
-              className="btn btn-outline" 
+            <button
+              className="btn btn-outline"
               style={{ padding: '6px 12px', fontSize: '13px', width: 'auto' }}
-              onClick={() => setSelectedMovimientoIds([])} 
+              onClick={() => setSelectedMovimientoIds([])}
             >
               Cancelar
             </button>
@@ -477,82 +509,125 @@ const BancosTab = () => {
               <tr>
                 <th style={{ width: '40px', textAlign: 'center', verticalAlign: 'top' }}>
                   <div>
-                    <input 
+                    <input
                       type="checkbox"
-                      checked={filteredMovimientos.length > 0 && selectedMovimientoIds.length === filteredMovimientos.length}
+                      checked={movimientos.length > 0 && selectedMovimientoIds.length === movimientos.length}
                       onChange={handleSelectAll}
                     />
                   </div>
                 </th>
-                <th style={{ width: '120px', verticalAlign: 'top' }}>
-                  <div>Fecha</div>
-                  <ExcelDateFilter 
-                    availableDates={uniqueDates}
-                    selectedDates={columnFilters['fecha'] || []}
-                    onChange={(opts) => setColumnFilters(prev => ({ ...prev, fecha: opts }))}
-                  />
+                <th onClick={() => toggleSort('fecha')} style={{ width: '130px', verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Fecha <SortIcon columnKey="fecha" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelDateFilter
+                      availableDates={availableDates}
+                      selectedDates={columnFilters['fecha'] || []}
+                      onChange={(opts) => setColumnFilter('fecha', opts)}
+                      title="Filtrar Fecha..."
+                    />
+                  </div>
                 </th>
-                <th style={{ verticalAlign: 'top' }}>
-                  <div>Concepto</div>
-                  <ExcelListFilter 
-                    availableOptions={uniqueConceptos}
-                    selectedOptions={columnFilters['concepto'] || []}
-                    onChange={(opts) => setColumnFilters(prev => ({ ...prev, concepto: opts }))}
-                    title="Buscar Concepto..."
-                  />
+                <th onClick={() => toggleSort('concepto')} style={{ verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Concepto <SortIcon columnKey="concepto" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={availableConceptos}
+                      selectedOptions={columnFilters['concepto'] || []}
+                      onChange={(opts) => setColumnFilter('concepto', opts)}
+                      title="Buscar Concepto..."
+                    />
+                  </div>
                 </th>
-                <th style={{ verticalAlign: 'top' }}>
-                  <div>Clasificación</div>
-                  <ExcelListFilter 
-                    availableOptions={uniqueClasificaciones}
-                    selectedOptions={columnFilters['clasificacion'] || []}
-                    onChange={(opts) => setColumnFilters(prev => ({ ...prev, clasificacion: opts }))}
-                    title="Buscar Clasificación..."
-                  />
+                <th onClick={() => toggleSort('clasificacion')} style={{ verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Clasificación <SortIcon columnKey="clasificacion" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={availableClasificaciones}
+                      selectedOptions={columnFilters['clasificacion'] || []}
+                      onChange={(opts) => setColumnFilter('clasificacion', opts)}
+                      title="Buscar Clasificación..."
+                    />
+                  </div>
                 </th>
-                <th style={{ verticalAlign: 'top' }}>
-                  <div>Nro. Comp</div>
-                  <FilterInput col="nro_comprobante" columnFilters={columnFilters} setColumnFilters={setColumnFilters} />
+                <th onClick={() => toggleSort('nro_comprobante')} style={{ verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Nro. Comp <SortIcon columnKey="nro_comprobante" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={columnFilters['nro_comprobante'] || ''}
+                      onChange={(val) => setColumnFilter('nro_comprobante', val)}
+                      placeholder="Nro. Comp..."
+                      title="Filtrar Nro. Comp..."
+                      hasEmpty={hasEmptyNroComprobante}
+                    />
+                  </div>
                 </th>
-                <th style={{ verticalAlign: 'top' }}>
-                  <div>Descripción</div>
-                  <FilterInput col="descripcion" columnFilters={columnFilters} setColumnFilters={setColumnFilters} />
+                <th onClick={() => toggleSort('descripcion')} style={{ verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Descripción <SortIcon columnKey="descripcion" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={columnFilters['descripcion'] || ''}
+                      onChange={(val) => setColumnFilter('descripcion', val)}
+                      placeholder="Descripción..."
+                      title="Filtrar Descripción..."
+                      hasEmpty={hasEmptyDescripcion}
+                    />
+                  </div>
                 </th>
-                <th style={{ verticalAlign: 'top' }}>
-                  <div>Info Adicional</div>
-                  <FilterInput col="info_adicional" columnFilters={columnFilters} setColumnFilters={setColumnFilters} />
+                <th onClick={() => toggleSort('info_adicional')} style={{ verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Info Adicional <SortIcon columnKey="info_adicional" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={columnFilters['info_adicional'] || ''}
+                      onChange={(val) => setColumnFilter('info_adicional', val)}
+                      placeholder="Info Adicional..."
+                      title="Filtrar Info Adicional..."
+                      hasEmpty={hasEmptyInfoAdicional}
+                    />
+                  </div>
                 </th>
-                <th style={{ textAlign: 'right', verticalAlign: 'top' }}>
-                  <div>Ingreso</div>
-                  <FilterInput col="ingreso" columnFilters={columnFilters} setColumnFilters={setColumnFilters} />
+                <th onClick={() => toggleSort('ingreso')} style={{ textAlign: 'right', verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Ingreso <SortIcon columnKey="ingreso" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={columnFilters['ingreso'] || {}}
+                      onChange={(range) => setColumnFilter('ingreso', range)}
+                      title="Filtrar Ingreso..."
+                    />
+                  </div>
                 </th>
-                <th style={{ textAlign: 'right', verticalAlign: 'top' }}>
-                  <div>Egreso</div>
-                  <FilterInput col="egreso" columnFilters={columnFilters} setColumnFilters={setColumnFilters} />
+                <th onClick={() => toggleSort('egreso')} style={{ textAlign: 'right', verticalAlign: 'top', cursor: 'pointer' }}>
+                  <div>Egreso <SortIcon columnKey="egreso" sortConfig={sortConfig} /></div>
+                  <div onClick={e => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={columnFilters['egreso'] || {}}
+                      onChange={(range) => setColumnFilter('egreso', range)}
+                      title="Filtrar Egreso..."
+                    />
+                  </div>
                 </th>
                 <th style={{ width: '100px', textAlign: 'center', verticalAlign: 'top' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {isMovsLoading ? (
                 <tr>
                   <td colSpan="10" style={{ textAlign: 'center', padding: '30px' }}><span className="spinner"></span></td>
                 </tr>
-              ) : filteredMovimientos.length === 0 ? (
+              ) : movimientos.length === 0 ? (
                 <tr>
                   <td colSpan="10" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)' }}>No hay movimientos en esta cuenta para los filtros seleccionados.</td>
                 </tr>
               ) : (
-                filteredMovimientos.map((mov) => {
+                movimientos.map((mov) => {
                   const cat = mov.concepto?.tipo_movimiento;
                   const isIngreso = cat === 'Ingreso' || cat === 'Rescate FCI' || cat === 'Egresos de plazo fijo';
                   const isUnclassified = !mov.concepto
                     || ['INGRESO_NO_CLASIFICADO', 'EGRESO_NO_CLASIFICADO'].includes(mov.concepto.rol_sistema)
                     || (mov.concepto.name || '').toUpperCase().includes('NO CLASIFICADO');
-                  
+
                   let rowStyle = {};
                   if (selectedMovimientoIds.includes(mov.id)) {
-                    rowStyle = { backgroundColor: 'rgba(var(--primary-rgb), 0.05)' };
+                    rowStyle = { backgroundColor: 'rgba(59, 130, 246, 0.05)' };
                   } else if (isUnclassified) {
                     rowStyle = { backgroundColor: 'rgba(245, 158, 11, 0.05)' }; // Subtle warning background
                   }
@@ -560,7 +635,7 @@ const BancosTab = () => {
                   return (
                     <tr key={mov.id} style={rowStyle}>
                       <td style={{ textAlign: 'center' }}>
-                        <input 
+                        <input
                           type="checkbox"
                           checked={selectedMovimientoIds.includes(mov.id)}
                           onChange={() => handleSelectMovimiento(mov.id)}
@@ -577,10 +652,10 @@ const BancosTab = () => {
                       <td>{mov.nro_comprobante || '-'}</td>
                       <td>{mov.descripcion || '-'}</td>
                       <td>{mov.info_adicional || '-'}</td>
-                      <td style={{ textAlign: 'right', color: isIngreso ? 'var(--success-color)' : 'inherit', fontWeight: isIngreso ? 'bold' : 'normal' }}>
+                      <td style={{ textAlign: 'right', color: isIngreso ? 'var(--accent-secondary)' : 'inherit', fontWeight: isIngreso ? 'bold' : 'normal' }}>
                         {isIngreso ? formatCurrency(mov.monto) : '-'}
                       </td>
-                      <td style={{ textAlign: 'right', color: !isIngreso ? 'var(--danger-color)' : 'inherit', fontWeight: !isIngreso ? 'bold' : 'normal' }}>
+                      <td style={{ textAlign: 'right', color: !isIngreso ? 'var(--error)' : 'inherit', fontWeight: !isIngreso ? 'bold' : 'normal' }}>
                         {!isIngreso ? formatCurrency(mov.monto) : '-'}
                       </td>
                       <td style={{ textAlign: 'center' }}>
@@ -591,7 +666,7 @@ const BancosTab = () => {
                             </button>
                           )}
                           {mov.cheque_id ? (
-                            <span className="badge" style={{ backgroundColor: 'var(--success-color)', fontSize: '10px' }} title={`Cheque ID: ${mov.cheque_id}`}>
+                            <span className="badge" style={{ backgroundColor: 'var(--accent-secondary)', fontSize: '10px' }} title={`Cheque ID: ${mov.cheque_id}`}>
                               🏦 Cheque {mov.cheque_id}
                             </span>
                           ) : (
@@ -602,20 +677,20 @@ const BancosTab = () => {
                           <button className="btn-secondary" onClick={() => handleEditMovimiento(mov)} title="Editar" style={{ padding: '4px 8px', fontSize: '14px' }}>
                             ✏️
                           </button>
-                          <button className="btn-secondary" onClick={() => handleDeleteMovimiento(mov.id)} title="Eliminar" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }}>
+                          <button className="btn-secondary" onClick={() => handleDeleteMovimiento(mov.id)} title="Eliminar" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}>
                             🗑️
                           </button>
                         </div>
                       </td>
                     </tr>
-                  )
+                  );
                 })
               )}
               {hasNextPage && (
                 <tr>
                   <td colSpan="10" style={{ textAlign: 'center', padding: '15px' }}>
-                    <button 
-                      className="btn-primary" 
+                    <button
+                      className="btn-primary"
                       onClick={() => fetchNextPage()}
                       disabled={isFetchingNextPage}
                       style={{ width: 'auto', padding: '8px 20px', margin: '0 auto', display: 'block' }}
@@ -626,14 +701,14 @@ const BancosTab = () => {
                 </tr>
               )}
             </tbody>
-            {filteredMovimientos.length > 0 && (
+            {movimientos.length > 0 && (
               <tfoot>
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'right', padding: '16px', fontWeight: 'bold' }}>TOTALES (Mostrando {filteredMovimientos.length} de {totalItems}):</td>
-                  <td style={{ textAlign: 'right', color: 'var(--success-color)', padding: '16px', fontWeight: 'bold' }}>
+                  <td colSpan="7" style={{ textAlign: 'right', padding: '16px', fontWeight: 'bold' }}>TOTALES (Mostrando {movimientos.length} de {totalItems}):</td>
+                  <td style={{ textAlign: 'right', color: 'var(--accent-secondary)', padding: '16px', fontWeight: 'bold' }}>
                     {formatCurrency(subtotals.ingresos)}
                   </td>
-                  <td style={{ textAlign: 'right', color: 'var(--danger-color)', padding: '16px', fontWeight: 'bold' }}>
+                  <td style={{ textAlign: 'right', color: 'var(--error)', padding: '16px', fontWeight: 'bold' }}>
                     {formatCurrency(subtotals.egresos)}
                   </td>
                   <td></td>
@@ -644,9 +719,9 @@ const BancosTab = () => {
         </div>
       </div>
 
-      <CuentaModal 
-        isOpen={isCuentaModalOpen} 
-        onClose={() => setIsCuentaModalOpen(false)} 
+      <CuentaModal
+        isOpen={isCuentaModalOpen}
+        onClose={() => setIsCuentaModalOpen(false)}
         onSaved={fetchCuentas}
         cuenta={editingCuenta}
       />

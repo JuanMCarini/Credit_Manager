@@ -1,8 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
 import ExcelDateFilter from './ExcelDateFilter';
+import ExcelListFilter from './ExcelListFilter';
+import ExcelNumberRangeFilter from './ExcelNumberRangeFilter';
 import ExportExcelButton from './ExportExcelButton';
+import { ClearFiltersButton, SortIcon } from './TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import CobranzaPreviewModal from './CobranzaPreviewModal';
 import { getLocalDateISO } from '../utils/dates';
 
@@ -20,16 +24,20 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [confirmError, setConfirmError] = useState('');
 
-  const [filter, setFilter] = useState({ Credito: String(initialFilterCredito), Cuota: '', Vto: [], Estado: [], Dueno: '' });
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
-  const [showEstadoFilter, setShowEstadoFilter] = useState(false);
   const [anticipadaMode, setAnticipadaMode] = useState(false);
   const [fechaCorte, setFechaCorte] = useState(getLocalDateISO());
   const [fechaPago, setFechaPago] = useState(getLocalDateISO());
   const [tipoCobranza, setTipoCobranza] = useState('COMUN');
 
-  const ESTADOS_DISPONIBLES = ['PENDIENTE', 'CANCELADA', 'MOROSA', 'INCOBRABLE', 'NO COMPRADA'];
-  const AVAILABLE_FECHAS_VTO = React.useMemo(() => [...new Set(data.map(c => c.vencimiento).filter(Boolean))], [data]);
+  const lastInitialCreditoRef = useRef(initialFilterCredito);
+
+  const initialFilters = useMemo(() => {
+    const hasInitial =
+      initialFilterCredito !== '' &&
+      initialFilterCredito !== null &&
+      initialFilterCredito !== undefined;
+    return hasInitial ? { credito_id: [String(initialFilterCredito)] } : {};
+  }, [initialFilterCredito]);
 
   const fetchCC = React.useCallback(async () => {
     try {
@@ -131,20 +139,6 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
     }
   };
 
-  const handleSort = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
-    setSortConfig({ key, direction });
-  };
-
-  const handleEstadoToggle = (estado) => {
-    setFilter(prev => {
-      const current = prev.Estado;
-      if (current.includes(estado)) return { ...prev, Estado: current.filter(e => e !== estado) };
-      return { ...prev, Estado: [...current, estado] };
-    });
-  };
-
   const processedData = React.useMemo(() => {
     let result = [...data].map(c => {
       if (c.estado === 'NO COMPRADA') {
@@ -182,34 +176,49 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
     return result;
   }, [data, anticipadaMode, fechaCorte]);
 
-  const filteredAndSortedData = React.useMemo(() => {
-    let result = [...processedData];
+  const columns = useMemo(() => [
+    { key: 'credito_id', type: 'list' },
+    { key: 'nro_cuota', type: 'number' },
+    { key: 'vencimiento', type: 'date' },
+    { key: 'dueno', type: 'list' },
+    { key: 'capital', type: 'number' },
+    { key: 'interes', type: 'number' },
+    { key: 'int_punitorio', type: 'number' },
+    { key: 'iva', type: 'number' },
+    { key: 'total_esperado', type: 'number' },
+    { key: 'total_cobrado', type: 'number' },
+    { key: 'saldo_pendiente', type: 'number' },
+    { key: 'estado', type: 'list' },
+  ], []);
 
-    if (filter.Credito) result = result.filter(c => c.credito_id === parseInt(filter.Credito, 10));
-    if (filter.Cuota) result = result.filter(c => c.nro_cuota === parseInt(filter.Cuota, 10));
-    if (filter.Vto && filter.Vto.length > 0) {
-      result = result.filter(c => filter.Vto.includes(c.vencimiento));
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    sortedData,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(processedData, columns, {
+    initialFilters,
+    sortCycle: 'tri-state',
+    treatDashAsEmpty: true,
+  });
+
+  useEffect(() => {
+    if (initialFilterCredito !== lastInitialCreditoRef.current) {
+      lastInitialCreditoRef.current = initialFilterCredito;
+      const hasInitial =
+        initialFilterCredito !== '' &&
+        initialFilterCredito !== null &&
+        initialFilterCredito !== undefined;
+      setFilter('credito_id', hasInitial ? [String(initialFilterCredito)] : []);
     }
-    if (filter.Estado.length > 0) result = result.filter(c => filter.Estado.includes(c.estado));
-    if (filter.Dueno) result = result.filter(c => c.dueno && c.dueno.toLowerCase().includes(filter.Dueno.toLowerCase()));
-
-    if (sortConfig.key) {
-      result.sort((a, b) => {
-        let valA = a[sortConfig.key] ?? '';
-        let valB = b[sortConfig.key] ?? '';
-        if (typeof valA === 'string') valA = valA.toLowerCase();
-        if (typeof valB === 'string') valB = valB.toLowerCase();
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-
-    return result;
-  }, [processedData, filter, sortConfig]);
+  }, [initialFilterCredito, setFilter]);
 
   const totals = React.useMemo(() => {
-    return filteredAndSortedData.reduce((acc, curr) => {
+    return sortedData.reduce((acc, curr) => {
       let netCapital = curr.capital || 0;
       let netInteres = curr.interes || 0;
       let netPunitorio = curr.int_punitorio || 0;
@@ -235,7 +244,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
         saldo_pendiente: acc.saldo_pendiente + (curr.saldo_pendiente || 0)
       };
     }, { capital: 0, interes: 0, int_punitorio: 0, iva: 0, total_esperado: 0, total_cobrado: 0, saldo_pendiente: 0 });
-  }, [filteredAndSortedData]);
+  }, [sortedData]);
 
   const prepareExportData = React.useCallback((list) => {
     const flat = [];
@@ -283,12 +292,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
   }, []);
 
   const exportAllData = React.useMemo(() => prepareExportData(processedData), [processedData, prepareExportData]);
-  const exportFilteredData = React.useMemo(() => prepareExportData(filteredAndSortedData), [filteredAndSortedData, prepareExportData]);
-
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.3, marginLeft: '5px' }}>↕</span>;
-    return <span style={{ marginLeft: '5px' }}>{sortConfig.direction === 'asc' ? '↑' : '↓'}</span>;
-  };
+  const exportFilteredData = React.useMemo(() => prepareExportData(sortedData), [sortedData, prepareExportData]);
 
   const content = (
       <div className="glass-panel" style={{
@@ -319,6 +323,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                 style={{ padding: '4px 8px', fontSize: '12px', width: 'auto' }}
               />
             </div>
+            <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} />
             <ExportExcelButton data={exportAllData} filteredData={exportFilteredData} filename={`CC_${cuil}`} />
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
               <div className="toggle-switch">
@@ -360,63 +365,133 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
             <table className="data-table" style={{ width: '100%', margin: 0 }}>
               <thead style={{position: 'sticky', top: 0, zIndex: 10, background: 'var(--bg-panel)', boxShadow: '0 2px 4px rgba(0,0,0,0.2)'}}>
                 <tr>
-                  <th onClick={() => handleSort('credito_id')} style={{ cursor: 'pointer' }}>
-                    Crédito <SortIcon columnKey="credito_id" />
-                    <input type="number" placeholder="Filtrar..." value={filter.Credito} onChange={e => setFilter({ ...filter, Credito: e.target.value })} onClick={e => e.stopPropagation()} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px' }} />
-                  </th>
-                  <th onClick={() => handleSort('nro_cuota')} style={{ cursor: 'pointer' }}>
-                    Cuota <SortIcon columnKey="nro_cuota" />
-                    <input type="number" placeholder="Filtrar..." value={filter.Cuota} onChange={e => setFilter({ ...filter, Cuota: e.target.value })} onClick={e => e.stopPropagation()} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px' }} />
-                  </th>
-                  <th onClick={() => handleSort('vencimiento')} style={{ cursor: 'pointer' }}>
-                    Vto <SortIcon columnKey="vencimiento" />
-                    <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                      <ExcelDateFilter 
-                        availableDates={AVAILABLE_FECHAS_VTO}
-                        selectedDates={filter.Vto}
-                        onChange={dates => setFilter({ ...filter, Vto: dates })}
+                  <th onClick={() => toggleSort('credito_id')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Crédito <SortIcon columnKey="credito_id" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={availableOptions.credito_id || []}
+                        selectedOptions={filters.credito_id || []}
+                        onChange={val => setFilter('credito_id', val)}
+                        title="Filtrar Crédito..."
                       />
                     </div>
                   </th>
-                  <th onClick={() => handleSort('dueno')} style={{ cursor: 'pointer' }}>
-                    Dueño <SortIcon columnKey="dueno" />
-                    <input type="text" placeholder="Filtrar..." value={filter.Dueno} onChange={e => setFilter({ ...filter, Dueno: e.target.value })} onClick={e => e.stopPropagation()} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px' }} />
-                  </th>
-                  <th onClick={() => handleSort('capital')} style={{ cursor: 'pointer' }}>Capital <SortIcon columnKey="capital" /></th>
-                  <th onClick={() => handleSort('interes')} style={{ cursor: 'pointer' }}>Interés <SortIcon columnKey="interes" /></th>
-                  <th onClick={() => handleSort('int_punitorio')} style={{ cursor: 'pointer' }}>Punitorios <SortIcon columnKey="int_punitorio" /></th>
-                  <th onClick={() => handleSort('iva')} style={{ cursor: 'pointer' }}>IVA <SortIcon columnKey="iva" /></th>
-                  <th onClick={() => handleSort('total_esperado')} style={{ cursor: 'pointer' }}>Total <SortIcon columnKey="total_esperado" /></th>
-                  <th onClick={() => handleSort('total_cobrado')} style={{ cursor: 'pointer' }}>Total Cob. <SortIcon columnKey="total_cobrado" /></th>
-                  <th onClick={() => handleSort('saldo_pendiente')} style={{ cursor: 'pointer' }}>Saldo Pend. <SortIcon columnKey="saldo_pendiente" /></th>
-                  <th onClick={() => handleSort('estado')} style={{ cursor: 'pointer' }}>
-                    Estado <SortIcon columnKey="estado" />
-                    <div onClick={e => { e.stopPropagation(); setShowEstadoFilter(!showEstadoFilter); }} style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', background: 'rgba(255,255,255,0.1)', border: '1px solid var(--border-color)', borderRadius: '4px', textAlign: 'center', cursor: 'pointer' }}>
-                      {filter.Estado.length === 0 ? "Todos" : `${filter.Estado.length} selec.`}
+                  <th onClick={() => toggleSort('nro_cuota')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Cuota <SortIcon columnKey="nro_cuota" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.nro_cuota || {}}
+                        onChange={range => setFilter('nro_cuota', range)}
+                      />
                     </div>
-                    {showEstadoFilter && (
-                      <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100, background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', marginTop: '4px' }}>
-                        {ESTADOS_DISPONIBLES.map(est => (
-                          <label key={est} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 'normal', cursor: 'pointer' }}>
-                            <input type="checkbox" checked={filter.Estado.includes(est)} onChange={() => handleEstadoToggle(est)} />
-                            {est}
-                          </label>
-                        ))}
-                      </div>
-                    )}
                   </th>
-                  <th>Acciones</th>
+                  <th onClick={() => toggleSort('vencimiento')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Vto <SortIcon columnKey="vencimiento" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelDateFilter 
+                        availableDates={availableOptions.vencimiento || []}
+                        selectedDates={filters.vencimiento || []}
+                        onChange={dates => setFilter('vencimiento', dates)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('dueno')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Dueño <SortIcon columnKey="dueno" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={availableOptions.dueno || []}
+                        selectedOptions={filters.dueno || []}
+                        onChange={val => setFilter('dueno', val)}
+                        title="Filtrar Dueño..."
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('capital')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Capital <SortIcon columnKey="capital" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.capital || {}}
+                        onChange={range => setFilter('capital', range)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('interes')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Interés <SortIcon columnKey="interes" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.interes || {}}
+                        onChange={range => setFilter('interes', range)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('int_punitorio')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Punitorios <SortIcon columnKey="int_punitorio" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.int_punitorio || {}}
+                        onChange={range => setFilter('int_punitorio', range)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('iva')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    IVA <SortIcon columnKey="iva" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.iva || {}}
+                        onChange={range => setFilter('iva', range)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('total_esperado')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Total <SortIcon columnKey="total_esperado" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.total_esperado || {}}
+                        onChange={range => setFilter('total_esperado', range)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('total_cobrado')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Total Cob. <SortIcon columnKey="total_cobrado" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.total_cobrado || {}}
+                        onChange={range => setFilter('total_cobrado', range)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('saldo_pendiente')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Saldo Pend. <SortIcon columnKey="saldo_pendiente" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.saldo_pendiente || {}}
+                        onChange={range => setFilter('saldo_pendiente', range)}
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('estado')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Estado <SortIcon columnKey="estado" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={availableOptions.estado || []}
+                        selectedOptions={filters.estado || []}
+                        onChange={val => setFilter('estado', val)}
+                        title="Filtrar Estado..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ verticalAlign: 'top' }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredAndSortedData.length === 0 ? (
+                {sortedData.length === 0 ? (
                   <tr>
-                    <td colSpan="12" style={{ textAlign: 'center', padding: '40px' }}>
+                    <td colSpan="13" style={{ textAlign: 'center', padding: '40px' }}>
                       No hay cuotas registradas para este cliente con los filtros actuales.
                     </td>
                   </tr>
                 ) : (
-                  filteredAndSortedData.map((c, i) => {
+                  sortedData.map((c, i) => {
                     const extStr = c.id_externo && c.id_externo !== '-' ? ` (${c.id_externo})` : '';
                     const creditoLabel = `#${c.credito_id}${extStr}`;
                     
@@ -466,7 +541,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                                   fontSize: '14px',
                                   cursor: processingCobranza ? 'not-allowed' : 'pointer',
                                   opacity: processingCobranza ? 0.7 : 1,
-                                  color: 'var(--success-color)'
+                                  color: 'var(--accent-secondary)'
                                 }}
                                 title="Cobrar Cuota"
                               >
@@ -514,7 +589,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                                   fontSize: '14px',
                                   cursor: processingCobranza ? 'not-allowed' : 'pointer',
                                   opacity: processingCobranza ? 0.5 : 1,
-                                  color: 'var(--danger-color)'
+                                  color: 'var(--error)'
                                 }}
                                 title="Eliminar Cobranza"
                               >

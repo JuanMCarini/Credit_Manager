@@ -56,6 +56,12 @@ class CobranzaResponse(BaseModel):
 class CobranzaListResponse(BaseModel):
     items: List[CobranzaResponse]
     total: int
+    available_tipos: List[str] = []
+    available_vto_dates: List[str] = []
+    available_pago_dates: List[str] = []
+    available_credito_ids: List[str] = []
+    available_proceso_ids: List[str] = []
+    global_totals: Optional[Dict[str, float]] = None
 
 
 class CobranzaPreviewTipoResumen(BaseModel):

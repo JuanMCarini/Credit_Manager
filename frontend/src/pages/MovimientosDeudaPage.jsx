@@ -1,12 +1,28 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
 import { Plus, X } from 'lucide-react';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { normalizeDateToISO } from '../utils/tableFilterUtils';
 import CurrencyInput from '../components/CurrencyInput';
 import { useAuthStore } from '../store/useAuthStore';
 import { getLocalDateISO, parseLocalDate } from '../utils/dates';
+
+const getMontoMultiplier = (tipo) => {
+  switch (tipo) {
+    case 'Suscripción': return 1;
+    case 'Renovación suscripción': return 1;
+    case 'Rescate': return -1;
+    case 'Renovación rescate': return -1;
+    case 'Vencimiento': return -1;
+    case 'Retiro de intereses': return -1;
+    default: return 1;
+  }
+};
 
 const MovimientosDeudaPage = () => {
   const queryClient = useQueryClient();
@@ -15,11 +31,6 @@ const MovimientosDeudaPage = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingMovimiento, setEditingMovimiento] = useState(null);
   const [viewTitularesMovimiento, setViewTitularesMovimiento] = useState(null);
-  const [filters, setFilters] = useState({});
-
-  const handleFilterChange = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
-  };
 
   // Fetch Movimientos
   const { data, isLoading } = useQuery({
@@ -32,72 +43,48 @@ const MovimientosDeudaPage = () => {
 
   const movimientos = data?.items || [];
 
-  const getMontoMultiplier = (tipo) => {
-    switch (tipo) {
-      case 'Suscripción': return 1;
-      case 'Renovación suscripción': return 1;
-      case 'Rescate': return -1;
-      case 'Renovación rescate': return -1;
-      case 'Vencimiento': return -1;
-      case 'Retiro de intereses': return -1;
-      default: return 1;
-    }
-  };
-
-  const filteredMovimientos = movimientos.filter(m => {
-    return Object.entries(filters).every(([key, filterValue]) => {
-      if (!filterValue || (Array.isArray(filterValue) && filterValue.length === 0)) return true;
-
-      if (key === 'monto') {
-        if (filterValue.min === undefined && filterValue.max === undefined) return true;
-        const val = Number(m.monto * getMontoMultiplier(m.tipo_movimiento));
-        if (isNaN(val)) return false;
-        if (filterValue.min !== undefined && val < filterValue.min) return false;
-        if (filterValue.max !== undefined && val > filterValue.max) return false;
-        return true;
-      }
-
-      let valStr;
-      if (key === 'fecha') {
-        valStr = parseLocalDate(m.fecha).toLocaleDateString();
-      } else if (key === 'cuenta') {
-        valStr = m.cuenta_externo ? `${m.cuenta_externo} (ID ${m.id_cuenta_comitente})` : `ID ${m.id_cuenta_comitente}`;
-      } else if (key === 'serie') {
-        valStr = m.tipo_movimiento === 'Renovación rescate' && m.id_serie_destino
+  const columns = useMemo(() => [
+    { key: 'id', label: 'ID', type: 'list', accessor: 'id' },
+    {
+      key: 'fecha',
+      label: 'Fecha',
+      type: 'date',
+      accessor: (m) => (m.fecha ? normalizeDateToISO(parseLocalDate(m.fecha)) || m.fecha : null),
+    },
+    {
+      key: 'cuenta',
+      label: 'Cuenta (Externa)',
+      type: 'list',
+      accessor: (m) => (m.cuenta_externo ? `${m.cuenta_externo} (ID ${m.id_cuenta_comitente})` : `ID ${m.id_cuenta_comitente}`),
+    },
+    {
+      key: 'serie',
+      label: 'Serie',
+      type: 'list',
+      accessor: (m) =>
+        m.tipo_movimiento === 'Renovación rescate' && m.id_serie_destino
           ? `${m.serie_name || `ID ${m.id_serie}`} ➔ ${m.serie_destino_name || `ID ${m.id_serie_destino}`}`
-          : m.serie_name || `ID ${m.id_serie}`;
-      } else if (key === 'tipo') {
-        valStr = m.tipo_movimiento;
-      } else {
-        valStr = String(m[key] !== null && m[key] !== undefined ? m[key] : '');
-      }
+          : m.serie_name || `ID ${m.id_serie}`,
+    },
+    { key: 'tipo', label: 'Tipo de Movimiento', type: 'list', accessor: 'tipo_movimiento' },
+    {
+      key: 'monto',
+      label: 'Monto',
+      type: 'number',
+      accessor: (m) => Number(m.monto) * getMontoMultiplier(m.tipo_movimiento),
+    },
+  ], []);
 
-      return filterValue.includes(valStr);
-    });
-  });
-
-  const getAvailableOptions = (key) => {
-    if (!movimientos) return [];
-    const options = new Set();
-    movimientos.forEach(m => {
-      let valStr;
-      if (key === 'fecha') {
-        valStr = parseLocalDate(m.fecha).toLocaleDateString();
-      } else if (key === 'cuenta') {
-        valStr = m.cuenta_externo ? `${m.cuenta_externo} (ID ${m.id_cuenta_comitente})` : `ID ${m.id_cuenta_comitente}`;
-      } else if (key === 'serie') {
-        valStr = m.tipo_movimiento === 'Renovación rescate' && m.id_serie_destino
-          ? `${m.serie_name || `ID ${m.id_serie}`} ➔ ${m.serie_destino_name || `ID ${m.id_serie_destino}`}`
-          : m.serie_name || `ID ${m.id_serie}`;
-      } else if (key === 'tipo') {
-        valStr = m.tipo_movimiento;
-      } else if (key !== 'monto') {
-        valStr = String(m[key] !== null && m[key] !== undefined ? m[key] : '');
-      }
-      if (valStr) options.add(valStr);
-    });
-    return Array.from(options).sort();
-  };
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    sortedData: filteredMovimientos,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(movimientos, columns, { treatDashAsEmpty: true });
 
   // Add Mutation
   const addMutation = useMutation({
@@ -168,7 +155,7 @@ const MovimientosDeudaPage = () => {
       case 'Rescate':
       case 'Renovación rescate':
       case 'Retiro de intereses':
-        return <span className="status-badge status-inactivo" style={{ background: 'var(--danger-color)' }}>{tipo}</span>;
+        return <span className="status-badge status-inactivo" style={{ background: 'var(--error)' }}>{tipo}</span>;
       case 'Vencimiento':
         return <span className="status-badge" style={{ background: 'var(--text-secondary)' }}>{tipo}</span>;
       default: return <span className="status-badge">{tipo}</span>;
@@ -186,7 +173,11 @@ const MovimientosDeudaPage = () => {
           <h2>Movimientos de Deuda</h2>
           <p>Gestione suscripciones, rescates y vencimientos de las cuentas comitentes.</p>
         </div>
-        <div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <ClearFiltersButton
+            activeCount={activeFilterCount}
+            onClear={clearAllFilters}
+          />
           {!isAuditor && (
             <button className="btn-primary" onClick={() => setShowAddModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Plus size={16} /> Registrar Movimiento
@@ -200,32 +191,38 @@ const MovimientosDeudaPage = () => {
           <table className="data-table">
             <thead>
               <tr>
-                {[
-                  { key: 'id', label: 'ID' },
-                  { key: 'fecha', label: 'Fecha' },
-                  { key: 'cuenta', label: 'Cuenta (Externa)' },
-                  { key: 'serie', label: 'Serie' },
-                  { key: 'tipo', label: 'Tipo de Movimiento' },
-                  { key: 'monto', label: 'Monto' }
-                ].map(col => (
-                  <th key={col.key}>
-                    <div style={{ marginBottom: '8px' }}>{col.label}</div>
-                    {col.key === 'monto' ? (
-                      <ExcelNumberRangeFilter
-                        selectedRange={filters[col.key]}
-                        onChange={(range) => handleFilterChange(col.key, range)}
-                      />
-                    ) : (
-                      <ExcelListFilter
-                        availableOptions={getAvailableOptions(col.key)}
-                        selectedOptions={filters[col.key] || []}
-                        onChange={(selected) => handleFilterChange(col.key, selected)}
-                        title={`Filtrar ${col.label}`}
-                      />
-                    )}
+                {columns.map(col => (
+                  <th key={col.key} onClick={() => toggleSort(col.key)} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                      <span>{col.label}</span>
+                      <SortIcon columnKey={col.key} sortConfig={sortConfig} />
+                    </div>
+                    <div onClick={e => e.stopPropagation()}>
+                      {col.type === 'number' ? (
+                        <ExcelNumberRangeFilter
+                          selectedRange={filters[col.key]}
+                          onChange={(range) => setFilter(col.key, range)}
+                          title={`Filtrar ${col.label}`}
+                        />
+                      ) : col.type === 'date' ? (
+                        <ExcelDateFilter
+                          availableDates={availableOptions[col.key] || []}
+                          selectedDates={filters[col.key] || []}
+                          onChange={(selected) => setFilter(col.key, selected)}
+                          title={`Filtrar ${col.label}`}
+                        />
+                      ) : (
+                        <ExcelListFilter
+                          availableOptions={availableOptions[col.key] || []}
+                          selectedOptions={filters[col.key] || []}
+                          onChange={(selected) => setFilter(col.key, selected)}
+                          title={`Filtrar ${col.label}`}
+                        />
+                      )}
+                    </div>
                   </th>
                 ))}
-                <th>Acciones</th>
+                <th style={{ verticalAlign: 'top' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -255,7 +252,7 @@ const MovimientosDeudaPage = () => {
                         {!isAuditor && (
                           <>
                             <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px' }} onClick={() => handleEdit(m)} title="Editar">✏️</button>
-                            <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }} onClick={() => handleDelete(m.id)} title="Eliminar">🗑️</button>
+                            <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} onClick={() => handleDelete(m.id)} title="Eliminar">🗑️</button>
                           </>
                         )}
                       </div>
@@ -269,7 +266,7 @@ const MovimientosDeudaPage = () => {
                 <td colSpan="5" style={{ textAlign: 'right', fontWeight: 'bold' }}>
                   Total Movimientos: {filteredMovimientos.length} | Subtotal:
                 </td>
-                <td style={{ fontWeight: 'bold', color: subtotal >= 0 ? 'var(--primary-color)' : 'var(--danger-color)' }}>
+                <td style={{ fontWeight: 'bold', color: subtotal >= 0 ? 'var(--accent-primary)' : 'var(--error)' }}>
                   {formatCurrency(subtotal)}
                 </td>
                 <td></td>
@@ -300,7 +297,7 @@ const MovimientosDeudaPage = () => {
       {viewTitularesMovimiento && (
         <div className="modal-overlay" style={{ animation: 'fadeIn 0.2s ease' }}>
           <div className="modal-content glass-panel" style={{ maxWidth: '600px', width: '90%' }}>
-            <button onClick={() => setViewTitularesMovimiento(null)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+            <button onClick={() => setViewTitularesMovimiento(null)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
               <X size={20} />
             </button>
             <h3 style={{ marginTop: 0, marginBottom: '20px' }}>Inversores del Movimiento #{viewTitularesMovimiento.id}</h3>
@@ -396,7 +393,7 @@ const AddMovimientoModal = ({ initialData, onClose, onSubmit, isLoading }) => {
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '500px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <h3 style={{ marginTop: 0, marginBottom: '20px' }}>{initialData ? 'Editar Movimiento' : 'Registrar Movimiento'}</h3>
@@ -408,7 +405,7 @@ const AddMovimientoModal = ({ initialData, onClose, onSubmit, isLoading }) => {
               required
               value={formData.id_cuenta_comitente}
               onChange={(e) => setFormData({ ...formData, id_cuenta_comitente: e.target.value })}
-              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-color)' }}
+              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-primary)' }}
             >
               <option value="">-- Seleccionar Cuenta --</option>
               {cuentasData?.map(cta => (
@@ -423,7 +420,7 @@ const AddMovimientoModal = ({ initialData, onClose, onSubmit, isLoading }) => {
               required
               value={formData.id_serie}
               onChange={(e) => setFormData({ ...formData, id_serie: e.target.value })}
-              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-color)' }}
+              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-primary)' }}
             >
               <option value="">-- Seleccionar Serie --</option>
               {seriesData?.map(s => (
@@ -439,7 +436,7 @@ const AddMovimientoModal = ({ initialData, onClose, onSubmit, isLoading }) => {
                 required
                 value={formData.id_serie_destino}
                 onChange={(e) => setFormData({ ...formData, id_serie_destino: e.target.value })}
-                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-color)' }}
+                style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-primary)' }}
               >
                 <option value="">-- Seleccionar Serie --</option>
                 {seriesData?.map(s => (
@@ -455,7 +452,7 @@ const AddMovimientoModal = ({ initialData, onClose, onSubmit, isLoading }) => {
               required
               value={formData.tipo_movimiento}
               onChange={(e) => setFormData({ ...formData, tipo_movimiento: e.target.value })}
-              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-color)' }}
+              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-primary)' }}
             >
               <option value="Suscripción">Suscripción</option>
               <option value="Rescate">Rescate</option>
@@ -492,7 +489,7 @@ const AddMovimientoModal = ({ initialData, onClose, onSubmit, isLoading }) => {
               value={formData.observaciones}
               onChange={e => setFormData({ ...formData, observaciones: e.target.value })}
               placeholder="Opcional..."
-              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-color)', minHeight: '60px' }}
+              style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-primary)', minHeight: '60px' }}
             />
           </div>
 

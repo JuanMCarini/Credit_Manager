@@ -1,10 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import axiosClient from '../api/axiosClient';
-import { Edit, KeyRound, FileText, Trash2 } from 'lucide-react';
 import UserFormModal from '../components/UserFormModal';
 import UserPasswordModal from '../components/UserPasswordModal';
 import UserAuditModal from '../components/UserAuditModal';
 import ExportExcelButton from '../components/ExportExcelButton';
+import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 
 const UsersListPage = () => {
   const [users, setUsers] = useState([]);
@@ -17,6 +21,36 @@ const UsersListPage = () => {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [showAuditModal, setShowAuditModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
+
+  const columns = useMemo(() => [
+    { key: 'id', type: 'number' },
+    { key: 'nombre_completo', type: 'text' },
+    { key: 'email', type: 'text' },
+    { key: 'rol', type: 'list', accessor: (row) => row.rol?.nombre ?? null },
+    { key: 'estado', type: 'list', accessor: (row) => (row.is_active ? 'Activo' : 'Inactivo') },
+  ], []);
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(users, columns, { sortCycle: 'tri-state' });
+
+  const exportData = useMemo(
+    () => users.map((u) => ({ ...u, rol: u.rol?.nombre })),
+    [users]
+  );
+
+  const exportFilteredData = useMemo(
+    () => sortedData.map((u) => ({ ...u, rol: u.rol?.nombre })),
+    [sortedData]
+  );
 
   const fetchData = async () => {
     setLoading(true);
@@ -91,9 +125,11 @@ const UsersListPage = () => {
           </svg>
           Gestión de Usuarios
         </h1>
-        <div style={{ display: 'flex', gap: '10px' }}>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+          <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} />
           <ExportExcelButton 
-            data={users.map(u => ({ ...u, rol: u.rol?.nombre }))} 
+            data={exportData} 
+            filteredData={exportFilteredData} 
             filename="usuarios_export" 
           />
           <button className="btn btn-primary" onClick={handleAddClick}>
@@ -112,21 +148,71 @@ const UsersListPage = () => {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>ID</th>
-                  <th>Nombre Completo</th>
-                  <th>Email</th>
-                  <th>Rol</th>
-                  <th>Estado</th>
-                  <th style={{textAlign: 'right'}}>Acciones</th>
+                  <th onClick={() => toggleSort('id')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    ID <SortIcon columnKey="id" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter 
+                        selectedRange={filters.id || {}} 
+                        onChange={range => setFilter('id', range)} 
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('nombre_completo')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Nombre Completo <SortIcon columnKey="nombre_completo" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelTextFilter 
+                        value={filters.nombre_completo || ''} 
+                        onChange={val => setFilter('nombre_completo', val)} 
+                        placeholder="Filtrar nombre..." 
+                        title="Filtrar nombre..." 
+                        hasEmpty={Boolean(hasEmptyOptions.nombre_completo)} 
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('email')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Email <SortIcon columnKey="email" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelTextFilter 
+                        value={filters.email || ''} 
+                        onChange={val => setFilter('email', val)} 
+                        placeholder="Filtrar email..." 
+                        title="Filtrar email..." 
+                        hasEmpty={Boolean(hasEmptyOptions.email)} 
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('rol')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Rol <SortIcon columnKey="rol" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter 
+                        availableOptions={availableOptions.rol || []} 
+                        selectedOptions={filters.rol || []} 
+                        onChange={val => setFilter('rol', val)} 
+                        title="Filtrar rol..." 
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('estado')} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    Estado <SortIcon columnKey="estado" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter 
+                        availableOptions={availableOptions.estado || []} 
+                        selectedOptions={filters.estado || []} 
+                        onChange={val => setFilter('estado', val)} 
+                        title="Filtrar estado..." 
+                      />
+                    </div>
+                  </th>
+                  <th style={{ textAlign: 'right', verticalAlign: 'top' }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {users.map(user => (
+                {sortedData.map(user => (
                   <tr key={user.id}>
                     <td>{user.id}</td>
                     <td>{user.nombre_completo}</td>
                     <td>{user.email}</td>
-                    <td><span className="badge badge-info">{user.rol.nombre}</span></td>
+                    <td><span className="badge badge-info">{user.rol?.nombre || '-'}</span></td>
                     <td>
                       <span className={`badge ${user.is_active ? 'badge-success' : 'badge-secondary'}`}>
                         {user.is_active ? 'Activo' : 'Inactivo'}
@@ -148,9 +234,11 @@ const UsersListPage = () => {
                     </td>
                   </tr>
                 ))}
-                {users.length === 0 && (
+                {sortedData.length === 0 && (
                   <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>No hay usuarios registrados.</td>
+                    <td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>
+                      {users.length === 0 ? 'No hay usuarios registrados.' : 'No hay usuarios que coincidan con los filtros actuales.'}
+                    </td>
                   </tr>
                 )}
               </tbody>

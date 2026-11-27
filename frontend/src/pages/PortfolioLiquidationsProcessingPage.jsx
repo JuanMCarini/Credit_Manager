@@ -1,8 +1,10 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { FilterX } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
 import axiosClient from '../api/axiosClient';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExportExcelButton from '../components/ExportExcelButton';
 import ProcesosCobranzaSelector from '../components/ProcesosCobranzaSelector';
 
@@ -22,6 +24,26 @@ const PREVIEW_LIQUIDACIONES_COLUMNS = [
   { key: 'total', label: 'Total', format: (_, row) => Number(row.capital || 0) + Number(row.interes || 0) + Number(row.iva || 0) }
 ];
 
+const PREVIEW_FILTER_COLUMNS = [
+  { key: 'cuota_id', type: 'number' },
+  { key: 'cartera_id', type: 'number' },
+  { key: 'cobranza_id', type: 'number' },
+  { key: 'fecha_emision_cobranza', type: 'date' },
+  { key: 'tipo_liquidacion', type: 'list' },
+  { key: 'credito_id', type: 'list' },
+  { key: 'id_externo', type: 'list' },
+  { key: 'nro_cuota', type: 'number' },
+  { key: 'fecha_vencimiento', type: 'date' },
+  { key: 'capital', type: 'number' },
+  { key: 'interes', type: 'number' },
+  { key: 'iva', type: 'number' },
+  {
+    key: 'total',
+    type: 'number',
+    accessor: (row) => Number(row.capital || 0) + Number(row.interes || 0) + Number(row.iva || 0),
+  },
+];
+
 const PortfolioLiquidationsProcessingPage = () => {
   const [formData, setFormData] = useState({
     identificador: 'CLIENTE ID',
@@ -38,13 +60,20 @@ const PortfolioLiquidationsProcessingPage = () => {
   const [processing, setProcessing] = useState(false);
   const [compradores, setCompradores] = useState([]);
   const [procesos, setProcesos] = useState([]);
-  const [filters, setFilters] = useState({
-    credito_id: [],
-    nro_cuota: '',
-    fecha_vencimiento: [],
-    cartera_id: '',
-    tipo_liquidacion: [],
-    fecha_emision_cobranza: []
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    filteredData,
+    sortedData,
+    sortConfig,
+    setSortConfig,
+    toggleSort,
+  } = useTableFilters(previewData || [], PREVIEW_FILTER_COLUMNS, {
+    treatDashAsEmpty: true,
   });
 
   const fetchCompradores = useCallback(async () => {
@@ -94,26 +123,12 @@ const PortfolioLiquidationsProcessingPage = () => {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleProcesosChange = (e) => {
-    const values = Array.from(e.target.selectedOptions, option => parseInt(option.value));
-    setFormData(prev => ({ ...prev, procesos_cobranza_id: values }));
-  };
-
-  const initialFilters = {
-    credito_id: [],
-    id_externo: [],
-    nro_cuota: '', 
-    fecha_vencimiento: [],
-    cartera_id: '',
-    tipo_liquidacion: [],
-    fecha_emision_cobranza: []
-  };
-
   const handlePreview = async (e) => {
     e.preventDefault();
     setLoading(true);
     setPreviewData(null);
-    setFilters(initialFilters);
+    clearAllFilters();
+    setSortConfig({ key: null, direction: null });
 
     const targetIdVal = formData.id_val || (compradores.length > 0 ? compradores[0].id.toString() : '');
     if (!targetIdVal) {
@@ -173,7 +188,8 @@ const PortfolioLiquidationsProcessingPage = () => {
       await axiosClient.post('/api/v1/liquidaciones/procesar', payload);
       alert("Liquidaciones procesadas exitosamente.");
       setPreviewData(null);
-      setFilters(initialFilters);
+      clearAllFilters();
+      setSortConfig({ key: null, direction: null });
       // Reset form maintaining first comprador selected
       setFormData({
         identificador: 'CLIENTE ID',
@@ -193,56 +209,9 @@ const PortfolioLiquidationsProcessingPage = () => {
     }
   };
 
-  const handleFilterChange = (e, field) => {
-    setFilters(prev => ({ ...prev, [field]: e.target.value }));
-  };
-
-  const matchesPreviewFilter = (item, currentFilters, excludeField = null) => {
-    if (excludeField !== 'credito_id' && currentFilters.credito_id.length > 0 && !currentFilters.credito_id.includes(String(item.credito_id))) return false;
-    if (excludeField !== 'id_externo' && currentFilters.id_externo && currentFilters.id_externo.length > 0 && !currentFilters.id_externo.includes(String(item.id_externo))) return false;
-    if (excludeField !== 'nro_cuota' && currentFilters.nro_cuota !== '' && !String(item.nro_cuota).includes(currentFilters.nro_cuota)) return false;
-    if (excludeField !== 'fecha_vencimiento' && currentFilters.fecha_vencimiento.length > 0 && !currentFilters.fecha_vencimiento.includes(item.fecha_vencimiento)) return false;
-    if (excludeField !== 'fecha_emision_cobranza' && currentFilters.fecha_emision_cobranza.length > 0 && !currentFilters.fecha_emision_cobranza.includes(item.fecha_emision_cobranza)) return false;
-    if (excludeField !== 'cartera_id' && currentFilters.cartera_id !== '' && !String(item.cartera_id).includes(currentFilters.cartera_id)) return false;
-    if (excludeField !== 'tipo_liquidacion' && currentFilters.tipo_liquidacion.length > 0 && !currentFilters.tipo_liquidacion.includes(item.tipo_liquidacion)) return false;
-    return true;
-  };
-
-  const uniqueTipos = useMemo(() => {
-    if (!previewData) return [];
-    const subset = previewData.filter(item => matchesPreviewFilter(item, filters, 'tipo_liquidacion'));
-    return [...new Set(subset.map(item => item.tipo_liquidacion))];
-  }, [previewData, filters]);
-
-  const uniqueCreditos = useMemo(() => {
-    if (!previewData) return [];
-    const subset = previewData.filter(item => matchesPreviewFilter(item, filters, 'credito_id'));
-    return [...new Set(subset.map(item => item.credito_id))].sort((a,b)=>a-b).map(String);
-  }, [previewData, filters]);
-
-  const uniqueIdExterno = useMemo(() => {
-    if (!previewData) return [];
-    const subset = previewData.filter(item => matchesPreviewFilter(item, filters, 'id_externo'));
-    return [...new Set(subset.map(item => item.id_externo).filter(Boolean))].sort();
-  }, [previewData, filters]);
-
-  const uniqueVencimientos = useMemo(() => {
-    if (!previewData) return [];
-    const subset = previewData.filter(item => matchesPreviewFilter(item, filters, 'fecha_vencimiento'));
-    return [...new Set(subset.map(d => d.fecha_vencimiento))].sort();
-  }, [previewData, filters]);
-
-  const uniqueFechasEmisionCobranza = useMemo(() => {
-    if (!previewData) return [];
-    const subset = previewData.filter(item => matchesPreviewFilter(item, filters, 'fecha_emision_cobranza'));
-    return [...new Set(subset.map(d => d.fecha_emision_cobranza).filter(Boolean))].sort();
-  }, [previewData, filters]);
-
-  const filteredData = previewData ? previewData.filter(item => matchesPreviewFilter(item, filters)) : [];
-
-  const totalCapital = filteredData.reduce((acc, curr) => acc + Number(curr.capital), 0);
-  const totalInteres = filteredData.reduce((acc, curr) => acc + Number(curr.interes), 0);
-  const totalIva = filteredData.reduce((acc, curr) => acc + Number(curr.iva), 0);
+  const totalCapital = filteredData.reduce((acc, curr) => acc + Number(curr.capital || 0), 0);
+  const totalInteres = filteredData.reduce((acc, curr) => acc + Number(curr.interes || 0), 0);
+  const totalIva = filteredData.reduce((acc, curr) => acc + Number(curr.iva || 0), 0);
   const totalGeneral = totalCapital + totalInteres + totalIva;
 
   const formatMoney = (amount) => {
@@ -349,17 +318,14 @@ const PortfolioLiquidationsProcessingPage = () => {
             <h3 style={{ margin: 0, color: 'var(--text-primary)', flexShrink: 0 }}>Resultado de la Previsualización</h3>
             
             <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-              <button 
-                className="btn-secondary" 
-                onClick={() => setFilters({ credito_id: [], nro_cuota: '', fecha_vencimiento: [], cartera_id: '', tipo_liquidacion: [], fecha_emision_cobranza: [] })}
-                title="Limpiar todos los filtros"
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '100%', padding: '0 12px' }}
-              >
-                <FilterX size={16} /> Limpiar Filtros
-              </button>
+              <ClearFiltersButton
+                activeCount={activeFilterCount}
+                onClear={clearAllFilters}
+                style={{ height: '100%', padding: '0 12px' }}
+              />
               <ExportExcelButton 
                 data={previewData} 
-                filteredData={filteredData} 
+                filteredData={sortedData} 
                 filename="preview_liquidaciones_export" 
                 columns={PREVIEW_LIQUIDACIONES_COLUMNS}
               />
@@ -402,87 +368,143 @@ const PortfolioLiquidationsProcessingPage = () => {
             <table className="data-table" style={{ position: 'relative' }}>
               <thead style={{position: 'sticky', top: 0, zIndex: 10, backgroundColor: 'var(--bg-panel)'}}>
                 <tr>
-                  <th>Cuota ID</th>
-                  <th>
-                    Cartera ID
-                    <input type="text" placeholder="Filtrar..." value={filters.cartera_id} onChange={(e) => handleFilterChange(e, 'cartera_id')} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '4px', fontSize: '0.8rem', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--text-primary)', borderRadius: '4px' }} />
-                  </th>
-                  <th>Cobranza ID</th>
-                  <th style={{minWidth: '220px'}}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                      Fecha Emisión Cob.
-                    </div>
-                    {uniqueFechasEmisionCobranza.length > 0 && (
-                      <ExcelDateFilter 
-                        availableDates={uniqueFechasEmisionCobranza}
-                        selectedDates={filters.fecha_emision_cobranza}
-                        onChange={(newDates) => setFilters(prev => ({ ...prev, fecha_emision_cobranza: newDates }))}
+                  <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('cuota_id')}>
+                    Cuota ID <SortIcon columnKey="cuota_id" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.cuota_id || {}}
+                        onChange={(val) => setFilter('cuota_id', val)}
+                        title="Filtrar Cuota ID..."
                       />
-                    )}
-                  </th>
-                  <th>
-                    Tipo Liquidación
-                    {uniqueTipos.length > 0 && (
-                      <div style={{ marginTop: '5px' }}>
-                        <ExcelListFilter 
-                          availableOptions={uniqueTipos}
-                          selectedOptions={filters.tipo_liquidacion}
-                          onChange={(newTypes) => setFilters(prev => ({ ...prev, tipo_liquidacion: newTypes }))}
-                          title="Filtrar Tipos..."
-                        />
-                      </div>
-                    )}
-                  </th>
-                  <th>
-                    Crédito ID
-                    {uniqueCreditos.length > 0 && (
-                      <div style={{ marginTop: '5px' }}>
-                        <ExcelListFilter 
-                          availableOptions={uniqueCreditos}
-                          selectedOptions={filters.credito_id}
-                          onChange={(newIds) => setFilters(prev => ({ ...prev, credito_id: newIds }))}
-                          title="Filtrar IDs..."
-                        />
-                      </div>
-                    )}
-                  </th>
-                  <th style={{minWidth: '120px'}}>
-                    ID Externo
-                    {uniqueIdExterno.length > 0 && (
-                      <div style={{ marginTop: '5px' }}>
-                        <ExcelListFilter 
-                          availableOptions={uniqueIdExterno}
-                          selectedOptions={filters.id_externo}
-                          onChange={(newIds) => setFilters(prev => ({ ...prev, id_externo: newIds }))}
-                          title="Filtrar Ext..."
-                        />
-                      </div>
-                    )}
-                  </th>
-                  <th>
-                    Nro Cuota
-                    <input type="text" placeholder="Filtrar..." value={filters.nro_cuota} onChange={(e) => handleFilterChange(e, 'nro_cuota')} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '4px', fontSize: '0.8rem', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: 'var(--text-primary)', borderRadius: '4px' }} />
-                  </th>
-                  <th style={{minWidth: '220px'}}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
-                      Vencimiento
                     </div>
-                    {uniqueVencimientos.length > 0 && (
-                      <ExcelDateFilter 
-                        availableDates={uniqueVencimientos}
-                        selectedDates={filters.fecha_vencimiento}
-                        onChange={(newDates) => setFilters(prev => ({ ...prev, fecha_vencimiento: newDates }))}
-                      />
-                    )}
                   </th>
-                  <th>Capital</th>
-                  <th>Interés</th>
-                  <th>IVA</th>
-                  <th>Total</th>
+                  <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('cartera_id')}>
+                    Cartera ID <SortIcon columnKey="cartera_id" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.cartera_id || {}}
+                        onChange={(val) => setFilter('cartera_id', val)}
+                        title="Filtrar Cartera ID..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('cobranza_id')}>
+                    Cobranza ID <SortIcon columnKey="cobranza_id" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.cobranza_id || {}}
+                        onChange={(val) => setFilter('cobranza_id', val)}
+                        title="Filtrar Cobranza ID..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('fecha_emision_cobranza')}>
+                    Fecha Emisión Cob. <SortIcon columnKey="fecha_emision_cobranza" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelDateFilter 
+                        availableDates={availableOptions.fecha_emision_cobranza || []}
+                        selectedDates={filters.fecha_emision_cobranza || []}
+                        onChange={(newDates) => setFilter('fecha_emision_cobranza', newDates)}
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '130px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('tipo_liquidacion')}>
+                    Tipo Liquidación <SortIcon columnKey="tipo_liquidacion" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelListFilter 
+                        availableOptions={availableOptions.tipo_liquidacion || []}
+                        selectedOptions={filters.tipo_liquidacion || []}
+                        onChange={(newTypes) => setFilter('tipo_liquidacion', newTypes)}
+                        title="Filtrar Tipos..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('credito_id')}>
+                    Crédito ID <SortIcon columnKey="credito_id" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelListFilter 
+                        availableOptions={availableOptions.credito_id || []}
+                        selectedOptions={filters.credito_id || []}
+                        onChange={(newIds) => setFilter('credito_id', newIds)}
+                        title="Filtrar IDs..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('id_externo')}>
+                    ID Externo <SortIcon columnKey="id_externo" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelListFilter 
+                        availableOptions={availableOptions.id_externo || []}
+                        selectedOptions={filters.id_externo || []}
+                        onChange={(newIds) => setFilter('id_externo', newIds)}
+                        title="Filtrar Ext..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('nro_cuota')}>
+                    Nro Cuota <SortIcon columnKey="nro_cuota" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.nro_cuota || {}}
+                        onChange={(val) => setFilter('nro_cuota', val)}
+                        title="Filtrar Nro Cuota..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('fecha_vencimiento')}>
+                    Vencimiento <SortIcon columnKey="fecha_vencimiento" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelDateFilter 
+                        availableDates={availableOptions.fecha_vencimiento || []}
+                        selectedDates={filters.fecha_vencimiento || []}
+                        onChange={(newDates) => setFilter('fecha_vencimiento', newDates)}
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('capital')}>
+                    Capital <SortIcon columnKey="capital" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.capital || {}}
+                        onChange={(val) => setFilter('capital', val)}
+                        title="Filtrar Capital..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('interes')}>
+                    Interés <SortIcon columnKey="interes" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.interes || {}}
+                        onChange={(val) => setFilter('interes', val)}
+                        title="Filtrar Interés..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('iva')}>
+                    IVA <SortIcon columnKey="iva" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.iva || {}}
+                        onChange={(val) => setFilter('iva', val)}
+                        title="Filtrar IVA..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('total')}>
+                    Total <SortIcon columnKey="total" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.total || {}}
+                        onChange={(val) => setFilter('total', val)}
+                        title="Filtrar Total..."
+                      />
+                    </div>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {filteredData.length === 0 ? (
+                {sortedData.length === 0 ? (
                   <tr>
                     <td colSpan="13" className="text-center" style={{ padding: '32px 16px' }}>
                       {previewData.length > 0 ? (
@@ -490,14 +512,12 @@ const PortfolioLiquidationsProcessingPage = () => {
                           <p style={{ margin: '0 0 12px 0', fontSize: '1rem', fontWeight: '500' }}>
                             ⚠️ Se obtuvieron <strong>{previewData.length}</strong> liquidaciones, pero están ocultas por los filtros aplicados en las columnas.
                           </p>
-                          <button 
-                            type="button"
-                            className="btn-secondary" 
-                            onClick={() => setFilters(initialFilters)} 
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', margin: '0 auto' }}
-                          >
-                            <FilterX size={16} /> Limpiar Filtros de Columnas
-                          </button>
+                          <ClearFiltersButton
+                            activeCount={activeFilterCount}
+                            onClear={clearAllFilters}
+                            label="Limpiar Filtros de Columnas"
+                            style={{ margin: '0 auto' }}
+                          />
                         </div>
                       ) : (
                         <div className="empty-state">
@@ -507,8 +527,8 @@ const PortfolioLiquidationsProcessingPage = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredData.map((l, index) => (
-                    <tr key={index}>
+                  sortedData.map((l, index) => (
+                    <tr key={`${l.cuota_id}-${l.cobranza_id ?? ''}-${index}`}>
                       <td>{l.cuota_id}</td>
                       <td>{l.cartera_id}</td>
                       <td>{l.cobranza_id || '-'}</td>

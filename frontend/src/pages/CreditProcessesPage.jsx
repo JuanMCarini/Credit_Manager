@@ -1,5 +1,8 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useMemo } from 'react';
 import axiosClient from '../api/axiosClient';
+import { useTableFilters } from '../hooks/useTableFilters';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 
 const CreditProcessesPage = () => {
   const [processType, setProcessType] = useState('MASIVA_ARCHIVOS');
@@ -20,10 +23,28 @@ const CreditProcessesPage = () => {
   const [archivosImport, setArchivosImport] = useState([]);
   const [resultsImport, setResultsImport] = useState(null);
 
+  const erroresData = useMemo(() => resultsFiles?.errores || [], [resultsFiles]);
+  const errorColumns = useMemo(() => [
+    { key: 'archivo', type: 'text' },
+    { key: 'error', type: 'text' },
+  ], []);
+
+  const {
+    filters: errorFilters,
+    setFilter: setErrorFilter,
+    clearAllFilters: clearErrorFilters,
+    activeFilterCount: errorActiveFilterCount,
+    hasEmptyOptions: errorHasEmptyOptions,
+    sortedData: sortedErrors,
+    sortConfig: errorSortConfig,
+    toggleSort: toggleErrorSort,
+  } = useTableFilters(erroresData, errorColumns, { sortCycle: 'tri-state' });
+
   const handleFileChange = (e) => {
     if (e.target.files) {
       setFiles(Array.from(e.target.files));
       setResultsFiles(null);
+      clearErrorFilters();
     }
   };
 
@@ -40,6 +61,7 @@ const CreditProcessesPage = () => {
     try {
       const response = await axiosClient.post('/api/v1/creditos/procesos/upload-batch', formData);
       
+      clearErrorFilters();
       setResultsFiles(response.data);
       alert("Proceso finalizado.");
       setFiles([]);
@@ -147,11 +169,11 @@ const CreditProcessesPage = () => {
               )}
             </div>
 
-            <div style={{ padding: '16px', backgroundColor: 'var(--bg-card-hover)', borderRadius: 'var(--radius-md)', marginBottom: '24px' }}>
+            <div style={{ padding: '16px', backgroundColor: 'var(--bg-panel-hover)', borderRadius: 'var(--radius-md)', marginBottom: '24px' }}>
               <h4 style={{ marginBottom: '8px', fontSize: '14px' }}>Instrucciones:</h4>
               <ul style={{ fontSize: '13px', color: 'var(--text-muted)', paddingLeft: '20px', margin: 0, lineHeight: 1.6 }}>
-                <li>Para <strong>Créditos</strong>: El nombre del archivo debe contener el ID o el ID Externo del crédito (ej. <code style={{color:'var(--accent)'}}>contrato-664.pdf</code>).</li>
-                <li>Para <strong>Transferencias</strong>: El nombre debe respetar el formato <code>T-ID-N</code>, donde ID es el crédito y N es el número de transferencia (ej. <code style={{color:'var(--accent)'}}>T-664-1.jpg</code> para la primer transferencia del crédito 664).</li>
+                <li>Para <strong>Créditos</strong>: El nombre del archivo debe contener el ID o el ID Externo del crédito (ej. <code style={{color:'var(--accent-primary)'}}>contrato-664.pdf</code>).</li>
+                <li>Para <strong>Transferencias</strong>: El nombre debe respetar el formato <code>T-ID-N</code>, donde ID es el crédito y N es el número de transferencia (ej. <code style={{color:'var(--accent-primary)'}}>T-664-1.jpg</code> para la primer transferencia del crédito 664).</li>
               </ul>
             </div>
 
@@ -171,39 +193,77 @@ const CreditProcessesPage = () => {
               
               <div style={{ marginBottom: '20px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <span style={{ fontWeight: '500', color: 'var(--success)' }}>Procesados con éxito:</span>
+                  <span style={{ fontWeight: '500', color: 'var(--accent-secondary)' }}>Procesados con éxito:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsFiles.procesados?.length || 0}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ fontWeight: '500', color: 'var(--danger)' }}>Errores encontrados:</span>
+                  <span style={{ fontWeight: '500', color: 'var(--error)' }}>Errores encontrados:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsFiles.errores?.length || 0}</span>
                 </div>
               </div>
 
               {resultsFiles.errores && resultsFiles.errores.length > 0 && (
-                <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                  <table className="data-table" style={{ fontSize: '13px' }}>
-                    <thead>
-                      <tr>
-                        <th style={{ textAlign: 'left' }}>Archivo</th>
-                        <th style={{ textAlign: 'left' }}>Error</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {resultsFiles.errores.map((err, i) => (
-                        <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
-                          <td style={{ color: 'var(--danger)', wordBreak: 'break-all' }}>{err.archivo}</td>
-                          <td style={{ color: 'var(--text-secondary)' }}>{err.error}</td>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                      Detalle de errores ({sortedErrors.length} de {resultsFiles.errores.length})
+                    </span>
+                    <ClearFiltersButton activeCount={errorActiveFilterCount} onClear={clearErrorFilters} />
+                  </div>
+                  <div className="table-responsive" style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                    <table className="data-table" style={{ fontSize: '13px' }}>
+                      <thead>
+                        <tr>
+                          <th onClick={() => toggleErrorSort('archivo')} style={{ textAlign: 'left', cursor: 'pointer', verticalAlign: 'top' }}>
+                            Archivo <SortIcon columnKey="archivo" sortConfig={errorSortConfig} />
+                            <div onClick={e => e.stopPropagation()}>
+                              <ExcelTextFilter
+                                value={errorFilters.archivo || ''}
+                                onChange={val => setErrorFilter('archivo', val)}
+                                hasEmpty={Boolean(errorHasEmptyOptions.archivo)}
+                                placeholder="Filtrar archivo..."
+                                title="Filtrar Archivo..."
+                              />
+                            </div>
+                          </th>
+                          <th onClick={() => toggleErrorSort('error')} style={{ textAlign: 'left', cursor: 'pointer', verticalAlign: 'top' }}>
+                            Error <SortIcon columnKey="error" sortConfig={errorSortConfig} />
+                            <div onClick={e => e.stopPropagation()}>
+                              <ExcelTextFilter
+                                value={errorFilters.error || ''}
+                                onChange={val => setErrorFilter('error', val)}
+                                hasEmpty={Boolean(errorHasEmptyOptions.error)}
+                                placeholder="Filtrar error..."
+                                title="Filtrar Error..."
+                              />
+                            </div>
+                          </th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {sortedErrors.length === 0 ? (
+                          <tr>
+                            <td colSpan="2" className="empty-state" style={{ textAlign: 'center', padding: '16px' }}>
+                              No hay errores que coincidan con los filtros actuales.
+                            </td>
+                          </tr>
+                        ) : (
+                          sortedErrors.map((err, i) => (
+                            <tr key={i} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                              <td style={{ color: 'var(--error)', wordBreak: 'break-all' }}>{err.archivo}</td>
+                              <td style={{ color: 'var(--text-secondary)' }}>{err.error}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
               
               {resultsFiles.procesados && resultsFiles.procesados.length > 0 && (
                 <div style={{ maxHeight: '200px', overflowY: 'auto', marginTop: '20px' }}>
-                  <h4 style={{ fontSize: '13px', marginBottom: '8px', color: 'var(--success)' }}>Archivos vinculados</h4>
+                  <h4 style={{ fontSize: '13px', marginBottom: '8px', color: 'var(--accent-secondary)' }}>Archivos vinculados</h4>
                   <ul style={{ fontSize: '12px', color: 'var(--text-secondary)', paddingLeft: '20px' }}>
                     {resultsFiles.procesados.map((proc, i) => (
                       <li key={i}>{proc.archivo} → Crédito ID: {proc.credito_id} {proc.transferencia_id ? `(Transf. ${proc.transferencia_id})` : ''}</li>
@@ -280,56 +340,56 @@ const CreditProcessesPage = () => {
               <h3 style={{ marginBottom: '16px' }}>Resultados de la Importación</h3>
               
               <div style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
                   <span style={{ color: 'var(--text-secondary)' }}>Nuevos Clientes:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsImport.resumen?.nuevos_clientes || 0}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
                   <span style={{ color: 'var(--text-secondary)' }}>Clientes Actualizados:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsImport.resumen?.clientes_actualizados || 0}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
-                  <span style={{ color: 'var(--success)' }}>Nuevos Créditos:</span>
-                  <span style={{ fontWeight: 'bold', color: 'var(--success)' }}>{resultsImport.resumen?.nuevos_creditos || 0}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
+                  <span style={{ color: 'var(--accent-secondary)' }}>Nuevos Créditos:</span>
+                  <span style={{ fontWeight: 'bold', color: 'var(--accent-secondary)' }}>{resultsImport.resumen?.nuevos_creditos || 0}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>Créditos Pre-existentes (Omitidos):</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsImport.resumen?.creditos_existentes || 0}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
                   <span style={{ color: 'var(--text-secondary)' }}>Transferencias Importadas:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsImport.resumen?.transferencias_importadas || 0}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
                   <span style={{ color: 'var(--text-secondary)' }}>Documentos Vinculados:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsImport.resumen?.archivos_procesados || 0}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border)', paddingBottom: '4px' }}>
-                  <span style={{ color: 'var(--success)' }}>Pasados a FIRMADO:</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '4px' }}>
+                  <span style={{ color: 'var(--accent-secondary)' }}>Pasados a FIRMADO:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsImport.resumen?.pasados_a_firmado || 0}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--success)' }}>Pasados a ACTIVO:</span>
+                  <span style={{ color: 'var(--accent-secondary)' }}>Pasados a ACTIVO:</span>
                   <span style={{ fontWeight: 'bold' }}>{resultsImport.resumen?.pasados_a_activo || 0}</span>
                 </div>
               </div>
 
               {resultsImport.errores_count > 0 && (
-                <div style={{ marginTop: 'auto', padding: '16px', backgroundColor: 'rgba(239, 68, 68, 0.1)', borderRadius: 'var(--radius-md)', border: '1px solid var(--danger-color)' }}>
-                  <h4 style={{ color: 'var(--danger-color)', marginBottom: '8px' }}>Se encontraron {resultsImport.errores_count} errores</h4>
+                <div style={{ marginTop: 'auto', padding: '16px', backgroundColor: 'rgba(239, 68, 68, 0.1)', borderRadius: 'var(--radius-md)', border: '1px solid var(--error)' }}>
+                  <h4 style={{ color: 'var(--error)', marginBottom: '8px' }}>Se encontraron {resultsImport.errores_count} errores</h4>
                   <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '12px' }}>
                     Ocurrieron problemas con algunos registros que no pudieron ser importados. Descargue el reporte para ver el detalle exacto.
                   </p>
-                  <button onClick={downloadExcelErrors} style={{ width: '100%', padding: '10px', backgroundColor: 'var(--danger-color)', color: 'white', border: 'none', borderRadius: 'var(--radius-sm)', cursor: 'pointer', fontWeight: 'bold' }}>
+                  <button onClick={downloadExcelErrors} style={{ width: '100%', padding: '10px', backgroundColor: 'var(--error)', color: 'white', border: 'none', borderRadius: 'var(--radius-sm)', cursor: 'pointer', fontWeight: 'bold' }}>
                     📥 Descargar Reporte de Errores (Excel)
                   </button>
                 </div>
               )}
               
               {resultsImport.errores_count === 0 && (
-                <div style={{ marginTop: 'auto', padding: '16px', backgroundColor: 'rgba(34, 197, 94, 0.1)', borderRadius: 'var(--radius-md)', border: '1px solid var(--success-color)', textAlign: 'center' }}>
+                <div style={{ marginTop: 'auto', padding: '16px', backgroundColor: 'rgba(34, 197, 94, 0.1)', borderRadius: 'var(--radius-md)', border: '1px solid var(--accent-secondary)', textAlign: 'center' }}>
                   <span style={{ fontSize: '24px' }}>🎉</span>
-                  <h4 style={{ color: 'var(--success-color)', marginTop: '8px' }}>¡Importación Perfecta!</h4>
+                  <h4 style={{ color: 'var(--accent-secondary)', marginTop: '8px' }}>¡Importación Perfecta!</h4>
                   <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginTop: '4px' }}>
                     Todos los registros fueron procesados exitosamente sin ningún error.
                   </p>

@@ -2,11 +2,17 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import axiosClient, { downloadFile } from '../api/axiosClient';
 import ExportExcelButton from '../components/ExportExcelButton';
 import CurrencyInput from '../components/CurrencyInput';
+import { useDebounce } from '../hooks/useDebounce';
+import { useTableFilters } from '../hooks/useTableFilters';
+import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelDateFilter from '../components/ExcelDateFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { getLocalDateISO } from '../utils/dates';
 import {
   FileText,
   Plus,
-  Download,
   Search,
   Calendar,
   Building2,
@@ -17,6 +23,46 @@ import {
   RotateCcw,
   Receipt,
 } from 'lucide-react';
+
+const EMITIDAS_COLUMNS = [
+  { key: 'fecha_emision', type: 'date' },
+  {
+    key: 'tipo_comprobante_nombre',
+    type: 'list',
+    accessor: (f) => `[${f.letra}] ${f.tipo_comprobante_nombre}`,
+  },
+  { key: 'comprobante_formateado', type: 'text' },
+  {
+    key: 'razon_social_receptor',
+    type: 'text',
+    filterAccessor: (f) => `${f.razon_social_receptor || ''} ${f.condicion_iva_receptor || ''}`,
+    sortAccessor: (f) => f.razon_social_receptor || '',
+  },
+  {
+    key: 'cuit_cliente',
+    type: 'text',
+    accessor: (f) => f.cuit_cliente || 'Consumidor Final',
+  },
+  { key: 'provincia_nombre', type: 'list', treatDashAsEmpty: true },
+  {
+    key: 'neto_exento',
+    type: 'number',
+    accessor: (f) =>
+      (f.es_nota_credito ? -1 : 1) *
+      ((f.neto_gravado || 0) + (f.importe_exento || 0) + (f.importe_no_gravado || 0)),
+  },
+  {
+    key: 'iva_total',
+    type: 'number',
+    accessor: (f) => (f.es_nota_credito ? -1 : 1) * (f.iva_total || 0),
+  },
+  {
+    key: 'importe_total',
+    type: 'number',
+    accessor: (f) => (f.es_nota_credito ? -1 : 1) * (f.importe_total || 0),
+  },
+  { key: 'cae', type: 'text', treatDashAsEmpty: true },
+];
 
 const CONDICIONES_IVA = [
   'Responsable Inscripto',
@@ -84,6 +130,7 @@ const FacturacionArcaFinanzasPage = () => {
   const [filtroOrigen, setFiltroOrigen] = useState('FINANZAS');
   const [filtroTipo, setFiltroTipo] = useState('');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 400);
 
   // Modal de emisión individual
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -177,7 +224,7 @@ const FacturacionArcaFinanzasPage = () => {
       if (fechaHasta) params.fecha_hasta = fechaHasta;
       if (filtroOrigen && filtroOrigen !== 'TODOS') params.origen = filtroOrigen;
       if (filtroTipo) params.tipo_comprobante = filtroTipo;
-      if (search.trim()) params.search = search.trim();
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
 
       const res = await axiosClient.get('/api/v1/facturacion/emitidas', { params });
       setFacturas(res.data?.items || []);
@@ -195,7 +242,28 @@ const FacturacionArcaFinanzasPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [fechaDesde, fechaHasta, filtroOrigen, filtroTipo, search]);
+  }, [fechaDesde, fechaHasta, filtroOrigen, filtroTipo, debouncedSearch]);
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData: filteredFacturas,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(facturas, EMITIDAS_COLUMNS);
+
+  const totalActiveFilters =
+    activeFilterCount + (filtroTipo ? 1 : 0) + (search.trim() ? 1 : 0);
+
+  const handleClearAllFilters = () => {
+    clearAllFilters();
+    setFiltroTipo('');
+    setSearch('');
+  };
 
   useEffect(() => {
     fetchCatalogos();
@@ -613,7 +681,7 @@ const FacturacionArcaFinanzasPage = () => {
             className="page-title"
             style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '28px', fontWeight: 'bold', margin: 0, flexWrap: 'wrap' }}
           >
-            <Receipt size={32} color="var(--primary-color)" />
+            <Receipt size={32} color="var(--accent-primary)" />
             Finanzas — Facturación Electrónica ARCA
             <span
               style={{
@@ -678,7 +746,7 @@ const FacturacionArcaFinanzasPage = () => {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '16px', marginBottom: '24px' }}>
         <div className="card" style={{ padding: '20px' }}>
           <span style={{ fontSize: '13px', color: 'var(--text-muted)', fontWeight: 500 }}>Total Neto Facturado (Período)</span>
-          <h3 style={{ fontSize: '24px', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--primary-color)' }}>
+          <h3 style={{ fontSize: '24px', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--accent-primary)' }}>
             {formatCurrency(kpis.total_facturado_neto)}
           </h3>
         </div>
@@ -766,10 +834,14 @@ const FacturacionArcaFinanzasPage = () => {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <div>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <ClearFiltersButton
+              activeCount={totalActiveFilters}
+              onClear={handleClearAllFilters}
+            />
             <ExportExcelButton
               data={facturas}
-              filteredData={facturas}
+              filteredData={filteredFacturas}
               filename="comprobantes_arca_emitidos"
             />
           </div>
@@ -784,17 +856,113 @@ const FacturacionArcaFinanzasPage = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Fecha</th>
-                <th>Comprobante</th>
-                <th>Número</th>
-                <th>Receptor</th>
-                <th>CUIT / Doc</th>
-                <th>Provincia (IIBB)</th>
-                <th style={{ textAlign: 'right' }}>Neto / Exento</th>
-                <th style={{ textAlign: 'right' }}>IVA</th>
-                <th style={{ textAlign: 'right' }}>Total</th>
-                <th>CAE</th>
-                <th style={{ textAlign: 'center' }}>Acciones</th>
+                <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('fecha_emision')}>
+                  Fecha <SortIcon columnKey="fecha_emision" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelDateFilter
+                      availableDates={availableOptions.fecha_emision || []}
+                      selectedDates={filters.fecha_emision || []}
+                      onChange={(val) => setFilter('fecha_emision', val)}
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '160px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('tipo_comprobante_nombre')}>
+                  Comprobante <SortIcon columnKey="tipo_comprobante_nombre" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={availableOptions.tipo_comprobante_nombre || []}
+                      selectedOptions={filters.tipo_comprobante_nombre || []}
+                      onChange={(val) => setFilter('tipo_comprobante_nombre', val)}
+                      title="Filtrar Comprobante..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '130px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('comprobante_formateado')}>
+                  Número <SortIcon columnKey="comprobante_formateado" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={filters.comprobante_formateado || ''}
+                      onChange={(val) => setFilter('comprobante_formateado', val)}
+                      hasEmpty={hasEmptyOptions.comprobante_formateado}
+                      title="Filtrar Número..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '180px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('razon_social_receptor')}>
+                  Receptor <SortIcon columnKey="razon_social_receptor" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={filters.razon_social_receptor || ''}
+                      onChange={(val) => setFilter('razon_social_receptor', val)}
+                      hasEmpty={hasEmptyOptions.razon_social_receptor}
+                      title="Filtrar Receptor..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '130px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('cuit_cliente')}>
+                  CUIT / Doc <SortIcon columnKey="cuit_cliente" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={filters.cuit_cliente || ''}
+                      onChange={(val) => setFilter('cuit_cliente', val)}
+                      hasEmpty={hasEmptyOptions.cuit_cliente}
+                      title="Filtrar CUIT / Doc..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '140px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('provincia_nombre')}>
+                  Provincia (IIBB) <SortIcon columnKey="provincia_nombre" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelListFilter
+                      availableOptions={availableOptions.provincia_nombre || []}
+                      selectedOptions={filters.provincia_nombre || []}
+                      onChange={(val) => setFilter('provincia_nombre', val)}
+                      title="Filtrar Provincia..."
+                    />
+                  </div>
+                </th>
+                <th style={{ textAlign: 'right', minWidth: '125px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('neto_exento')}>
+                  Neto / Exento <SortIcon columnKey="neto_exento" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={filters.neto_exento || {}}
+                      onChange={(val) => setFilter('neto_exento', val)}
+                      title="Filtrar Neto / Exento..."
+                    />
+                  </div>
+                </th>
+                <th style={{ textAlign: 'right', minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('iva_total')}>
+                  IVA <SortIcon columnKey="iva_total" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={filters.iva_total || {}}
+                      onChange={(val) => setFilter('iva_total', val)}
+                      title="Filtrar IVA..."
+                    />
+                  </div>
+                </th>
+                <th style={{ textAlign: 'right', minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('importe_total')}>
+                  Total <SortIcon columnKey="importe_total" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelNumberRangeFilter
+                      selectedRange={filters.importe_total || {}}
+                      onChange={(val) => setFilter('importe_total', val)}
+                      title="Filtrar Total..."
+                    />
+                  </div>
+                </th>
+                <th style={{ minWidth: '140px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('cae')}>
+                  CAE <SortIcon columnKey="cae" sortConfig={sortConfig} />
+                  <div onClick={(e) => e.stopPropagation()}>
+                    <ExcelTextFilter
+                      value={filters.cae || ''}
+                      onChange={(val) => setFilter('cae', val)}
+                      hasEmpty={hasEmptyOptions.cae}
+                      title="Filtrar CAE..."
+                    />
+                  </div>
+                </th>
+                <th style={{ textAlign: 'center', verticalAlign: 'top' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -804,14 +972,14 @@ const FacturacionArcaFinanzasPage = () => {
                     Cargando comprobantes...
                   </td>
                 </tr>
-              ) : facturas.length === 0 ? (
+              ) : filteredFacturas.length === 0 ? (
                 <tr>
                   <td colSpan="11" style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>
                     No se encontraron comprobantes emitidos para los filtros seleccionados.
                   </td>
                 </tr>
               ) : (
-                facturas.map((f) => {
+                filteredFacturas.map((f) => {
                   const sign = f.es_nota_credito ? -1 : 1;
                   const baseNeta = (f.neto_gravado || 0) + (f.importe_exento || 0) + (f.importe_no_gravado || 0);
                   return (
@@ -828,7 +996,7 @@ const FacturacionArcaFinanzasPage = () => {
                             fontSize: '12px',
                             fontWeight: 600,
                             background: f.es_nota_credito ? 'rgba(239, 68, 68, 0.15)' : 'rgba(59, 130, 246, 0.15)',
-                            color: f.es_nota_credito ? '#ef4444' : 'var(--primary-color)',
+                            color: f.es_nota_credito ? '#ef4444' : 'var(--accent-primary)',
                           }}
                         >
                           [{f.letra}] {f.tipo_comprobante_nombre}
@@ -952,13 +1120,13 @@ const FacturacionArcaFinanzasPage = () => {
               maxWidth: '940px',
               maxHeight: '92vh',
               overflowY: 'auto',
-              boxShadow: 'var(--shadow-lg)',
+              boxShadow: '0 10px 30px rgba(0, 0, 0, 0.5)',
               border: '1px solid var(--border-color)',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
               <h2 style={{ fontSize: '20px', fontWeight: 'bold', margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Receipt size={22} color="var(--primary-color)" />
+                <Receipt size={22} color="var(--accent-primary)" />
                 Emitir Comprobante Individual en ARCA
               </h2>
               <button
@@ -1002,7 +1170,7 @@ const FacturacionArcaFinanzasPage = () => {
                     </div>
                     <div>
                       <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Importe Total</span>
-                      <div style={{ fontWeight: 'bold', fontSize: '16px', color: 'var(--primary-color)' }}>
+                      <div style={{ fontWeight: 'bold', fontSize: '16px', color: 'var(--accent-primary)' }}>
                         {formatCurrency(emittedSuccess.importe_total)}
                       </div>
                     </div>
@@ -1399,7 +1567,7 @@ const FacturacionArcaFinanzasPage = () => {
 
                 {/* 2. Selector Rápido de Receptor + Carga Manual */}
                 <div>
-                  <h4 style={{ margin: '0 0 10px 0', color: 'var(--primary-color)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <h4 style={{ margin: '0 0 10px 0', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <Building2 size={16} /> Datos del Receptor
                   </h4>
 
@@ -1559,7 +1727,7 @@ const FacturacionArcaFinanzasPage = () => {
                 {/* 3. Grilla de Conceptos / Ítems */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                    <h4 style={{ margin: 0, color: 'var(--primary-color)' }}>
+                    <h4 style={{ margin: 0, color: 'var(--accent-primary)' }}>
                       Conceptos / Ítems a Facturar{' '}
                       <span style={{ fontSize: '12px', fontWeight: 'normal', color: 'var(--text-muted)' }}>
                         ({tipoSeleccionadoInfo.discrimina_iva
@@ -1718,7 +1886,7 @@ const FacturacionArcaFinanzasPage = () => {
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>TOTAL A AUTORIZAR</span>
-                    <div style={{ fontSize: '20px', fontWeight: 'bold', color: 'var(--primary-color)' }}>
+                    <div style={{ fontSize: '20px', fontWeight: 'bold', color: 'var(--accent-primary)' }}>
                       {formatCurrency(resumenCalculado.importe_total)}
                     </div>
                   </div>

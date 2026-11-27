@@ -1,8 +1,78 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import useAppStore from '../store/useAppStore';
 import axiosClient from '../api/axiosClient';
 import ExportExcelButton from '../components/ExportExcelButton';
+import { useTableFilters } from '../hooks/useTableFilters';
+import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import ExcelDateFilter from '../components/ExcelDateFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { getLocalDateISO } from '../utils/dates';
+
+const EMPTY_FILTERS = {};
+
+const PERCENT_FIELDS = [
+  'colocacion_originador', 'colocacion_intermediario',
+  'cobranza_originador', 'cobranza_intermediario',
+  'colocacion_propia', 'tna_c_iva', 'tna_s_iva', 'alicuota_iva',
+  'gasto_1_porcentaje', 'gasto_2_porcentaje', 'porcentaje_sellado', 'porcentaje', 'cupo'
+];
+const PERCENT_FIELDS_SET = new Set(PERCENT_FIELDS);
+
+const BOOLEAN_COLS = new Set([
+  'es_pasivo', 'codigo_descuento', 'asignacion_familiar',
+  'horas_extras', 'vacaciones', 'otros', 'descuentos_voluntarios',
+]);
+
+const SOCIO_FK_COLS = new Set([
+  'socio_id', 'socio_comercial_id', 'socio_originador_id',
+  'socio_intermediario_id', 'gasto_1_socio_id', 'gasto_2_socio_id',
+  'id_socio_comercial',
+]);
+
+const DATE_COLS = new Set(['fecha']);
+
+const LIST_ENUM_COLS = new Set([
+  'lista_gafi', 'calificacion', 'estado', 'tabla',
+  'parser_type', 'tipo_cuenta', 'moneda', 'tipo_movimiento',
+  'rol_sistema', 'sueldo_tipo', 'tipo_calculo',
+]);
+
+const NUMBER_COLS = new Set([
+  'dia_corte', 'anticipo_vigente', 'capital_neto_maximo',
+  'plazo', 'gracia', 'multiplicador_punitorio',
+  'peso', 'multiplicador', 'variable',
+  'cap_min', 'cap_max', 'plazo_hasta',
+  'edad_minima_hombre', 'edad_maxima_hombre',
+  'edad_minima_mujer', 'edad_maxima_mujer',
+  'edad_maxima_jubilado', 'antiguedad_empleado',
+]);
+
+const toFiniteNumber = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const num = Number(v);
+  return Number.isFinite(num) ? num : null;
+};
+
+const toPercentNumber = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const num = Number(v);
+  return Number.isFinite(num) ? Number((num * 100).toFixed(4)) : null;
+};
+
+const getColumnHeaderLabel = (col) => {
+  if (col === 'socio_comercial_id') return 'SOCIO ORIGINADOR ASOCIADO';
+  if (col === 'socio_originador_id') return 'SOCIO ORIGINADOR';
+  if (col === 'socio_intermediario_id') return 'SOCIO INTERMEDIARIO';
+  if (col === 'gasto_1_socio_id') return 'GASTO 1 SOCIO';
+  if (col === 'gasto_2_socio_id') return 'GASTO 2 SOCIO';
+  if (col === 'id_provincia' || col === 'provincia_id') return 'PROVINCIA';
+  if (col === 'es_pasivo') return 'ES PASIVO';
+  if (col === 'id_socio_comercial') return 'SOCIO COMERCIAL';
+  if (col === 'gracia') return 'MESES GRACIA';
+  return col.toUpperCase().replace(/_/g, ' ');
+};
 
 const ROL_SISTEMA_OPTIONS = [
   { value: 'VENTA_CARTERA', label: 'Venta de Cartera (ESP)' },
@@ -21,18 +91,11 @@ const AuxiliaryTablesPage = () => {
   const { nacionalidades, provincias, empleadores, socios, operadores, tasasYComisiones, relaciones, comercializadores, bancos, cuentas, conceptos, clasificaciones, comisionesDeuda, factoresRiesgo, multiplicadoresRiesgo, reglasPerfilesTransaccionales, penalties, politicasCrediticias, fetchAuxiliares } = useAppStore();
 
   const [activeTable, setActiveTable] = useState('socios');
+  const [presetTableFilter, setPresetTableFilter] = useState(null);
   const [isCreating, setIsCreating] = useState(false);
   const [editingRecord, setEditingRecord] = useState(null);
   const [editFormData, setEditFormData] = useState({});
   const [feedback, setFeedback] = useState(null);
-  const [columnFilters, setColumnFilters] = useState({});
-  const [sortConfig, setSortConfig] = useState({ key: 'id', direction: 'desc' });
-
-  const handleSort = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
-    setSortConfig({ key, direction });
-  };
 
   // Advance Adjustment State
   const [adjustingAdvance, setAdjustingAdvance] = useState(null);
@@ -59,12 +122,7 @@ const AuxiliaryTablesPage = () => {
     id_socio_comercial: { options: socios, valueKey: 'id', labelKey: 'razon_social' }
   };
 
-  const percentFields = [
-    'colocacion_originador', 'colocacion_intermediario',
-    'cobranza_originador', 'cobranza_intermediario',
-    'colocacion_propia', 'tna_c_iva', 'tna_s_iva', 'alicuota_iva',
-    'gasto_1_porcentaje', 'gasto_2_porcentaje', 'porcentaje_sellado', 'porcentaje', 'cupo'
-  ];
+  const percentFields = PERCENT_FIELDS;
 
   const tablesMap = {
     nacionalidades: { name: 'Nacionalidades', data: nacionalidades, endpoint: 'nacionalidades', schema: ['id', 'nombre', 'lista_gafi'] },
@@ -88,7 +146,7 @@ const AuxiliaryTablesPage = () => {
   };
 
   const currentTableConfig = tablesMap[activeTable];
-  const columns = currentTableConfig.schema || [];
+  const columns = useMemo(() => currentTableConfig.schema || [], [currentTableConfig.schema]);
   const tableData = currentTableConfig.data || [];
 
   const handleDelete = async (id) => {
@@ -335,31 +393,92 @@ const AuxiliaryTablesPage = () => {
     return String(value);
   };
 
-  const filteredData = tableData.filter(row => {
-    return columns.every(col => {
-      const filterValue = columnFilters[col];
-      if (!filterValue) return true;
-      const val = formatCellValue(col, row[col], row);
+  const socioMap = useMemo(() => new Map((socios || []).map(s => [s.id, s.razon_social])), [socios]);
+  const provinciaMap = useMemo(() => new Map((provincias || []).map(p => [p.id, p.nombre])), [provincias]);
+  const bancoMap = useMemo(() => new Map((bancos || []).map(b => [b.id, b.nombre_banco])), [bancos]);
+  const clasificacionMap = useMemo(() => new Map((clasificaciones || []).map(c => [c.id, c.name])), [clasificaciones]);
+  const factorMap = useMemo(() => new Map((factoresRiesgo || []).map(f => [f.id, f.detalle])), [factoresRiesgo]);
+  const conceptoMap = useMemo(() => new Map((conceptos || []).map(c => [c.id, c.name])), [conceptos]);
+  const rolSistemaMap = useMemo(() => new Map(ROL_SISTEMA_OPTIONS.map(o => [o.value, o.label])), [ ]);
 
-      if (col === 'clasificacion_id' && filterValue === 'Sin Clasificar') {
-        return val === '-';
+  const columnConfigs = useMemo(() => {
+    const resolveFromMap = (map, val) => {
+      if (val === null || val === undefined) return null;
+      return map.has(val) ? map.get(val) : String(val);
+    };
+
+    const resolveRelacionIdLocal = (row) => {
+      const val = row?.id_local;
+      if (val === null || val === undefined) return null;
+      if (row?.tabla === 'conceptos' && conceptoMap.has(val)) {
+        return `${val} - ${conceptoMap.get(val)}`;
       }
+      return String(val);
+    };
 
+    return columns.map((col) => {
+      const label = getColumnHeaderLabel(col);
+
+      if (DATE_COLS.has(col)) {
+        return { key: col, label, type: 'date' };
+      }
+      if (SOCIO_FK_COLS.has(col)) {
+        return { key: col, label, type: 'list', accessor: (row) => resolveFromMap(socioMap, row[col]) };
+      }
+      if (col === 'id_provincia' || col === 'provincia_id') {
+        return { key: col, label, type: 'list', accessor: (row) => resolveFromMap(provinciaMap, row[col]) };
+      }
+      if (col === 'banco_id') {
+        return { key: col, label, type: 'list', accessor: (row) => resolveFromMap(bancoMap, row.banco_id) };
+      }
+      if (col === 'clasificacion_id') {
+        return { key: col, label, type: 'list', accessor: (row) => resolveFromMap(clasificacionMap, row.clasificacion_id) };
+      }
+      if (col === 'id_riesgo') {
+        return { key: col, label, type: 'list', accessor: (row) => resolveFromMap(factorMap, row.id_riesgo) };
+      }
+      if (col === 'rol_sistema') {
+        return { key: col, label, type: 'list', accessor: (row) => resolveFromMap(rolSistemaMap, row.rol_sistema) };
+      }
+      if (col === 'sueldo_tipo') {
+        return {
+          key: col,
+          label,
+          type: 'list',
+          accessor: (row) => (row.sueldo_tipo ? String(row.sueldo_tipo).toUpperCase() : null),
+        };
+      }
       if (col === 'estado') {
-        return String(val).toUpperCase() === String(filterValue).toUpperCase();
+        return {
+          key: col,
+          label,
+          type: 'list',
+          accessor: (row) => (row.estado ? String(row.estado).toUpperCase() : null),
+        };
       }
-
-      return String(val).toLowerCase().includes(filterValue.toLowerCase());
+      if (BOOLEAN_COLS.has(col)) {
+        return {
+          key: col,
+          label,
+          type: 'list',
+          accessor: (row) => (row[col] === null || row[col] === undefined ? null : row[col] ? 'Sí' : 'No'),
+        };
+      }
+      if (LIST_ENUM_COLS.has(col)) {
+        return { key: col, label, type: 'list' };
+      }
+      if (PERCENT_FIELDS_SET.has(col)) {
+        return { key: col, label, type: 'number', accessor: (row) => toPercentNumber(row[col]) };
+      }
+      if (NUMBER_COLS.has(col)) {
+        return { key: col, label, type: 'number', accessor: (row) => toFiniteNumber(row[col]) };
+      }
+      if (activeTable === 'relaciones' && col === 'id_local') {
+        return { key: col, label, type: 'text', accessor: resolveRelacionIdLocal };
+      }
+      return { key: col, label, type: 'text' };
     });
-  });
-
-  const sortedData = [...filteredData].sort((a, b) => {
-    let valA = a[sortConfig.key];
-    let valB = b[sortConfig.key];
-    if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-    if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-    return 0;
-  });
+  }, [activeTable, columns, socioMap, provinciaMap, bancoMap, clasificacionMap, factorMap, conceptoMap, rolSistemaMap]);
 
   return (
     <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>
@@ -372,7 +491,7 @@ const AuxiliaryTablesPage = () => {
         <div style={{
           marginBottom: '20px', padding: '16px', borderRadius: '8px', fontSize: '15px', fontWeight: 500,
           backgroundColor: feedback.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
-          color: feedback.type === 'error' ? 'var(--danger-color)' : 'var(--success-color)'
+          color: feedback.type === 'error' ? 'var(--error)' : 'var(--accent-secondary)'
         }}>
           {feedback.message}
         </div>
@@ -383,7 +502,11 @@ const AuxiliaryTablesPage = () => {
           <label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>Seleccionar Tabla:</label>
           <select
             value={activeTable}
-            onChange={(e) => { setActiveTable(e.target.value); setFeedback(null); setColumnFilters({}); }}
+            onChange={(e) => {
+              setPresetTableFilter(null);
+              setActiveTable(e.target.value);
+              setFeedback(null);
+            }}
             className="input-field"
             style={{ minWidth: '250px' }}
           >
@@ -403,143 +526,32 @@ const AuxiliaryTablesPage = () => {
           </select>
         </div>
 
-        <div className="glass-panel">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 20px', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-            <h3 style={{ margin: 0, fontFamily: 'var(--font-heading)' }}>Registros de {currentTableConfig.name}</h3>
-            <div style={{ display: 'flex', gap: '10px' }}>
-              {activeTable === 'factoresRiesgo' && (
-                <button className="btn-secondary" onClick={openBulkEditFactores} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  ⚖️ Ajustar Pesos (100%)
-                </button>
-              )}
-              <ExportExcelButton data={filteredData} filename={`${currentTableConfig.name}_export`} />
-              <button className="btn-primary" onClick={() => openEditModal()} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                + Nuevo {currentTableConfig.name.split(' ')[0]}
-              </button>
-            </div>
-          </div>
-
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  {columns.map(col => {
-                    let headerText = col.toUpperCase().replace(/_/g, ' ');
-                    if (col === 'socio_comercial_id') headerText = 'SOCIO ORIGINADOR ASOCIADO';
-                    else if (col === 'socio_originador_id') headerText = 'SOCIO ORIGINADOR';
-                    else if (col === 'socio_intermediario_id') headerText = 'SOCIO INTERMEDIARIO';
-                    else if (col === 'gasto_1_socio_id') headerText = 'GASTO 1 SOCIO';
-                    else if (col === 'gasto_2_socio_id') headerText = 'GASTO 2 SOCIO';
-                    else if (col === 'id_provincia' || col === 'provincia_id') headerText = 'PROVINCIA';
-                    else if (col === 'es_pasivo') headerText = 'ES PASIVO';
-                    else if (col === 'id_socio_comercial') headerText = 'SOCIO COMERCIAL';
-                    else if (col === 'gracia') headerText = 'MESES GRACIA';
-                    return (
-                      <th key={col} onClick={() => handleSort(col)} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'center' }}>
-                          {headerText}
-                          <span style={{ fontSize: '10px', opacity: sortConfig.key === col ? 1 : 0.3 }}>
-                            {sortConfig.key === col ? (sortConfig.direction === 'asc' ? '⬆️' : '⬇️') : '↕️'}
-                          </span>
-                        </div>
-                        <div onClick={e => e.stopPropagation()}>
-                          {activeTable === 'tasasYComisiones' && col === 'estado' ? (
-                            <select
-                              value={columnFilters[col] || ''}
-                              onChange={(e) => setColumnFilters(prev => ({ ...prev, [col]: e.target.value }))}
-                              style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box' }}
-                            >
-                              <option value="">Todos</option>
-                              <option value="ACTIVA">ACTIVA</option>
-                              <option value="INACTIVA">INACTIVA</option>
-                            </select>
-                          ) : activeTable === 'tasasYComisiones' && ['socio_originador_id', 'socio_intermediario_id', 'gasto_1_socio_id', 'gasto_2_socio_id'].includes(col) ? (
-                            <select
-                              value={columnFilters[col] || ''}
-                              onChange={(e) => setColumnFilters(prev => ({ ...prev, [col]: e.target.value }))}
-                              style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box' }}
-                            >
-                              <option value="">Todos</option>
-                              {socios.map(s => <option key={s.id} value={s.razon_social}>{s.razon_social}</option>)}
-                            </select>
-                          ) : activeTable === 'tasasYComisiones' && col === 'fecha' ? (
-                            <input
-                              type="date"
-                              value={columnFilters[col] || ''}
-                              onChange={(e) => setColumnFilters(prev => ({ ...prev, [col]: e.target.value }))}
-                              style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box' }}
-                            />
-                          ) : activeTable === 'conceptos' && col === 'clasificacion_id' ? (
-                            <select
-                              value={columnFilters[col] || ''}
-                              onChange={(e) => setColumnFilters(prev => ({ ...prev, [col]: e.target.value }))}
-                              style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box' }}
-                            >
-                              <option value="">Todas</option>
-                              <option value="Sin Clasificar">Sin Clasificar</option>
-                              {clasificaciones.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-                            </select>
-                          ) : (
-                            <input
-                              type="text"
-                              placeholder="Filtrar..."
-                              value={columnFilters[col] || ''}
-                              onChange={(e) => setColumnFilters(prev => ({ ...prev, [col]: e.target.value }))}
-                              style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px', boxSizing: 'border-box' }}
-                            />
-                          )}
-                        </div>
-                      </th>
-                    );
-                  })}
-                  <th style={{ textAlign: 'center', verticalAlign: 'top' }}>ACCIONES</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedData.length === 0 ? (
-                  <tr>
-                    <td colSpan={columns.length + 1} className="text-center empty-state">
-                      No hay registros que coincidan con la búsqueda.
-                    </td>
-                  </tr>
-                ) : (
-                  sortedData.map((row) => (
-                    <tr key={row[currentTableConfig.idField || 'id']}>
-                      {columns.map(col => (
-                        <td key={col}>{formatCellValue(col, row[col], row)}</td>
-                      ))}
-                      <td>
-                        <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
-                          {activeTable === 'factoresRiesgo' && (
-                            <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px' }} onClick={() => { setActiveTable('multiplicadoresRiesgo'); setColumnFilters({ id_riesgo: row.detalle }); }} title="Ver Multiplicadores">
-                              📊
-                            </button>
-                          )}
-                          {activeTable === 'socios' && (
-                            <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--success-color)' }} onClick={() => { setAdjustingAdvance(row); setAdvanceAmount(''); setAdvanceDate(''); }} title="Ajustar Anticipo">
-                              💲
-                            </button>
-                          )}
-                          {activeTable === 'tasasYComisiones' && (
-                            <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px', color: '#3b82f6' }} onClick={() => openDuplicateModal(row)} title="Duplicar">
-                              📑
-                            </button>
-                          )}
-                          <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px' }} onClick={() => openEditModal(row)} title="Editar">
-                            ✏️
-                          </button>
-                          <button className="btn-secondary" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }} onClick={() => handleDelete(row[currentTableConfig.idField || 'id'])} title="Eliminar">
-                            🗑️
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <AuxiliaryTableSection
+          key={activeTable}
+          activeTable={activeTable}
+          currentTableConfig={currentTableConfig}
+          tableData={tableData}
+          columnConfigs={columnConfigs}
+          initialFilters={presetTableFilter?.table === activeTable ? presetTableFilter.filters : EMPTY_FILTERS}
+          formatCellValue={formatCellValue}
+          onOpenBulkEditFactores={openBulkEditFactores}
+          onOpenEditModal={openEditModal}
+          onOpenDuplicateModal={openDuplicateModal}
+          onAdjustAdvance={(row) => {
+            setAdjustingAdvance(row);
+            setAdvanceAmount('');
+            setAdvanceDate('');
+          }}
+          onViewMultipliers={(detalle) => {
+            setPresetTableFilter({
+              table: 'multiplicadoresRiesgo',
+              filters: { id_riesgo: [detalle] },
+            });
+            setActiveTable('multiplicadoresRiesgo');
+            setFeedback(null);
+          }}
+          onDelete={handleDelete}
+        />
       </div>
 
       {(editingRecord || isCreating) && (
@@ -564,7 +576,7 @@ const AuxiliaryTablesPage = () => {
               <div style={{
                 marginBottom: '20px', padding: '16px', borderRadius: '8px', fontSize: '15px', fontWeight: 500,
                 backgroundColor: feedback.type === 'error' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)',
-                color: feedback.type === 'error' ? 'var(--danger-color)' : 'var(--success-color)'
+                color: feedback.type === 'error' ? 'var(--error)' : 'var(--accent-secondary)'
               }}>
                 {feedback.message}
               </div>
@@ -944,7 +956,7 @@ const AuxiliaryTablesPage = () => {
       {adjustingAdvance && (
         <div className="modal-overlay">
           <div className="modal-content glass-panel" style={{ width: '400px' }}>
-            <h3 style={{ marginTop: 0, color: 'var(--text-color)' }}>Registrar Anticipo</h3>
+            <h3 style={{ marginTop: 0, color: 'var(--text-primary)' }}>Registrar Anticipo</h3>
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
               Socio: {adjustingAdvance.razon_social}
             </p>
@@ -984,7 +996,7 @@ const AuxiliaryTablesPage = () => {
             width: '500px', maxWidth: '90%',
             maxHeight: '90vh', display: 'flex', flexDirection: 'column'
           }}>
-            <h3 style={{ marginTop: 0, color: 'var(--text-color)', flexShrink: 0 }}>Ajustar Pesos de Riesgo</h3>
+            <h3 style={{ marginTop: 0, color: 'var(--text-primary)', flexShrink: 0 }}>Ajustar Pesos de Riesgo</h3>
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '20px', flexShrink: 0 }}>
               Ajuste los porcentajes de cada factor. <strong>La suma total debe ser exactamente 100%.</strong>
             </p>
@@ -1048,6 +1060,210 @@ const AuxiliaryTablesPage = () => {
         </div>
       )}
     </section>
+  );
+};
+
+const AuxiliaryTableSection = ({
+  activeTable,
+  currentTableConfig,
+  tableData,
+  columnConfigs,
+  initialFilters,
+  formatCellValue,
+  onOpenBulkEditFactores,
+  onOpenEditModal,
+  onOpenDuplicateModal,
+  onAdjustAdvance,
+  onViewMultipliers,
+  onDelete,
+}) => {
+  const defaultSort = useMemo(
+    () => ({
+      key: currentTableConfig.idField || 'id',
+      direction: 'desc',
+    }),
+    [currentTableConfig.idField]
+  );
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(tableData, columnConfigs, {
+    initialFilters,
+    initialSort: defaultSort,
+    sortCycle: 'tri-state',
+  });
+
+  const renderFilterControl = (colCfg) => {
+    if (colCfg.type === 'date') {
+      return (
+        <ExcelDateFilter
+          availableDates={availableOptions[colCfg.key] || []}
+          selectedDates={filters[colCfg.key] || []}
+          onChange={(val) => setFilter(colCfg.key, val)}
+          title={`Filtrar ${colCfg.label}...`}
+        />
+      );
+    }
+    if (colCfg.type === 'list') {
+      return (
+        <ExcelListFilter
+          availableOptions={availableOptions[colCfg.key] || []}
+          selectedOptions={filters[colCfg.key] || []}
+          onChange={(val) => setFilter(colCfg.key, val)}
+          title={`Filtrar ${colCfg.label}...`}
+        />
+      );
+    }
+    if (colCfg.type === 'number') {
+      return (
+        <ExcelNumberRangeFilter
+          selectedRange={filters[colCfg.key] || {}}
+          onChange={(val) => setFilter(colCfg.key, val)}
+          title={`Filtrar ${colCfg.label}...`}
+        />
+      );
+    }
+    return (
+      <ExcelTextFilter
+        value={filters[colCfg.key] || ''}
+        onChange={(val) => setFilter(colCfg.key, val)}
+        placeholder="Filtrar..."
+        title={`Filtrar ${colCfg.label}...`}
+        hasEmpty={hasEmptyOptions[colCfg.key]}
+      />
+    );
+  };
+
+  return (
+    <div className="glass-panel">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 20px', borderBottom: '1px solid rgba(255,255,255,0.05)', gap: '12px', flexWrap: 'wrap' }}>
+        <h3 style={{ margin: 0, fontFamily: 'var(--font-heading)' }}>Registros de {currentTableConfig.name}</h3>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {activeTable === 'factoresRiesgo' && (
+            <button className="btn-secondary" onClick={onOpenBulkEditFactores} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              ⚖️ Ajustar Pesos (100%)
+            </button>
+          )}
+          <ClearFiltersButton
+            activeCount={activeFilterCount}
+            onClear={clearAllFilters}
+            style={{ whiteSpace: 'nowrap' }}
+          />
+          <ExportExcelButton
+            data={tableData}
+            filteredData={sortedData}
+            filename={`${currentTableConfig.name}_export`}
+          />
+          <button
+            className="btn-primary"
+            onClick={() => onOpenEditModal()}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', width: 'auto', whiteSpace: 'nowrap' }}
+          >
+            + Nuevo {currentTableConfig.name.split(' ')[0]}
+          </button>
+        </div>
+      </div>
+
+      <div className="table-responsive">
+        <table className="data-table">
+          <thead>
+            <tr>
+              {columnConfigs.map((colCfg) => (
+                <th
+                  key={colCfg.key}
+                  onClick={() => toggleSort(colCfg.key)}
+                  style={{ cursor: 'pointer', verticalAlign: 'top', whiteSpace: 'nowrap' }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', justifyContent: 'center', marginBottom: '4px' }}>
+                    <span>{colCfg.label}</span>
+                    <SortIcon columnKey={colCfg.key} sortConfig={sortConfig} />
+                  </div>
+                  <div onClick={(e) => e.stopPropagation()}>
+                    {renderFilterControl(colCfg)}
+                  </div>
+                </th>
+              ))}
+              <th style={{ textAlign: 'center', verticalAlign: 'top' }}>ACCIONES</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sortedData.length === 0 ? (
+              <tr>
+                <td colSpan={columnConfigs.length + 1} className="text-center empty-state">
+                  No hay registros que coincidan con la búsqueda.
+                </td>
+              </tr>
+            ) : (
+              sortedData.map((row) => (
+                <tr key={row[currentTableConfig.idField || 'id']}>
+                  {columnConfigs.map((colCfg) => (
+                    <td key={colCfg.key}>{formatCellValue(colCfg.key, row[colCfg.key], row)}</td>
+                  ))}
+                  <td>
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
+                      {activeTable === 'factoresRiesgo' && (
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '4px 8px', fontSize: '14px' }}
+                          onClick={() => onViewMultipliers(row.detalle)}
+                          title="Ver Multiplicadores"
+                        >
+                          📊
+                        </button>
+                      )}
+                      {activeTable === 'socios' && (
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--accent-secondary)' }}
+                          onClick={() => onAdjustAdvance(row)}
+                          title="Ajustar Anticipo"
+                        >
+                          💲
+                        </button>
+                      )}
+                      {activeTable === 'tasasYComisiones' && (
+                        <button
+                          className="btn-secondary"
+                          style={{ padding: '4px 8px', fontSize: '14px', color: '#3b82f6' }}
+                          onClick={() => onOpenDuplicateModal(row)}
+                          title="Duplicar"
+                        >
+                          📑
+                        </button>
+                      )}
+                      <button
+                        className="btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: '14px' }}
+                        onClick={() => onOpenEditModal(row)}
+                        title="Editar"
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
+                        onClick={() => onDelete(row[currentTableConfig.idField || 'id'])}
+                        title="Eliminar"
+                      >
+                        🗑️
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 };
 

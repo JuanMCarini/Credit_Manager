@@ -1,136 +1,30 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { useDebounce } from '../hooks/useDebounce';
+import { useTableFilters } from '../hooks/useTableFilters';
 import axiosClient, { downloadFile } from '../api/axiosClient';
 import ExportExcelButton from '../components/ExportExcelButton';
-import { ChevronDown, Calendar, Users, Layers, Filter } from 'lucide-react';
+import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelDateFilter from '../components/ExcelDateFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { Calendar, Users, Layers, Filter } from 'lucide-react';
 import { getLocalDateISO } from '../utils/dates';
 
-const MultiSelect = ({ options, selected, onChange, placeholder }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (containerRef.current && !containerRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const toggleOption = (opt) => {
-    if (selected.includes(opt)) {
-      onChange(selected.filter(i => i !== opt));
-    } else {
-      onChange([...selected, opt]);
-    }
-  };
-
-  return (
-    <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
-      <div 
-        className="form-control" 
-        style={{ 
-          cursor: 'pointer', 
-          minHeight: '42px', 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: 'space-between',
-          padding: '8px 12px',
-          background: 'var(--surface-color)',
-          border: '1px solid var(--border-color)',
-          borderRadius: 'var(--radius-md)',
-          transition: 'all 0.2s ease',
-          boxShadow: isOpen ? '0 0 0 2px rgba(var(--primary-rgb), 0.2)' : 'none'
-        }}
-        onClick={() => setIsOpen(!isOpen)}
-        onMouseOver={e => e.currentTarget.style.borderColor = 'var(--primary-color)'}
-        onMouseOut={e => e.currentTarget.style.borderColor = isOpen ? 'var(--primary-color)' : 'var(--border-color)'}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden' }}>
-          {selected.length === 0 ? (
-            <span style={{color: 'var(--text-muted)', fontSize: '13px'}}>{placeholder}</span>
-          ) : (
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              {selected.length <= 1 ? selected.map(s => (
-                <span key={s} style={{ background: 'var(--primary-color)', color: '#fff', padding: '2px 10px', borderRadius: '12px', fontSize: '12px', whiteSpace: 'nowrap', fontWeight: '500' }}>
-                  {s}
-                </span>
-              )) : (
-                <span style={{ background: 'var(--primary-color)', color: '#fff', padding: '2px 10px', borderRadius: '12px', fontSize: '12px', whiteSpace: 'nowrap', fontWeight: '500' }}>
-                  {selected.length} seleccionados
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-        <ChevronDown size={16} color="var(--text-muted)" style={{ transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s ease' }} />
-      </div>
-      {isOpen && (
-        <div style={{ 
-          position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '8px', 
-          background: 'var(--surface-color)', border: '1px solid var(--border-color)', 
-          borderRadius: 'var(--radius-md)', zIndex: 9999, maxHeight: '250px', overflowY: 'auto', 
-          padding: '8px', boxShadow: '0 8px 24px rgba(0,0,0,0.3)' 
-        }}>
-          {options.map(opt => (
-            <label key={opt} style={{ 
-              display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px', 
-              cursor: 'pointer', fontSize: '13px', borderRadius: '6px',
-              transition: 'background 0.2s ease',
-              color: 'var(--text-color)'
-            }}
-            onMouseOver={e => e.currentTarget.style.background = 'var(--surface-color)'}
-            onMouseOut={e => e.currentTarget.style.background = 'transparent'}
-            >
-              <input 
-                type="checkbox" 
-                checked={selected.includes(opt)} 
-                onChange={() => toggleOption(opt)} 
-                style={{ 
-                  cursor: 'pointer', width: '16px', height: '16px', accentColor: 'var(--primary-color)' 
-                }} 
-              />
-              {opt}
-            </label>
-          ))}
-          {options.length === 0 && <span style={{color: 'var(--text-muted)', fontSize: '13px', padding: '8px 12px', display: 'block'}}>No hay opciones disponibles</span>}
-        </div>
-      )}
-    </div>
-  );
-};
-
-const DateRangeFilter = ({ label, desde, setDesde, hasta, setHasta }) => (
-  <div style={{ flex: '1 1 250px' }}>
-    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '500', marginBottom: '8px', color: 'var(--text-color)' }}>
-      <Calendar size={14} color="var(--primary-color)" /> {label}
-    </label>
-    <div style={{ 
-      display: 'flex', alignItems: 'center', background: 'var(--surface-color)', 
-      border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '2px 8px',
-      gap: '8px', transition: 'border-color 0.2s ease', height: '42px'
-    }}
-    onMouseOver={e => e.currentTarget.style.borderColor = 'var(--primary-color)'}
-    onMouseOut={e => e.currentTarget.style.borderColor = 'var(--border-color)'}
-    >
-      <input 
-        type="date" 
-        style={{ border: 'none', background: 'transparent', color: 'var(--text-color)', flex: 1, fontSize: '13px', outline: 'none' }} 
-        value={desde} onChange={e => setDesde(e.target.value)} title="Desde" 
-      />
-      <span style={{ color: 'var(--text-muted)', fontSize: '14px', fontWeight: 'bold' }}>→</span>
-      <input 
-        type="date" 
-        style={{ border: 'none', background: 'transparent', color: 'var(--text-color)', flex: 1, fontSize: '13px', outline: 'none' }} 
-        value={hasta} onChange={e => setHasta(e.target.value)} title="Hasta" 
-      />
-    </div>
-  </div>
-);
+const PENDIENTES_COLUMNS = [
+  { key: 'id', type: 'text' },
+  { key: 'fecha', type: 'date' },
+  { key: 'socio_originador', type: 'list' },
+  { key: 'vencimiento_cuota', type: 'date', treatDashAsEmpty: true },
+  { key: 'proceso_nombre', type: 'list', treatDashAsEmpty: true },
+  { key: 'tipo_cobranza', type: 'list' },
+  { key: 'capital', type: 'number' },
+  { key: 'interes', type: 'number' },
+  { key: 'iva', type: 'number' },
+  { key: 'importe_total', type: 'number' },
+];
 
 const FacturacionPage = () => {
   const limit = 1000;
@@ -347,18 +241,60 @@ const FacturacionPage = () => {
     await downloadFile('/api/v1/facturacion/descargar-masivo', Object.fromEntries(params), 'facturas.zip');
   };
 
-  // Opciones extraídas para selectores múltiples
-  const sociosOptions = useMemo(() => {
-    const socios = new Set(pendientes.map(p => p.socio_originador).filter(Boolean));
-    return Array.from(socios).sort();
-  }, [pendientes]);
+  const [knownSocios, setKnownSocios] = useState([]);
+  const [knownProcesos, setKnownProcesos] = useState([]);
 
-  const procesosOptions = useMemo(() => {
-    const procesos = new Set(pendientes.map(p => p.proceso_nombre).filter(Boolean));
-    return Array.from(procesos).sort();
-  }, [pendientes]);
+  useEffect(() => {
+    setKnownSocios((prev) => {
+      const next = new Set([...prev, ...filtroSocios]);
+      pendientes.forEach((p) => {
+        if (p.socio_originador) next.add(p.socio_originador);
+      });
+      const sorted = Array.from(next).sort();
+      return sorted.length === prev.length && sorted.every((v, i) => v === prev[i])
+        ? prev
+        : sorted;
+    });
+    setKnownProcesos((prev) => {
+      const next = new Set([...prev, ...filtroProcesos]);
+      pendientes.forEach((p) => {
+        if (p.proceso_nombre) next.add(p.proceso_nombre);
+      });
+      const sorted = Array.from(next).sort();
+      return sorted.length === prev.length && sorted.every((v, i) => v === prev[i])
+        ? prev
+        : sorted;
+    });
+  }, [pendientes, filtroSocios, filtroProcesos]);
 
-  const filteredPendientes = pendientes;
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData: filteredPendientes,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(pendientes, PENDIENTES_COLUMNS);
+
+  const totalActiveFilters =
+    activeFilterCount +
+    (filtroSocios.length > 0 ? 1 : 0) +
+    (filtroProcesos.length > 0 ? 1 : 0) +
+    (filtroFechaEmisionDesde || filtroFechaEmisionHasta ? 1 : 0) +
+    (filtroFechaVtoDesde || filtroFechaVtoHasta ? 1 : 0);
+
+  const handleClearAllFilters = () => {
+    clearAllFilters();
+    setFiltroSocios([]);
+    setFiltroProcesos([]);
+    setFiltroFechaEmisionDesde('');
+    setFiltroFechaEmisionHasta('');
+    setFiltroFechaVtoDesde('');
+    setFiltroFechaVtoHasta('');
+  };
 
   const totales = useMemo(() => {
     return filteredPendientes.reduce((acc, p) => ({
@@ -430,6 +366,10 @@ const FacturacionPage = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '10px' }}>
             <h3 style={{ margin: 0 }}>Cobranzas Pendientes ({filteredPendientes.length})</h3>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <ClearFiltersButton
+                activeCount={totalActiveFilters}
+                onClear={handleClearAllFilters}
+              />
               <ExportExcelButton 
                 data={pendientes} 
                 filteredData={filteredPendientes} 
@@ -443,7 +383,7 @@ const FacturacionPage = () => {
                   max="99999"
                   value={puntoVenta}
                   onChange={(e) => setPuntoVenta(Number(e.target.value) || 1)}
-                  style={{ width: '64px', background: 'transparent', border: 'none', color: 'var(--text-color)', fontSize: '13px', outline: 'none' }}
+                  style={{ width: '64px', background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
                   title="Punto de Venta ARCA"
                 />
               </div>
@@ -452,7 +392,7 @@ const FacturacionPage = () => {
                 <select
                   value={tipoComprobante}
                   onChange={(e) => setTipoComprobante(Number(e.target.value))}
-                  style={{ background: 'transparent', border: 'none', color: 'var(--text-color)', fontSize: '13px', outline: 'none' }}
+                  style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
                 >
                   <option value={6}>Factura B (006)</option>
                   <option value={11}>Factura C (011)</option>
@@ -462,7 +402,7 @@ const FacturacionPage = () => {
                 <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>Fecha Factura:</label>
                 <input 
                   type="date" 
-                  style={{ background: 'transparent', border: 'none', color: 'var(--text-color)', fontSize: '13px', outline: 'none' }}
+                  style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
                   value={fechaFacturacion}
                   min={minDateStr}
                   max={maxDateStr}
@@ -486,49 +426,79 @@ const FacturacionPage = () => {
             border: '1px solid var(--border-color)', 
             borderRadius: 'var(--radius-md)', 
             padding: '20px', 
-            marginBottom: '24px',
-            position: 'relative',
-            zIndex: 50
+            marginBottom: '24px'
           }}>
-            <h4 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: 'var(--text-color)', fontWeight: '600' }}>
-              <Filter size={16} color="var(--primary-color)" /> Filtros de Búsqueda
+            <h4 style={{ margin: '0 0 16px 0', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', color: 'var(--text-primary)', fontWeight: '600' }}>
+              <Filter size={16} color="var(--accent-primary)" /> Filtros de Búsqueda
             </h4>
             <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', alignItems: 'flex-start' }}>
               <div style={{ flex: '1 1 250px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '500', marginBottom: '8px', color: 'var(--text-color)' }}>
-                  <Users size={14} color="var(--primary-color)" /> Socio Originador
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '500', marginBottom: '4px', color: 'var(--text-primary)' }}>
+                  <Users size={14} color="var(--accent-primary)" /> Socio Originador
                 </label>
-                <MultiSelect 
-                  options={sociosOptions} 
-                  selected={filtroSocios} 
-                  onChange={setFiltroSocios} 
-                  placeholder="Seleccionar socios..." 
-                  icon={Users}
+                <ExcelListFilter
+                  availableOptions={knownSocios}
+                  selectedOptions={filtroSocios}
+                  onChange={setFiltroSocios}
+                  title="Seleccionar socios..."
                 />
               </div>
               
-              <DateRangeFilter 
-                label="Emisión Cobranza" 
-                desde={filtroFechaEmisionDesde} setDesde={setFiltroFechaEmisionDesde}
-                hasta={filtroFechaEmisionHasta} setHasta={setFiltroFechaEmisionHasta}
-              />
-
-              <DateRangeFilter 
-                label="Vencimiento Cuota" 
-                desde={filtroFechaVtoDesde} setDesde={setFiltroFechaVtoDesde}
-                hasta={filtroFechaVtoHasta} setHasta={setFiltroFechaVtoHasta}
-              />
+              <div style={{ flex: '1 1 250px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '500', marginBottom: '8px', color: 'var(--text-primary)' }}>
+                  <Calendar size={14} color="var(--accent-primary)" /> Emisión Cobranza
+                </label>
+                <div style={{ 
+                  display: 'flex', alignItems: 'center', background: 'var(--surface-color)', 
+                  border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '2px 8px',
+                  gap: '8px', height: '40px'
+                }}>
+                  <input 
+                    type="date" 
+                    style={{ border: 'none', background: 'transparent', color: 'var(--text-primary)', flex: 1, fontSize: '13px', outline: 'none' }} 
+                    value={filtroFechaEmisionDesde} onChange={e => setFiltroFechaEmisionDesde(e.target.value)} title="Desde" 
+                  />
+                  <span style={{ color: 'var(--text-muted)', fontSize: '14px', fontWeight: 'bold' }}>→</span>
+                  <input 
+                    type="date" 
+                    style={{ border: 'none', background: 'transparent', color: 'var(--text-primary)', flex: 1, fontSize: '13px', outline: 'none' }} 
+                    value={filtroFechaEmisionHasta} onChange={e => setFiltroFechaEmisionHasta(e.target.value)} title="Hasta" 
+                  />
+                </div>
+              </div>
 
               <div style={{ flex: '1 1 250px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '500', marginBottom: '8px', color: 'var(--text-color)' }}>
-                  <Layers size={14} color="var(--primary-color)" /> Proceso de Cobranza
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '500', marginBottom: '8px', color: 'var(--text-primary)' }}>
+                  <Calendar size={14} color="var(--accent-primary)" /> Vencimiento Cuota
                 </label>
-                <MultiSelect 
-                  options={procesosOptions} 
-                  selected={filtroProcesos} 
-                  onChange={setFiltroProcesos} 
-                  placeholder="Seleccionar procesos..." 
-                  icon={Layers}
+                <div style={{ 
+                  display: 'flex', alignItems: 'center', background: 'var(--surface-color)', 
+                  border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '2px 8px',
+                  gap: '8px', height: '40px'
+                }}>
+                  <input 
+                    type="date" 
+                    style={{ border: 'none', background: 'transparent', color: 'var(--text-primary)', flex: 1, fontSize: '13px', outline: 'none' }} 
+                    value={filtroFechaVtoDesde} onChange={e => setFiltroFechaVtoDesde(e.target.value)} title="Desde" 
+                  />
+                  <span style={{ color: 'var(--text-muted)', fontSize: '14px', fontWeight: 'bold' }}>→</span>
+                  <input 
+                    type="date" 
+                    style={{ border: 'none', background: 'transparent', color: 'var(--text-primary)', flex: 1, fontSize: '13px', outline: 'none' }} 
+                    value={filtroFechaVtoHasta} onChange={e => setFiltroFechaVtoHasta(e.target.value)} title="Hasta" 
+                  />
+                </div>
+              </div>
+
+              <div style={{ flex: '1 1 250px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '500', marginBottom: '4px', color: 'var(--text-primary)' }}>
+                  <Layers size={14} color="var(--accent-primary)" /> Proceso de Cobranza
+                </label>
+                <ExcelListFilter
+                  availableOptions={knownProcesos}
+                  selectedOptions={filtroProcesos}
+                  onChange={setFiltroProcesos}
+                  title="Seleccionar procesos..."
                 />
               </div>
             </div>
@@ -538,16 +508,110 @@ const FacturacionPage = () => {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>ID</th>
-                  <th>Fecha Cobranza</th>
-                  <th>Socio Originador</th>
-                  <th>Vto. Cuota</th>
-                  <th>Proceso</th>
-                  <th>Tipo</th>
-                  <th style={{ textAlign: 'right' }}>NO GRAVADO</th>
-                  <th style={{ textAlign: 'right' }}>GRAVADO</th>
-                  <th style={{ textAlign: 'right' }}>IVA</th>
-                  <th style={{ textAlign: 'right' }}>Importe Total</th>
+                  <th style={{ minWidth: '90px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('id')}>
+                    ID <SortIcon columnKey="id" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelTextFilter
+                        value={filters.id || ''}
+                        onChange={(val) => setFilter('id', val)}
+                        hasEmpty={hasEmptyOptions.id}
+                        title="Filtrar ID..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '130px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('fecha')}>
+                    Fecha Cobranza <SortIcon columnKey="fecha" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelDateFilter
+                        availableDates={availableOptions.fecha || []}
+                        selectedDates={filters.fecha || []}
+                        onChange={(val) => setFilter('fecha', val)}
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('socio_originador')}>
+                    Socio Originador <SortIcon columnKey="socio_originador" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={availableOptions.socio_originador || []}
+                        selectedOptions={filters.socio_originador || []}
+                        onChange={(val) => setFilter('socio_originador', val)}
+                        title="Filtrar Socio..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('vencimiento_cuota')}>
+                    Vto. Cuota <SortIcon columnKey="vencimiento_cuota" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelDateFilter
+                        availableDates={availableOptions.vencimiento_cuota || []}
+                        selectedDates={filters.vencimiento_cuota || []}
+                        onChange={(val) => setFilter('vencimiento_cuota', val)}
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '160px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('proceso_nombre')}>
+                    Proceso <SortIcon columnKey="proceso_nombre" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={availableOptions.proceso_nombre || []}
+                        selectedOptions={filters.proceso_nombre || []}
+                        onChange={(val) => setFilter('proceso_nombre', val)}
+                        title="Filtrar Proceso..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('tipo_cobranza')}>
+                    Tipo <SortIcon columnKey="tipo_cobranza" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={availableOptions.tipo_cobranza || []}
+                        selectedOptions={filters.tipo_cobranza || []}
+                        onChange={(val) => setFilter('tipo_cobranza', val)}
+                        title="Filtrar Tipo..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ textAlign: 'right', minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('capital')}>
+                    NO GRAVADO <SortIcon columnKey="capital" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.capital || {}}
+                        onChange={(val) => setFilter('capital', val)}
+                        title="Filtrar No Gravado..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ textAlign: 'right', minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('interes')}>
+                    GRAVADO <SortIcon columnKey="interes" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.interes || {}}
+                        onChange={(val) => setFilter('interes', val)}
+                        title="Filtrar Gravado..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ textAlign: 'right', minWidth: '110px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('iva')}>
+                    IVA <SortIcon columnKey="iva" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.iva || {}}
+                        onChange={(val) => setFilter('iva', val)}
+                        title="Filtrar IVA..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ textAlign: 'right', minWidth: '130px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('importe_total')}>
+                    Importe Total <SortIcon columnKey="importe_total" sortConfig={sortConfig} />
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <ExcelNumberRangeFilter
+                        selectedRange={filters.importe_total || {}}
+                        onChange={(val) => setFilter('importe_total', val)}
+                        title="Filtrar Importe Total..."
+                      />
+                    </div>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -592,10 +656,10 @@ const FacturacionPage = () => {
                     <td colSpan="6" style={{ textAlign: 'right', paddingRight: '20px' }}>
                       TOTALES (Mostrando {filteredPendientes.length} de {totalItems}):
                     </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--primary-color)' }}>{formatCurrency(totales.capital)}</td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--primary-color)' }}>{formatCurrency(totales.interes)}</td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--primary-color)' }}>{formatCurrency(totales.iva)}</td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--primary-color)', fontSize: '1.1em' }}>{formatCurrency(totales.importe_total)}</td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--accent-primary)' }}>{formatCurrency(totales.capital)}</td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--accent-primary)' }}>{formatCurrency(totales.interes)}</td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--accent-primary)' }}>{formatCurrency(totales.iva)}</td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap', color: 'var(--accent-primary)', fontSize: '1.1em' }}>{formatCurrency(totales.importe_total)}</td>
                   </tr>
                 </tfoot>
               )}
@@ -613,7 +677,7 @@ const FacturacionPage = () => {
             <div style={{ flex: 1, minWidth: '200px' }}>
               <label style={{ display: 'block', fontSize: '14px', marginBottom: '8px', color: 'var(--text-muted)' }}>Fecha Desde</label>
               <div style={{ display: 'flex', alignItems: 'center', background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '0 8px' }}>
-                <Calendar size={16} color="var(--primary-color)" style={{ marginRight: '8px' }} />
+                <Calendar size={16} color="var(--accent-primary)" style={{ marginRight: '8px' }} />
                 <input 
                   type="date" 
                   className="form-control" 
@@ -626,7 +690,7 @@ const FacturacionPage = () => {
             <div style={{ flex: 1, minWidth: '200px' }}>
               <label style={{ display: 'block', fontSize: '14px', marginBottom: '8px', color: 'var(--text-muted)' }}>Fecha Hasta</label>
               <div style={{ display: 'flex', alignItems: 'center', background: 'var(--surface-color)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', padding: '0 8px' }}>
-                <Calendar size={16} color="var(--primary-color)" style={{ marginRight: '8px' }} />
+                <Calendar size={16} color="var(--accent-primary)" style={{ marginRight: '8px' }} />
                 <input 
                   type="date" 
                   className="form-control" 

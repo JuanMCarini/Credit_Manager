@@ -1,9 +1,11 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
-import { Plus, X, Trash2, Edit2 } from 'lucide-react';
+import { Plus, X, Trash2 } from 'lucide-react';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { useAuthStore } from '../store/useAuthStore';
 
 const CuentasComitentesPage = () => {
@@ -13,23 +15,6 @@ const CuentasComitentesPage = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editCuenta, setEditCuenta] = useState(null);
   const [showEstadoCuenta, setShowEstadoCuenta] = useState(null);
-  const [filters, setFilters] = useState({});
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
-
-  const handleSort = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
-    setSortConfig({ key, direction });
-  };
-
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.4, marginLeft: '5px' }} title="Haz clic para ordenar">↕</span>;
-    return <span style={{ marginLeft: '5px' }}>{sortConfig.direction === 'asc' ? '↑' : '↓'}</span>;
-  };
-
-  const handleFilterChange = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
-  };
 
   // Fetch Cuentas
   const { data, isLoading } = useQuery({
@@ -41,77 +26,47 @@ const CuentasComitentesPage = () => {
   });
 
   const cuentas = data?.items || [];
-  
-  const filteredCuentas = (cuentas || []).filter(cta => {
-    return Object.entries(filters).every(([key, filterValue]) => {
-      if (!filterValue || filterValue.length === 0) return true;
-      let valStr;
-      if (key === 'tipo') {
-        valStr = cta.conjunta ? 'Conjunta' : 'Indistinta';
-      } else if (key === 'titulares') {
-        valStr = cta.titulares && cta.titulares.length > 0 
-          ? cta.titulares.map(t => `${t.inversor_razon_social} ${t.inversor_cuit}`).join(' ') 
-          : 'Sin titulares asignados';
-      } else if (key === 'fecha') {
-        valStr = new Date(cta.created_at).toLocaleDateString();
-      } else {
-        valStr = String(cta[key] !== null && cta[key] !== undefined ? cta[key] : '');
-      }
-      return filterValue.includes(valStr);
-    });
-  });
 
-  const filteredAndSortedCuentas = useMemo(() => {
-    let result = [...filteredCuentas];
-    if (sortConfig.key) {
-      result.sort((a, b) => {
-        let valA;
-        let valB;
-        if (sortConfig.key === 'tipo') {
-          valA = a.conjunta ? 'Conjunta' : 'Indistinta';
-          valB = b.conjunta ? 'Conjunta' : 'Indistinta';
-        } else if (sortConfig.key === 'titulares') {
-          valA = a.titulares && a.titulares.length > 0 ? a.titulares.map(t => t.inversor_razon_social).join(' ') : 'Sin titulares asignados';
-          valB = b.titulares && b.titulares.length > 0 ? b.titulares.map(t => t.inversor_razon_social).join(' ') : 'Sin titulares asignados';
-        } else if (sortConfig.key === 'fecha') {
-          valA = new Date(a.created_at).getTime();
-          valB = new Date(b.created_at).getTime();
-        } else {
-          valA = a[sortConfig.key] !== null && a[sortConfig.key] !== undefined ? a[sortConfig.key] : '';
-          valB = b[sortConfig.key] !== null && b[sortConfig.key] !== undefined ? b[sortConfig.key] : '';
-        }
-
-        if (typeof valA === 'string') valA = valA.toLowerCase();
-        if (typeof valB === 'string') valB = valB.toLowerCase();
-
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-    return result;
-  }, [filteredCuentas, sortConfig]);
-
-  const getAvailableOptions = (key) => {
-    if (!cuentas) return [];
-    if (key === 'tipo') return ['Conjunta', 'Indistinta'];
-    
-    const options = new Set();
-    cuentas.forEach(cta => {
-      let valStr;
-      if (key === 'titulares') {
-        valStr = cta.titulares && cta.titulares.length > 0
+  const columns = useMemo(() => [
+    { key: 'id', label: 'ID Interno', type: 'list', accessor: 'id' },
+    { key: 'id_externo', label: 'ID Externo', type: 'list', accessor: 'id_externo' },
+    {
+      key: 'tipo',
+      label: 'Tipo',
+      type: 'list',
+      accessor: (cta) => (cta.conjunta ? 'Conjunta' : 'Indistinta'),
+    },
+    {
+      key: 'titulares',
+      label: 'Titulares (Inversores)',
+      type: 'list',
+      accessor: (cta) =>
+        cta.titulares && cta.titulares.length > 0
           ? cta.titulares.map(t => `${t.inversor_razon_social} ${t.inversor_cuit}`).join(' ')
-          : 'Sin titulares asignados';
-      } else if (key === 'fecha') {
-        valStr = new Date(cta.created_at).toLocaleDateString();
-      } else {
-        valStr = String(cta[key] !== null && cta[key] !== undefined ? cta[key] : '');
-      }
-      if (valStr) options.add(valStr);
-    });
-    return Array.from(options).sort();
-  };
+          : 'Sin titulares asignados',
+      sortAccessor: (cta) =>
+        cta.titulares && cta.titulares.length > 0
+          ? cta.titulares.map(t => t.inversor_razon_social).join(' ')
+          : 'Sin titulares asignados',
+    },
+    {
+      key: 'fecha',
+      label: 'Fecha de Alta',
+      type: 'date',
+      accessor: (cta) => (cta.created_at ? new Date(cta.created_at) : null),
+    },
+  ], []);
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    sortedData: filteredAndSortedCuentas,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(cuentas, columns, { treatDashAsEmpty: true });
 
   // Add Mutation
   const addMutation = useMutation({
@@ -173,7 +128,11 @@ const CuentasComitentesPage = () => {
           <h2>Cuentas Comitentes</h2>
           <p>Gestione las cuentas en el mercado y sus inversores titulares.</p>
         </div>
-        <div>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <ClearFiltersButton
+            activeCount={activeFilterCount}
+            onClear={clearAllFilters}
+          />
           {!isAuditor && (
             <button className="btn-primary" onClick={() => setShowAddModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Plus size={16} /> Nueva Cuenta
@@ -187,42 +146,36 @@ const CuentasComitentesPage = () => {
           <table className="data-table">
             <thead>
               <tr>
-                {[
-                  { key: 'id', label: 'ID Interno' },
-                  { key: 'id_externo', label: 'ID Externo' },
-                  { key: 'tipo', label: 'Tipo' },
-                  { key: 'titulares', label: 'Titulares (Inversores)' },
-                  { key: 'fecha', label: 'Fecha de Alta' }
-                ].map(col => (
-                  <th key={col.key} onClick={() => handleSort(col.key)} style={{ cursor: 'pointer' }}>
+                {columns.map(col => (
+                  <th key={col.key} onClick={() => toggleSort(col.key)} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                       <span>{col.label}</span>
-                      <SortIcon columnKey={col.key} />
+                      <SortIcon columnKey={col.key} sortConfig={sortConfig} />
                     </div>
                     <div onClick={e => e.stopPropagation()}>
-                      {col.key === 'fecha' ? (
+                      {col.type === 'date' ? (
                         <ExcelDateFilter
-                          availableDates={getAvailableOptions(col.key)}
+                          availableDates={availableOptions[col.key] || []}
                           selectedDates={filters[col.key] || []}
-                          onChange={(selected) => handleFilterChange(col.key, selected)}
+                          onChange={(selected) => setFilter(col.key, selected)}
                         />
                       ) : (
                         <ExcelListFilter
-                          availableOptions={getAvailableOptions(col.key)}
+                          availableOptions={availableOptions[col.key] || []}
                           selectedOptions={filters[col.key] || []}
-                          onChange={(selected) => handleFilterChange(col.key, selected)}
+                          onChange={(selected) => setFilter(col.key, selected)}
                           title={`Filtrar ${col.label}`}
                         />
                       )}
                     </div>
                   </th>
                 ))}
-                <th>Acciones</th>
+                <th style={{ verticalAlign: 'top' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
               {isLoading ? (
-                <tr><td colSpan="5" style={{ textAlign: 'center', padding: '20px' }}>Cargando...</td></tr>
+                <tr><td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>Cargando...</td></tr>
               ) : filteredAndSortedCuentas.length === 0 ? (
                 <tr><td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>No se encontraron cuentas comitentes.</td></tr>
               ) : (
@@ -253,7 +206,7 @@ const CuentasComitentesPage = () => {
                             <button className="btn-secondary" onClick={() => setEditCuenta(cta)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
                               ✏️
                             </button>
-                            <button className="btn-secondary" onClick={() => handleDelete(cta.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }} title="Eliminar">
+                            <button className="btn-secondary" onClick={() => handleDelete(cta.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
                               🗑️
                             </button>
                           </>
@@ -382,7 +335,7 @@ const AddCuentaModal = ({ initialData, onClose, onSubmit, isLoading }) => {
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '600px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <h3 style={{ marginTop: 0, marginBottom: '20px' }}>{initialData ? 'Editar Cuenta Comitente' : 'Nueva Cuenta Comitente'}</h3>
@@ -421,13 +374,13 @@ const AddCuentaModal = ({ initialData, onClose, onSubmit, isLoading }) => {
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 {formData.titulares.map((t, index) => (
-                  <div key={index} style={{ display: 'flex', gap: '10px', alignItems: 'center', background: 'var(--bg-color)', padding: '10px', borderRadius: '4px' }}>
+                  <div key={index} style={{ display: 'flex', gap: '10px', alignItems: 'center', background: 'var(--bg-base)', padding: '10px', borderRadius: '4px' }}>
                     <div className="form-group" style={{ flex: 1, margin: 0 }}>
                       <select 
                         required 
                         value={t.id_inversor} 
                         onChange={(e) => handleTitularChange(index, 'id_inversor', e.target.value)}
-                        style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-color)' }}
+                        style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-primary)' }}
                       >
                         <option value="">-- Seleccionar Inversor --</option>
                         {inversoresData?.map(inv => (
@@ -435,7 +388,7 @@ const AddCuentaModal = ({ initialData, onClose, onSubmit, isLoading }) => {
                         ))}
                       </select>
                     </div>
-                    <button type="button" onClick={() => handleRemoveTitular(index)} style={{ background: 'none', border: 'none', color: 'var(--danger-color)', cursor: 'pointer' }} title="Eliminar titular">
+                    <button type="button" onClick={() => handleRemoveTitular(index)} style={{ background: 'none', border: 'none', color: 'var(--error)', cursor: 'pointer' }} title="Eliminar titular">
                       <Trash2 size={18} />
                     </button>
                   </div>
@@ -478,7 +431,7 @@ const EstadoCuentaModal = ({ cuentaId, onClose }) => {
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '1000px', maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <h3 style={{ marginTop: 0, marginBottom: '20px' }}>
@@ -487,7 +440,7 @@ const EstadoCuentaModal = ({ cuentaId, onClose }) => {
         </h3>
         
         {isLoading && <p>Cargando datos...</p>}
-        {error && <p style={{color: 'var(--danger-color)'}}>Error al cargar el estado de cuenta: {error.response?.data?.detail || error.message}</p>}
+        {error && <p style={{color: 'var(--error)'}}>Error al cargar el estado de cuenta: {error.response?.data?.detail || error.message}</p>}
         
         {data && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -556,7 +509,7 @@ const EstadoCuentaModal = ({ cuentaId, onClose }) => {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr style={{ fontWeight: 'bold', backgroundColor: 'var(--bg-color)' }}>
+                    <tr style={{ fontWeight: 'bold', backgroundColor: 'var(--bg-base)' }}>
                       <td colSpan="7" style={{textAlign: 'right'}}>Subtotales:</td>
                       <td style={{textAlign: 'right'}}>{formatCurrency(data.movimientos.reduce((sum, mov) => sum + (mov["Capital"] || 0), 0))}</td>
                       <td style={{textAlign: 'right'}}>{formatCurrency(data.movimientos.reduce((sum, mov) => sum + (mov["Interés"] || 0), 0))}</td>

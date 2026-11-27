@@ -1,8 +1,11 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
-import { Plus, X, Search, Trash2, Edit2 } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { useAuthStore } from '../store/useAuthStore';
 
 const InversoresPage = () => {
@@ -11,11 +14,6 @@ const InversoresPage = () => {
   const isAuditor = user?.rol === 'Auditor / Solo Lectura';
   const [showAddModal, setShowAddModal] = useState(false);
   const [editInversor, setEditInversor] = useState(null);
-  const [filters, setFilters] = useState({});
-
-  const handleFilterChange = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
-  };
 
   // Fetch Inversores
   const { data, isLoading } = useQuery({
@@ -27,29 +25,28 @@ const InversoresPage = () => {
   });
 
   const inversores = data?.items || [];
-  
-  const filteredInversores = useMemo(() => {
-    if (!inversores) return [];
-    return inversores.filter(inv => {
-      return Object.entries(filters).every(([key, filterValue]) => {
-        if (!filterValue || filterValue.length === 0) return true;
-        let valStr;
-        if (key === 'estado') {
-          valStr = inv.activo ? 'Activo' : 'Inactivo';
-        } else {
-          valStr = String(inv[key] !== null && inv[key] !== undefined ? inv[key] : '');
-        }
-        return filterValue.includes(valStr);
-      });
-    });
-  }, [inversores, filters]);
 
-  const getAvailableOptions = (key) => {
-    if (!inversores) return [];
-    if (key === 'estado') return ['Activo', 'Inactivo'];
-    const options = new Set(inversores.map(inv => String(inv[key] !== null && inv[key] !== undefined ? inv[key] : '')));
-    return Array.from(options).filter(Boolean).sort();
-  };
+  const columns = useMemo(() => [
+    { key: 'id', label: 'ID', type: 'list', accessor: 'id' },
+    { key: 'cuit', label: 'CUIT', type: 'text', accessor: 'cuit' },
+    { key: 'razon_social', label: 'Razón Social', type: 'text', accessor: 'razon_social' },
+    { key: 'mail', label: 'Email', type: 'text', accessor: 'mail' },
+    { key: 'telefono', label: 'Teléfono', type: 'text', accessor: 'telefono' },
+    { key: 'nombre_banco', label: 'Banco', type: 'list', accessor: 'nombre_banco' },
+    { key: 'estado', label: 'Estado', type: 'list', accessor: (inv) => (inv.activo ? 'Activo' : 'Inactivo') },
+  ], []);
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData: filteredInversores,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(inversores, columns, { treatDashAsEmpty: true });
 
   // Add Inversor Mutation
   const addMutation = useMutation({
@@ -112,6 +109,10 @@ const InversoresPage = () => {
           <p>Gestione los inversores que participan en el financiamiento.</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <ClearFiltersButton
+            activeCount={activeFilterCount}
+            onClear={clearAllFilters}
+          />
           {!isAuditor && (
             <button className="btn-primary" onClick={() => setShowAddModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Plus size={16} /> Nuevo Inversor
@@ -125,33 +126,40 @@ const InversoresPage = () => {
           <table className="data-table">
             <thead>
               <tr>
-                {[
-                  { key: 'id', label: 'ID' },
-                  { key: 'cuit', label: 'CUIT' },
-                  { key: 'razon_social', label: 'Razón Social' },
-                  { key: 'mail', label: 'Email' },
-                  { key: 'telefono', label: 'Teléfono' },
-                  { key: 'nombre_banco', label: 'Banco' },
-                  { key: 'estado', label: 'Estado' }
-                ].map(col => (
-                  <th key={col.key}>
-                    <div style={{ marginBottom: '8px' }}>{col.label}</div>
-                    <ExcelListFilter
-                      availableOptions={getAvailableOptions(col.key)}
-                      selectedOptions={filters[col.key] || []}
-                      onChange={(selected) => handleFilterChange(col.key, selected)}
-                      title={`Filtrar ${col.label}`}
-                    />
+                {columns.map(col => (
+                  <th key={col.key} onClick={() => toggleSort(col.key)} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                      <span>{col.label}</span>
+                      <SortIcon columnKey={col.key} sortConfig={sortConfig} />
+                    </div>
+                    <div onClick={e => e.stopPropagation()}>
+                      {col.type === 'text' ? (
+                        <ExcelTextFilter
+                          value={filters[col.key] || ''}
+                          onChange={(val) => setFilter(col.key, val)}
+                          placeholder={`Filtrar ${col.label}...`}
+                          title={`Filtrar ${col.label}`}
+                          hasEmpty={hasEmptyOptions[col.key]}
+                        />
+                      ) : (
+                        <ExcelListFilter
+                          availableOptions={availableOptions[col.key] || []}
+                          selectedOptions={filters[col.key] || []}
+                          onChange={(selected) => setFilter(col.key, selected)}
+                          title={`Filtrar ${col.label}`}
+                        />
+                      )}
+                    </div>
                   </th>
                 ))}
-                {!isAuditor && <th>Acciones</th>}
+                {!isAuditor && <th style={{ verticalAlign: 'top' }}>Acciones</th>}
               </tr>
             </thead>
             <tbody>
               {isLoading ? (
-                <tr><td colSpan="8" style={{ textAlign: 'center', padding: '20px' }}>Cargando...</td></tr>
+                <tr><td colSpan={isAuditor ? 7 : 8} style={{ textAlign: 'center', padding: '20px' }}>Cargando...</td></tr>
               ) : filteredInversores.length === 0 ? (
-                <tr><td colSpan="8" style={{ textAlign: 'center', padding: '20px' }}>No se encontraron inversores.</td></tr>
+                <tr><td colSpan={isAuditor ? 7 : 8} style={{ textAlign: 'center', padding: '20px' }}>No se encontraron inversores.</td></tr>
               ) : (
                 filteredInversores.map(inv => (
                   <tr key={inv.id}>
@@ -172,7 +180,7 @@ const InversoresPage = () => {
                           <button className="btn-secondary" onClick={() => setEditInversor(inv)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
                             ✏️
                           </button>
-                          <button className="btn-secondary" onClick={() => handleDelete(inv.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--danger-color)' }} title="Eliminar">
+                          <button className="btn-secondary" onClick={() => handleDelete(inv.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
                             🗑️
                           </button>
                         </div>
@@ -239,7 +247,7 @@ const AddInversorModal = ({ initialData, onClose, onSubmit, isLoading }) => {
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '500px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <h3 style={{ marginTop: 0, marginBottom: '20px' }}>{initialData ? 'Editar Inversor' : 'Nuevo Inversor'}</h3>

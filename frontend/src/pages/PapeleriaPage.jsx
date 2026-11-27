@@ -1,5 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import axiosClient from '../api/axiosClient';
+import { useTableFilters } from '../hooks/useTableFilters';
+import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import ExcelDateFilter from '../components/ExcelDateFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 
 const PapeleriaPage = ({ categoria = 'creditos' }) => {
   const [socios, setSocios] = useState([]);
@@ -24,11 +29,43 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
   // Edit socio state
   const [editingSocioDocId, setEditingSocioDocId] = useState(null);
 
+  const columns = useMemo(() => [
+    {
+      key: 'orden',
+      type: 'number',
+      accessor: (doc) => {
+        const idx = documentos.findIndex((d) => d.id === doc.id);
+        return idx >= 0 ? idx + 1 : doc.orden;
+      },
+    },
+    { key: 'socio_nombre', type: 'list' },
+    { key: 'nombre_archivo', type: 'text' },
+    { key: 'fecha_subida', type: 'date' },
+  ], [documentos]);
+
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(documentos, columns, { sortCycle: 'tri-state' });
+
+  const isFilteredOrSorted = activeFilterCount > 0 || Boolean(sortConfig.key && sortConfig.direction);
+
   useEffect(() => {
     fetchCompanyInfo();
     fetchSocios();
     fetchSystemFields();
   }, []);
+
+  useEffect(() => {
+    clearAllFilters();
+  }, [categoria, clearAllFilters]);
 
   useEffect(() => {
     fetchDocumentos();
@@ -199,8 +236,10 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
     }
   };
 
-  const moveUp = (index) => {
-    if (index === 0) return;
+  const moveUp = (docId) => {
+    if (isFilteredOrSorted) return;
+    const index = documentos.findIndex((d) => d.id === docId);
+    if (index <= 0) return;
     const newDocs = [...documentos];
     const temp = newDocs[index - 1];
     newDocs[index - 1] = newDocs[index];
@@ -209,8 +248,10 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
     handleReorder(newDocs);
   };
 
-  const moveDown = (index) => {
-    if (index === documentos.length - 1) return;
+  const moveDown = (docId) => {
+    if (isFilteredOrSorted) return;
+    const index = documentos.findIndex((d) => d.id === docId);
+    if (index === -1 || index >= documentos.length - 1) return;
     const newDocs = [...documentos];
     const temp = newDocs[index + 1];
     newDocs[index + 1] = newDocs[index];
@@ -329,42 +370,84 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
         </div>
 
         <div className="results-container glass-panel">
-          <div className="results-header">
+          <div className="results-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h3>Documentos Cargados</h3>
+            <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} />
           </div>
           <div className="table-responsive">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th style={{ textAlign: 'center' }}>Orden</th>
-                  <th style={{ textAlign: 'center' }}>Socio Comercial</th>
-                  <th style={{ textAlign: 'center' }}>Archivo</th>
-                  <th style={{ textAlign: 'center' }}>Fecha de Subida</th>
-                  <th style={{ textAlign: 'center' }}>Acciones</th>
+                  <th onClick={() => toggleSort('orden')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top' }}>
+                    Orden <SortIcon columnKey="orden" sortConfig={sortConfig} />
+                  </th>
+                  <th onClick={() => toggleSort('socio_nombre')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top' }}>
+                    Socio Comercial <SortIcon columnKey="socio_nombre" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelListFilter
+                        availableOptions={availableOptions.socio_nombre || []}
+                        selectedOptions={filters.socio_nombre || []}
+                        onChange={val => setFilter('socio_nombre', val)}
+                        title="Filtrar Socio..."
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('nombre_archivo')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top' }}>
+                    Archivo <SortIcon columnKey="nombre_archivo" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelTextFilter
+                        value={filters.nombre_archivo || ''}
+                        onChange={val => setFilter('nombre_archivo', val)}
+                        hasEmpty={Boolean(hasEmptyOptions.nombre_archivo)}
+                        placeholder="Filtrar archivo..."
+                        title="Filtrar Archivo..."
+                      />
+                    </div>
+                  </th>
+                  <th onClick={() => toggleSort('fecha_subida')} style={{ textAlign: 'center', cursor: 'pointer', verticalAlign: 'top' }}>
+                    Fecha de Subida <SortIcon columnKey="fecha_subida" sortConfig={sortConfig} />
+                    <div onClick={e => e.stopPropagation()}>
+                      <ExcelDateFilter
+                        availableDates={availableOptions.fecha_subida || []}
+                        selectedDates={filters.fecha_subida || []}
+                        onChange={val => setFilter('fecha_subida', val)}
+                        title="Filtrar Fecha..."
+                      />
+                    </div>
+                  </th>
+                  <th style={{ textAlign: 'center', verticalAlign: 'top' }}>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {documentos.length === 0 ? (
+                {sortedData.length === 0 ? (
                   <tr>
-                    <td colSpan="5" className="text-center empty-state">No hay documentos subidos.</td>
+                    <td colSpan="5" className="text-center empty-state">
+                      {documentos.length === 0
+                        ? 'No hay documentos subidos.'
+                        : 'No hay documentos que coincidan con los filtros actuales.'}
+                    </td>
                   </tr>
                 ) : (
-                  documentos.map((doc, index) => (
+                  sortedData.map((doc) => {
+                    const origIndex = documentos.findIndex((d) => d.id === doc.id);
+                    return (
                     <tr key={doc.id}>
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
                           <button 
                             className="btn-secondary" 
                             style={{ padding: '2px 6px', fontSize: '10px' }}
-                            onClick={() => moveUp(index)}
-                            disabled={index === 0}
+                            onClick={() => moveUp(doc.id)}
+                            disabled={isFilteredOrSorted || origIndex <= 0}
+                            title={isFilteredOrSorted ? 'Limpie filtros y ordenamiento para reordenar' : 'Subir'}
                           >▲</button>
-                          <span>{index + 1}</span>
+                          <span>{origIndex + 1}</span>
                           <button 
                             className="btn-secondary" 
                             style={{ padding: '2px 6px', fontSize: '10px' }}
-                            onClick={() => moveDown(index)}
-                            disabled={index === documentos.length - 1}
+                            onClick={() => moveDown(doc.id)}
+                            disabled={isFilteredOrSorted || origIndex === -1 || origIndex === documentos.length - 1}
+                            title={isFilteredOrSorted ? 'Limpie filtros y ordenamiento para reordenar' : 'Bajar'}
                           >▼</button>
                         </div>
                       </td>
@@ -375,7 +458,7 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
                             onChange={(e) => handleSocioChange(doc.id, e.target.value)}
                             onBlur={() => setEditingSocioDocId(null)}
                             autoFocus
-                            style={{ padding: '4px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-color)', color: 'var(--text-color)' }}
+                            style={{ padding: '4px', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--surface-color)', color: 'var(--text-primary)' }}
                           >
                             <option value="0" style={{ fontWeight: 'bold' }}>
                               {companyInfo ? companyInfo.razon_social : 'Empresa Dueña del Sistema'}
@@ -468,7 +551,8 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -481,10 +565,10 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
           <div className="modal-content glass-panel" style={{ width: '600px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', padding: '2rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
               <h3 style={{ margin: 0 }}>Variables - {selectedDocForVariables.nombre_archivo}</h3>
-              <button onClick={closeVariablesModal} style={{ background: 'transparent', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--text-color)' }}>&times;</button>
+              <button onClick={closeVariablesModal} style={{ background: 'transparent', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--text-primary)' }}>&times;</button>
             </div>
 
-            <p style={{ marginBottom: '1rem', fontSize: '0.9rem', color: 'var(--text-color-muted)' }}>
+            <p style={{ marginBottom: '1rem', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
               Escriba el nombre del marcador tal cual está en el Word (sin llaves). Ej: NOMBRE_CLIENTE.<br/>
               Luego seleccione el campo del sistema que lo reemplazará.
             </p>

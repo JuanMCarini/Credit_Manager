@@ -1,14 +1,17 @@
 from fastapi import APIRouter, Depends, Query, HTTPException, Path, Body, UploadFile, File
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_, and_, func
-from datetime import date
+from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import or_, and_, func, case, false, String, cast
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 import calendar
+import math
 from typing import Dict, Any, List, Optional
 
 from src.database import get_db
 from src.database.models.creditos.creditos import Credito, Cuota
 from src.database.models.creditos.cobranzas import Cobranza, TipoCobranzaEnum, Proceso, EstadoProcesoEnum
 from src.database.models.socios import TasaYComision, Relacion
+from src.database.models.cheques import Cheque
 
 # Nuevos imports para Bancos
 from src.database.models.finance.bancos import (
@@ -26,6 +29,7 @@ from src.api.schemas.bancos import (
     CuentaCreate, CuentaUpdate, CuentaResponse,
     ConceptoCreate, ConceptoUpdate, ConceptoResponse,
     MovimientoCreate, MovimientoUpdate, MovimientoResponse, MovimientoBulkConceptoUpdate,
+    MovimientoPaginatedResponse,
     ClasificacionCreate, ClasificacionUpdate, ClasificacionResponse
 )
 from src.logic.creditos.import_data.bancos import extract_clean_detalle
@@ -537,99 +541,342 @@ def delete_clasificacion(clasificacion_id: int, db: Session = Depends(get_db)):
 # -------------------------------------------------------------------
 # Movimientos
 # -------------------------------------------------------------------
-from sqlalchemy import func
 from src.database.models.finance.comprobantes import CancelacionComprobante
 
-@router.get("/movimientos")
-def get_movimientos(
-    skip: int = 0,
-    limit: int = 1000,
+EMPTY_FILTER_VALUE = "__EMPTY__"
+INGRESO_CATS = (
+    CategoriaMovimiento.INGRESO,
+    CategoriaMovimiento.RESCATE_FCI,
+    CategoriaMovimiento.PLAZO_FIJO_EGRESOS,
+)
+EGRESO_CATS = (
+    CategoriaMovimiento.EGRESO,
+    CategoriaMovimiento.SUSCRIPCION_FCI,
+    CategoriaMovimiento.PLAZO_FIJO_INGRESOS,
+)
+IS_INGRESO_COND = and_(Movimiento.concepto_id.isnot(None), Concepto.tipo_movimiento.in_(INGRESO_CATS))
+IS_EGRESO_COND = or_(Movimiento.concepto_id.is_(None), Concepto.tipo_movimiento.in_(EGRESO_CATS))
+
+
+def _parse_csv_tokens(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
+def _to_decimal_bound(val: Optional[float]) -> Optional[Decimal]:
+    if val is None:
+        return None
+    if not math.isfinite(val):
+        raise ValueError("Non-finite bound")
+    return Decimal(str(val))
+
+
+def _build_movimientos_query(
+    db: Session,
+    *,
+    exclude: Optional[str] = None,
     cuenta_id: Optional[int] = None,
     fecha_desde: Optional[date] = None,
     fecha_hasta: Optional[date] = None,
+    fechas: Optional[str] = None,
     concepto_id: Optional[int] = None,
     concepto_nombre: Optional[str] = None,
     clasificacion_nombre: Optional[str] = None,
     nro_comprobante: Optional[str] = None,
     descripcion: Optional[str] = None,
     info_adicional: Optional[str] = None,
+    ingreso_min: Optional[float] = None,
+    ingreso_max: Optional[float] = None,
+    egreso_min: Optional[float] = None,
+    egreso_max: Optional[float] = None,
     ingreso_str: Optional[str] = None,
     egreso_str: Optional[str] = None,
+):
+    query = (
+        db.query(Movimiento)
+        .outerjoin(Concepto, Movimiento.concepto_id == Concepto.id)
+        .outerjoin(Clasificacion, Concepto.clasificacion_id == Clasificacion.id)
+    )
+
+    if cuenta_id is not None:
+        query = query.filter(Movimiento.cuenta_id == cuenta_id)
+    if fecha_desde is not None:
+        query = query.filter(Movimiento.fecha >= fecha_desde)
+    if fecha_hasta is not None:
+        query = query.filter(Movimiento.fecha <= fecha_hasta)
+    if concepto_id is not None:
+        query = query.filter(Movimiento.concepto_id == concepto_id)
+
+    if exclude != "fechas" and fechas and fechas.strip():
+        tokens = _parse_csv_tokens(fechas)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            parsed_dates = []
+            for tok in tokens:
+                if tok == EMPTY_FILTER_VALUE:
+                    continue
+                try:
+                    parsed_dates.append(datetime.strptime(tok, "%Y-%m-%d").date())
+                except ValueError:
+                    pass
+            conds = []
+            if has_empty:
+                conds.append(Movimiento.fecha.is_(None))
+            if parsed_dates:
+                conds.append(Movimiento.fecha.in_(parsed_dates))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
+
+    if exclude != "concepto" and concepto_nombre and concepto_nombre.strip():
+        tokens = _parse_csv_tokens(concepto_nombre)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            names = [t for t in tokens if t != EMPTY_FILTER_VALUE]
+            conds = []
+            if has_empty:
+                conds.append(
+                    or_(
+                        Movimiento.concepto_id.is_(None),
+                        Concepto.name.is_(None),
+                        func.trim(Concepto.name) == "",
+                    )
+                )
+            if names:
+                conds.append(Concepto.name.in_(names))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
+
+    if exclude != "clasificacion" and clasificacion_nombre and clasificacion_nombre.strip():
+        tokens = _parse_csv_tokens(clasificacion_nombre)
+        if tokens:
+            has_empty = EMPTY_FILTER_VALUE in tokens
+            names = [t for t in tokens if t != EMPTY_FILTER_VALUE]
+            conds = []
+            if has_empty:
+                conds.append(
+                    or_(
+                        Movimiento.concepto_id.is_(None),
+                        Concepto.clasificacion_id.is_(None),
+                        Clasificacion.name.is_(None),
+                        func.trim(Clasificacion.name) == "",
+                    )
+                )
+            if names:
+                conds.append(Clasificacion.name.in_(names))
+            query = query.filter(or_(*conds)) if conds else query.filter(false())
+
+    if exclude != "nro_comprobante" and nro_comprobante and nro_comprobante.strip():
+        raw_val = nro_comprobante.strip()
+        if raw_val == EMPTY_FILTER_VALUE:
+            query = query.filter(or_(Movimiento.nro_comprobante.is_(None), func.trim(Movimiento.nro_comprobante) == ""))
+        else:
+            query = query.filter(Movimiento.nro_comprobante.ilike(f"%{raw_val}%"))
+
+    if exclude != "descripcion" and descripcion and descripcion.strip():
+        raw_val = descripcion.strip()
+        if raw_val == EMPTY_FILTER_VALUE:
+            query = query.filter(or_(Movimiento.descripcion.is_(None), func.trim(Movimiento.descripcion) == ""))
+        else:
+            query = query.filter(Movimiento.descripcion.ilike(f"%{raw_val}%"))
+
+    if exclude != "info_adicional" and info_adicional and info_adicional.strip():
+        raw_val = info_adicional.strip()
+        if raw_val == EMPTY_FILTER_VALUE:
+            query = query.filter(or_(Movimiento.info_adicional.is_(None), func.trim(Movimiento.info_adicional) == ""))
+        else:
+            query = query.filter(Movimiento.info_adicional.ilike(f"%{raw_val}%"))
+
+    if ingreso_min is not None or ingreso_max is not None:
+        query = query.filter(IS_INGRESO_COND)
+        try:
+            if ingreso_min is not None:
+                query = query.filter(Movimiento.monto >= _to_decimal_bound(ingreso_min))
+            if ingreso_max is not None:
+                query = query.filter(Movimiento.monto <= _to_decimal_bound(ingreso_max))
+        except (ValueError, InvalidOperation):
+            query = query.filter(false())
+
+    if egreso_min is not None or egreso_max is not None:
+        query = query.filter(IS_EGRESO_COND)
+        try:
+            if egreso_min is not None:
+                query = query.filter(Movimiento.monto >= _to_decimal_bound(egreso_min))
+            if egreso_max is not None:
+                query = query.filter(Movimiento.monto <= _to_decimal_bound(egreso_max))
+        except (ValueError, InvalidOperation):
+            query = query.filter(false())
+
+    if ingreso_str and ingreso_str.strip():
+        query = query.filter(IS_INGRESO_COND, cast(Movimiento.monto, String).ilike(f"%{ingreso_str.strip()}%"))
+
+    if egreso_str and egreso_str.strip():
+        query = query.filter(IS_EGRESO_COND, cast(Movimiento.monto, String).ilike(f"%{egreso_str.strip()}%"))
+
+    return query
+
+
+@router.get("/movimientos", response_model=MovimientoPaginatedResponse)
+def get_movimientos(
+    skip: int = 0,
+    limit: int = 1000,
+    cuenta_id: Optional[int] = None,
+    fecha_desde: Optional[date] = None,
+    fecha_hasta: Optional[date] = None,
+    fechas: Optional[str] = None,
+    concepto_id: Optional[int] = None,
+    concepto_nombre: Optional[str] = None,
+    clasificacion_nombre: Optional[str] = None,
+    nro_comprobante: Optional[str] = None,
+    descripcion: Optional[str] = None,
+    info_adicional: Optional[str] = None,
+    ingreso_min: Optional[float] = None,
+    ingreso_max: Optional[float] = None,
+    egreso_min: Optional[float] = None,
+    egreso_max: Optional[float] = None,
+    ingreso_str: Optional[str] = None,
+    egreso_str: Optional[str] = None,
+    sort_by: Optional[str] = None,
+    sort_dir: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Movimiento).options(
-        joinedload(Movimiento.concepto).joinedload(Concepto.clasificacion),
-        joinedload(Movimiento.cuenta)
+    filter_kwargs = dict(
+        cuenta_id=cuenta_id,
+        fecha_desde=fecha_desde,
+        fecha_hasta=fecha_hasta,
+        fechas=fechas,
+        concepto_id=concepto_id,
+        concepto_nombre=concepto_nombre,
+        clasificacion_nombre=clasificacion_nombre,
+        nro_comprobante=nro_comprobante,
+        descripcion=descripcion,
+        info_adicional=info_adicional,
+        ingreso_min=ingreso_min,
+        ingreso_max=ingreso_max,
+        egreso_min=egreso_min,
+        egreso_max=egreso_max,
+        ingreso_str=ingreso_str,
+        egreso_str=egreso_str,
     )
-    if cuenta_id:
-        query = query.filter(Movimiento.cuenta_id == cuenta_id)
-    if fecha_desde:
-        query = query.filter(Movimiento.fecha >= fecha_desde)
-    if fecha_hasta:
-        query = query.filter(Movimiento.fecha <= fecha_hasta)
-    if concepto_id:
-        query = query.filter(Movimiento.concepto_id == concepto_id)
-        
-    if nro_comprobante:
-        query = query.filter(Movimiento.nro_comprobante.ilike(f"%{nro_comprobante}%"))
-    if descripcion:
-        query = query.filter(Movimiento.descripcion.ilike(f"%{descripcion}%"))
-    if info_adicional:
-        query = query.filter(Movimiento.info_adicional.ilike(f"%{info_adicional}%"))
-        
-    # We apply concept and classification filters by joining if needed, but since we already joinedload, we can do explicit join for filtering if necessary.
-    # To keep it simple, we will fetch and filter in Python since some fields like 'ingreso_str' and 'egreso_str' depend on formatted values.
-    
-    total = query.count()
-    if limit == -1:
-        movs = query.order_by(Movimiento.fecha.desc()).all()
+
+    # Cascading available options (excluding self)
+    raw_dates = [
+        r[0]
+        for r in _build_movimientos_query(db, exclude="fechas", **filter_kwargs)
+        .with_entities(Movimiento.fecha)
+        .distinct()
+        .all()
+    ]
+    has_empty_dates = any(d is None for d in raw_dates)
+    available_dates = ([EMPTY_FILTER_VALUE] if has_empty_dates else []) + sorted(
+        {d.isoformat() for d in raw_dates if d is not None}
+    )
+
+    raw_conceptos = [
+        r[0]
+        for r in _build_movimientos_query(db, exclude="concepto", **filter_kwargs)
+        .with_entities(Concepto.name)
+        .distinct()
+        .all()
+    ]
+    has_empty_conceptos = any(c is None or not str(c).strip() for c in raw_conceptos)
+    available_conceptos = ([EMPTY_FILTER_VALUE] if has_empty_conceptos else []) + sorted(
+        {str(c) for c in raw_conceptos if c is not None and str(c).strip()},
+        key=lambda s: s.lower(),
+    )
+
+    raw_clasificaciones = [
+        r[0]
+        for r in _build_movimientos_query(db, exclude="clasificacion", **filter_kwargs)
+        .with_entities(Clasificacion.name)
+        .distinct()
+        .all()
+    ]
+    has_empty_clasificaciones = any(c is None or not str(c).strip() for c in raw_clasificaciones)
+    available_clasificaciones = ([EMPTY_FILTER_VALUE] if has_empty_clasificaciones else []) + sorted(
+        {str(c) for c in raw_clasificaciones if c is not None and str(c).strip()},
+        key=lambda s: s.lower(),
+    )
+
+    has_empty_nro_comprobante = (
+        _build_movimientos_query(db, exclude="nro_comprobante", **filter_kwargs)
+        .filter(or_(Movimiento.nro_comprobante.is_(None), func.trim(Movimiento.nro_comprobante) == ""))
+        .with_entities(Movimiento.id)
+        .limit(1)
+        .first()
+        is not None
+    )
+    has_empty_descripcion = (
+        _build_movimientos_query(db, exclude="descripcion", **filter_kwargs)
+        .filter(or_(Movimiento.descripcion.is_(None), func.trim(Movimiento.descripcion) == ""))
+        .with_entities(Movimiento.id)
+        .limit(1)
+        .first()
+        is not None
+    )
+    has_empty_info_adicional = (
+        _build_movimientos_query(db, exclude="info_adicional", **filter_kwargs)
+        .filter(or_(Movimiento.info_adicional.is_(None), func.trim(Movimiento.info_adicional) == ""))
+        .with_entities(Movimiento.id)
+        .limit(1)
+        .first()
+        is not None
+    )
+
+    main_query = _build_movimientos_query(db, exclude=None, **filter_kwargs)
+    total = main_query.with_entities(func.count(Movimiento.id)).scalar() or 0
+
+    sort_map = {
+        "fecha": Movimiento.fecha,
+        "concepto": func.lower(func.nullif(func.trim(Concepto.name), "")),
+        "clasificacion": func.lower(func.nullif(func.trim(Clasificacion.name), "")),
+        "nro_comprobante": func.lower(func.nullif(func.trim(Movimiento.nro_comprobante), "")),
+        "descripcion": func.lower(func.nullif(func.trim(Movimiento.descripcion), "")),
+        "info_adicional": func.lower(func.nullif(func.trim(Movimiento.info_adicional), "")),
+        "ingreso": case((IS_INGRESO_COND, Movimiento.monto), else_=None),
+        "egreso": case((IS_EGRESO_COND, Movimiento.monto), else_=None),
+    }
+
+    items_query = main_query.options(
+        joinedload(Movimiento.concepto).joinedload(Concepto.clasificacion),
+        joinedload(Movimiento.cuenta).joinedload(Cuenta.banco),
+        selectinload(Movimiento.cheques),
+    )
+
+    sort_col = sort_map.get(sort_by) if sort_by else None
+    if sort_col is not None:
+        order_expr = sort_col.desc().nulls_last() if (sort_dir or "").lower() == "desc" else sort_col.asc().nulls_last()
+        items_query = items_query.order_by(order_expr, Movimiento.id.desc())
     else:
-        movs = query.order_by(Movimiento.fecha.desc()).offset(skip).limit(limit).all()
-        
-    res = []
-    for mov in movs:
-        cat = mov.concepto.tipo_movimiento.value if hasattr(mov.concepto.tipo_movimiento, 'value') else mov.concepto.tipo_movimiento
-        is_ingreso = cat in ('Ingreso', 'Rescate FCI', 'Egresos de plazo fijo')
-        
-        if concepto_nombre:
-            nombres = [n.strip().lower() for n in concepto_nombre.split(',')]
-            c_name = (mov.concepto.name or "").lower() if mov.concepto else ""
-            if not any(n in c_name for n in nombres):
-                continue
-                
-        if clasificacion_nombre:
-            nombres = [n.strip().lower() for n in clasificacion_nombre.split(',')]
-            cl_name = (mov.concepto.clasificacion.name or "").lower() if mov.concepto and mov.concepto.clasificacion else ""
-            if not any(n in cl_name for n in nombres):
-                continue
-        if ingreso_str:
-            if not is_ingreso:
-                continue
-            if ingreso_str not in str(mov.monto):
-                continue
-        if egreso_str:
-            if is_ingreso:
-                continue
-            if egreso_str not in str(mov.monto):
-                continue
-                
-        res.append(mov)
+        items_query = items_query.order_by(Movimiento.fecha.desc(), Movimiento.id.desc())
+
+    if limit == -1:
+        res = items_query.all()
+    else:
+        res = items_query.offset(skip).limit(limit).all()
 
     if res:
         mov_ids = [m.id for m in res]
         cancelaciones_sum = db.query(
-            CancelacionComprobante.movimiento_id, 
+            CancelacionComprobante.movimiento_id,
             func.sum(CancelacionComprobante.importe).label("total_asignado")
         ).filter(CancelacionComprobante.movimiento_id.in_(mov_ids)) \
          .group_by(CancelacionComprobante.movimiento_id).all()
-         
+
         asignados_dict = {c[0]: float(c[1]) for c in cancelaciones_sum}
-        
+
         for mov in res:
             mov.monto_asignado = asignados_dict.get(mov.id, 0.0)
             mov.saldo_disponible = round(abs(float(mov.monto)) - mov.monto_asignado, 2)
 
-    return {"items": res, "total": total}
+    return {
+        "items": res,
+        "total": total,
+        "available_dates": available_dates,
+        "available_conceptos": available_conceptos,
+        "available_clasificaciones": available_clasificaciones,
+        "has_empty_nro_comprobante": has_empty_nro_comprobante,
+        "has_empty_descripcion": has_empty_descripcion,
+        "has_empty_info_adicional": has_empty_info_adicional,
+    }
 
 @router.post("/movimientos", response_model=MovimientoResponse)
 def create_movimiento(movimiento: MovimientoCreate, db: Session = Depends(get_db)):

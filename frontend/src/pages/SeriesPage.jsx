@@ -1,11 +1,14 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
-import { Plus, X, Eye, Edit, Trash2, PlusCircle, MinusCircle, Layers } from 'lucide-react';
+import { Plus, X, PlusCircle, MinusCircle, Layers } from 'lucide-react';
 import ExportExcelButton from '../components/ExportExcelButton';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { parseNumberValue } from '../utils/tableFilterUtils';
 import NuevaSeriePreviewModal from '../components/NuevaSeriePreviewModal';
 import RenovacionPreviewModal from '../components/RenovacionPreviewModal';
 import { useAuthStore } from '../store/useAuthStore';
@@ -23,18 +26,6 @@ const SeriesPage = () => {
 
   const [editSerieData, setEditSerieData] = useState(null);
   const [fechaCorte, setFechaCorte] = useState(getLocalDateISO());
-  const [tableFilters, setTableFilters] = useState({});
-  const [sortConfig, setSortConfig] = useState({ key: 'id', direction: 'desc' });
-
-  const handleTableFilterChange = (key, value) => {
-    setTableFilters(prev => ({ ...prev, [key]: value }));
-  };
-
-  const handleSort = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
-    setSortConfig({ key, direction });
-  };
 
   const [showRenovacionModal, setShowRenovacionModal] = useState(false);
   const [selectedSerieVieja, setSelectedSerieVieja] = useState(null);
@@ -62,8 +53,8 @@ const SeriesPage = () => {
 
   const isLoading = isLoadingSeries || isLoadingMovimientos;
 
-  const series = data?.items || [];
-  const movimientos = movimientosData?.items || [];
+  const series = useMemo(() => data?.items || [], [data?.items]);
+  const movimientos = useMemo(() => movimientosData?.items || [], [movimientosData?.items]);
   const formatCurrency = (val) => {
     if (val === null || val === undefined || isNaN(val)) return '$ 0,00';
     const num = Number(val);
@@ -73,15 +64,18 @@ const SeriesPage = () => {
   const formatDate = (dateObj) => dateObj.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
   const computedSeries = useMemo(() => {
+    const fCorteCutoff = new Date(fechaCorte + 'T23:59:59');
+    const fCorte = new Date(fechaCorte + 'T00:00:00');
+    const primerDiaMes = new Date(fCorte.getFullYear(), fCorte.getMonth(), 1);
+
     return series.map(s => {
       let calculatedCapital = 0;
-      const fCorte = new Date(fechaCorte + 'T23:59:59');
-      
+
       if (movimientos.length > 0) {
         movimientos.forEach(m => {
           if (m.id_serie === s.id) {
             const fMov = new Date(m.fecha);
-            if (fMov <= fCorte) {
+            if (fMov <= fCorteCutoff) {
               const tipo = m.tipo_movimiento;
               let multiplier = 1;
               if (['Rescate', 'Renovación rescate', 'Vencimiento', 'Retiro de intereses'].includes(tipo)) {
@@ -104,230 +98,95 @@ const SeriesPage = () => {
       if (Math.abs(calculatedCapital) < 0.005) {
         calculatedCapital = 0;
       }
-      return { ...s, computedCapital: calculatedCapital };
+
+      const computedInteres = calculatedCapital * s.tna * (s.plazo / 365);
+      const computedTotal = calculatedCapital + computedInteres;
+      const fSuscripcion = new Date(s.fecha_suscripcion + 'T00:00:00');
+      const fVencimiento = new Date(s.fecha_vencimiento + 'T00:00:00');
+
+      let computedInteresDevengado;
+      if (fCorte <= fSuscripcion) {
+        computedInteresDevengado = 0;
+      } else if (fCorte >= fVencimiento) {
+        computedInteresDevengado = computedInteres;
+      } else {
+        const diasTranscurridos = (fCorte - fSuscripcion) / (1000 * 60 * 60 * 24);
+        computedInteresDevengado = calculatedCapital * s.tna * (diasTranscurridos / 365);
+      }
+
+      const computedInteresADevengar = Math.max(0, computedInteres - computedInteresDevengado);
+
+      const fechaInicioMensual = fSuscripcion > primerDiaMes ? fSuscripcion : primerDiaMes;
+      const fechaFinMensual = fCorte < fVencimiento ? fCorte : fVencimiento;
+      let diasMensuales = (fechaFinMensual - fechaInicioMensual) / (1000 * 60 * 60 * 24);
+      if (diasMensuales < 0) diasMensuales = 0;
+      const computedInteresMensual = calculatedCapital * s.tna * (diasMensuales / 365);
+
+      return {
+        ...s,
+        fSuscripcion,
+        fVencimiento,
+        computedTnaPct: Number((s.tna * 100).toFixed(6)),
+        computedCapital: calculatedCapital,
+        computedInteres,
+        computedTotal,
+        computedInteresMensual,
+        computedInteresDevengado,
+        computedInteresADevengar,
+        computedCapitalMasDevengado: calculatedCapital + computedInteresDevengado,
+      };
     });
   }, [series, movimientos, fechaCorte]);
 
-  const filteredSeries = computedSeries.filter(s => {
-    return Object.entries(tableFilters).every(([key, filterValue]) => {
-      if (!filterValue || (Array.isArray(filterValue) && filterValue.length === 0)) return true;
-      
-      const isMonetaryCol = ["capital", "interes", "total", "interesMensual", "interesDevengado", "interesADevengar", "tna", "plazo", "capitalMasDevengado"].includes(key);
-      if (isMonetaryCol) {
-        if (filterValue.min === undefined && filterValue.max === undefined) return true;
-        
-        const capital = s.computedCapital || 0;
-        const interes = capital * s.tna * (s.plazo / 365);
-        const total = capital + interes;
-        const fSuscripcion = new Date(s.fecha_suscripcion + 'T00:00:00');
-        const fVencimiento = new Date(s.fecha_vencimiento + 'T00:00:00');
-        const fCorte = new Date(fechaCorte + 'T23:59:59');
-        
-        let interesDevengado;
-        if (fCorte <= fSuscripcion) interesDevengado = 0;
-        else if (fCorte >= fVencimiento) interesDevengado = interes;
-        else interesDevengado = capital * s.tna * (((fCorte - fSuscripcion) / 86400000) / 365);
-        
-        const interesADevengar = Math.max(0, interes - interesDevengado);
-        
-        const primerDiaMes = new Date(fCorte.getFullYear(), fCorte.getMonth(), 1);
-        const fechaInicioMensual = fSuscripcion > primerDiaMes ? fSuscripcion : primerDiaMes;
-        const fechaFinMensual = fCorte < fVencimiento ? fCorte : fVencimiento;
-        let diasMensuales = (fechaFinMensual - fechaInicioMensual) / 86400000;
-        if (diasMensuales < 0) diasMensuales = 0;
-        const interesMensual = capital * s.tna * (diasMensuales / 365);
+  const seriesColumns = useMemo(() => [
+    { key: 'id', label: 'ID', type: 'list', accessor: 'id' },
+    { key: 'name', label: 'Nombre', type: 'list', accessor: 'name' },
+    { key: 'fecha_suscripcion', label: 'Fecha de Susc.', type: 'date', accessor: 'fecha_suscripcion' },
+    { key: 'tna', label: 'TNA (%)', type: 'number', accessor: 'computedTnaPct' },
+    { key: 'plazo', label: 'Plazo (días)', type: 'number', accessor: 'plazo' },
+    { key: 'fecha_vencimiento', label: 'Fecha Venc.', type: 'date', accessor: 'fecha_vencimiento' },
+    { key: 'capital', label: 'Capital', type: 'number', accessor: 'computedCapital' },
+    { key: 'interes', label: 'Interés', type: 'number', accessor: 'computedInteres' },
+    { key: 'total', label: 'Total', type: 'number', accessor: 'computedTotal' },
+    { key: 'interesMensual', label: 'Int. Mensual', type: 'number', accessor: 'computedInteresMensual' },
+    { key: 'interesDevengado', label: 'Int. Devengado', type: 'number', accessor: 'computedInteresDevengado' },
+    { key: 'interesADevengar', label: 'Int. a Devengar', type: 'number', accessor: 'computedInteresADevengar' },
+    { key: 'capitalMasDevengado', label: 'Cap. + Int. Dev.', type: 'number', accessor: 'computedCapitalMasDevengado' },
+    {
+      key: 'comision',
+      label: 'Comisión',
+      type: 'list',
+      accessor: (s) => (s.comision ? 'Sí' : 'No'),
+      sortAccessor: (s) => (s.comision ? 1 : 0),
+    },
+  ], []);
 
-        let val = 0;
-        if (key === 'capital') val = capital;
-        if (key === 'interes') val = interes;
-        if (key === 'total') val = total;
-        if (key === 'interesMensual') val = interesMensual;
-        if (key === 'interesDevengado') val = interesDevengado;
-        if (key === 'interesADevengar') val = interesADevengar;
-        if (key === 'capitalMasDevengado') val = capital + interesDevengado;
-        if (key === 'tna') val = s.tna * 100;
-        if (key === 'plazo') val = s.plazo;
-
-        if (filterValue.min !== undefined && val < filterValue.min) return false;
-        if (filterValue.max !== undefined && val > filterValue.max) return false;
-        return true;
-      }
-      
-      let valStr = '';
-      if (key === 'id') valStr = String(s.id);
-      if (key === 'name') valStr = s.name;
-      if (key === 'comision') valStr = s.comision ? 'Sí' : 'No';
-      if (key === 'fecha_suscripcion') valStr = formatDate(new Date(s.fecha_suscripcion + 'T00:00:00'));
-      if (key === 'fecha_vencimiento') valStr = formatDate(new Date(s.fecha_vencimiento + 'T00:00:00'));
-      
-      return filterValue.includes(valStr);
-    });
+  const {
+    filters: tableFilters,
+    setFilter: setTableFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    sortedData: filteredAndSortedSeries,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(computedSeries, seriesColumns, {
+    initialSort: { key: 'id', direction: 'desc' },
+    treatDashAsEmpty: true,
   });
 
-  const filteredAndSortedSeries = useMemo(() => {
-    let result = [...filteredSeries];
-    if (sortConfig.key) {
-      result.sort((a, b) => {
-        let valA = a[sortConfig.key];
-        let valB = b[sortConfig.key];
-        
-        // Handle computed values for sorting
-        if (["capital", "interes", "total", "interesMensual", "interesDevengado", "interesADevengar", "capitalMasDevengado"].includes(sortConfig.key)) {
-          const getComputedValues = (s) => {
-            const cap = s.computedCapital || 0;
-            const int = cap * s.tna * (s.plazo / 365);
-            const fSusc = new Date(s.fecha_suscripcion + 'T00:00:00');
-            const fVenc = new Date(s.fecha_vencimiento + 'T00:00:00');
-            const fCorte = new Date(fechaCorte + 'T23:59:59');
-            let intDev;
-            if (fCorte <= fSusc) intDev = 0;
-            else if (fCorte >= fVenc) intDev = int;
-            else intDev = cap * s.tna * (((fCorte - fSusc) / 86400000) / 365);
-            
-            const primerDiaMes = new Date(fCorte.getFullYear(), fCorte.getMonth(), 1);
-            const fechaInicioMensual = fSusc > primerDiaMes ? fSusc : primerDiaMes;
-            const fechaFinMensual = fCorte < fVenc ? fCorte : fVenc;
-            let diasMensuales = (fechaFinMensual - fechaInicioMensual) / 86400000;
-            if (diasMensuales < 0) diasMensuales = 0;
-            
-            return {
-              capital: cap,
-              interes: int,
-              total: cap + int,
-              interesDevengado: intDev,
-              interesADevengar: Math.max(0, int - intDev),
-              interesMensual: cap * s.tna * (diasMensuales / 365),
-              capitalMasDevengado: cap + intDev
-            };
-          };
-          const compA = getComputedValues(a);
-          const compB = getComputedValues(b);
-          valA = compA[sortConfig.key];
-          valB = compB[sortConfig.key];
-        }
-        if (sortConfig.key === 'comision') { valA = a.comision ? 1 : 0; valB = b.comision ? 1 : 0; }
-        if (sortConfig.key === 'fecha_suscripcion' || sortConfig.key === 'fecha_vencimiento') {
-          valA = new Date(valA + 'T00:00:00').getTime();
-          valB = new Date(valB + 'T00:00:00').getTime();
-        }
-
-        if (typeof valA === 'string') valA = valA.toLowerCase();
-        if (typeof valB === 'string') valB = valB.toLowerCase();
-        
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-    return result;
-  }, [filteredSeries, sortConfig]);
-
-  const getAvailableOptions = (key) => {
-    if (!series) return [];
-    
-    const validRows = computedSeries.filter(s => {
-      return Object.entries(tableFilters).every(([filterKey, filterValue]) => {
-        if (filterKey === key) return true;
-        if (!filterValue || (Array.isArray(filterValue) && filterValue.length === 0)) return true;
-        
-        const isMonetaryCol = ["capital", "interes", "total", "interesMensual", "interesDevengado", "interesADevengar", "tna", "plazo", "capitalMasDevengado"].includes(filterKey);
-        if (isMonetaryCol) {
-          if (filterValue.min === undefined && filterValue.max === undefined) return true;
-          
-          const capital = s.computedCapital || 0;
-          const interes = capital * s.tna * (s.plazo / 365);
-          const total = capital + interes;
-          const fSuscripcion = new Date(s.fecha_suscripcion + 'T00:00:00');
-          const fVencimiento = new Date(s.fecha_vencimiento + 'T00:00:00');
-          const fCorte = new Date(fechaCorte + 'T23:59:59');
-          
-          let interesDevengado;
-          if (fCorte <= fSuscripcion) interesDevengado = 0;
-          else if (fCorte >= fVencimiento) interesDevengado = interes;
-          else interesDevengado = capital * s.tna * (((fCorte - fSuscripcion) / 86400000) / 365);
-          
-          const interesADevengar = Math.max(0, interes - interesDevengado);
-          
-          const primerDiaMes = new Date(fCorte.getFullYear(), fCorte.getMonth(), 1);
-          const fechaInicioMensual = fSuscripcion > primerDiaMes ? fSuscripcion : primerDiaMes;
-          const fechaFinMensual = fCorte < fVencimiento ? fCorte : fVencimiento;
-          let diasMensuales = (fechaFinMensual - fechaInicioMensual) / 86400000;
-          if (diasMensuales < 0) diasMensuales = 0;
-          const interesMensual = capital * s.tna * (diasMensuales / 365);
-
-          let val = 0;
-          if (filterKey === 'capital') val = capital;
-          if (filterKey === 'interes') val = interes;
-          if (filterKey === 'total') val = total;
-          if (filterKey === 'interesMensual') val = interesMensual;
-          if (filterKey === 'interesDevengado') val = interesDevengado;
-          if (filterKey === 'interesADevengar') val = interesADevengar;
-          if (filterKey === 'capitalMasDevengado') val = capital + interesDevengado;
-          if (filterKey === 'tna') val = s.tna * 100;
-          if (filterKey === 'plazo') val = s.plazo;
-
-          if (filterValue.min !== undefined && val < filterValue.min) return false;
-          if (filterValue.max !== undefined && val > filterValue.max) return false;
-          return true;
-        }
-        
-        let valStr = '';
-        if (filterKey === 'id') valStr = String(s.id);
-        if (filterKey === 'name') valStr = s.name;
-        if (filterKey === 'comision') valStr = s.comision ? 'Sí' : 'No';
-        if (filterKey === 'fecha_suscripcion') valStr = formatDate(new Date(s.fecha_suscripcion + 'T00:00:00'));
-        if (filterKey === 'fecha_vencimiento') valStr = formatDate(new Date(s.fecha_vencimiento + 'T00:00:00'));
-        
-        return filterValue.includes(valStr);
-      });
-    });
-
-    const options = new Set();
-    validRows.forEach(s => {
-      let valStr = '';
-      if (key === 'id') valStr = String(s.id);
-      if (key === 'name') valStr = s.name;
-      if (key === 'comision') valStr = s.comision ? 'Sí' : 'No';
-      if (key === 'fecha_suscripcion') valStr = formatDate(new Date(s.fecha_suscripcion + 'T00:00:00'));
-      if (key === 'fecha_vencimiento') valStr = formatDate(new Date(s.fecha_vencimiento + 'T00:00:00'));
-      if (valStr) options.add(valStr);
-    });
-    return Array.from(options).sort();
-  };
-
-  const totals = filteredAndSortedSeries.reduce((acc, s) => {
-    const capital = s.computedCapital || 0;
-    const interes = capital * s.tna * (s.plazo / 365);
-    const total = capital + interes;
-
-    const fSuscripcion = new Date(s.fecha_suscripcion + 'T00:00:00');
-    const fVencimiento = new Date(s.fecha_vencimiento + 'T00:00:00');
-    const fCorte = new Date(fechaCorte + 'T23:59:59');
-
-    let interesDevengado;
-    if (fCorte <= fSuscripcion) interesDevengado = 0;
-    else if (fCorte >= fVencimiento) interesDevengado = interes;
-    else interesDevengado = capital * s.tna * (((fCorte - fSuscripcion) / 86400000) / 365);
-
-    const interesADevengar = Math.max(0, interes - interesDevengado);
-
-    const primerDiaMes = new Date(fCorte.getFullYear(), fCorte.getMonth(), 1);
-    const fechaInicioMensual = fSuscripcion > primerDiaMes ? fSuscripcion : primerDiaMes;
-    const fechaFinMensual = fCorte < fVencimiento ? fCorte : fVencimiento;
-    let diasMensuales = (fechaFinMensual - fechaInicioMensual) / 86400000;
-    if (diasMensuales < 0) diasMensuales = 0;
-    const interesMensual = capital * s.tna * (diasMensuales / 365);
-
-    acc.capital += capital;
-    acc.interes += interes;
-    acc.total += total;
-    acc.interesDevengado += interesDevengado;
-    acc.interesADevengar += interesADevengar;
-    acc.interesMensual += interesMensual;
-    acc.capitalMasDevengado += (capital + interesDevengado);
-
-    return acc;
-  }, { capital: 0, interes: 0, total: 0, interesDevengado: 0, interesADevengar: 0, interesMensual: 0, capitalMasDevengado: 0 });
+  const totals = useMemo(() => {
+    return filteredAndSortedSeries.reduce((acc, s) => {
+      acc.capital += s.computedCapital;
+      acc.interes += s.computedInteres;
+      acc.total += s.computedTotal;
+      acc.interesDevengado += s.computedInteresDevengado;
+      acc.interesADevengar += s.computedInteresADevengar;
+      acc.interesMensual += s.computedInteresMensual;
+      acc.capitalMasDevengado += s.computedCapitalMasDevengado;
+      return acc;
+    }, { capital: 0, interes: 0, total: 0, interesDevengado: 0, interesADevengar: 0, interesMensual: 0, capitalMasDevengado: 0 });
+  }, [filteredAndSortedSeries]);
 
   // Preview Nueva Serie Mutation
   const previewNuevaSerieMutation = useMutation({
@@ -483,11 +342,6 @@ const SeriesPage = () => {
     }
   });
 
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.4, marginLeft: '5px' }} title="Haz clic para ordenar">↕</span>;
-    return <span style={{ marginLeft: '5px' }}>{sortConfig.direction === 'asc' ? '↑' : '↓'}</span>;
-  };
-
   return (
     <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>
       <header className="section-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -496,14 +350,10 @@ const SeriesPage = () => {
           <p>Gestione las series emitidas para suscripción de los inversores.</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <button 
-            className="btn-secondary" 
-            onClick={() => setTableFilters({})}
-            title="Limpiar todos los filtros"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
-          >
-            Limpiar Filtros
-          </button>
+          <ClearFiltersButton
+            activeCount={activeFilterCount}
+            onClear={clearAllFilters}
+          />
           {!isAuditor && (
             <button
               className="btn-primary"
@@ -534,55 +384,38 @@ const SeriesPage = () => {
           <table className="data-table" style={{ minWidth: '1600px' }}>
             <thead>
               <tr>
-                {[
-                  { key: 'id', label: 'ID' },
-                  { key: 'name', label: 'Nombre' },
-                  { key: 'fecha_suscripcion', label: 'Fecha de Susc.' },
-                  { key: 'tna', label: 'TNA (%)' },
-                  { key: 'plazo', label: 'Plazo (días)' },
-                  { key: 'fecha_vencimiento', label: 'Fecha Venc.' },
-                  { key: 'capital', label: 'Capital' },
-                  { key: 'interes', label: 'Interés' },
-                  { key: 'total', label: 'Total' },
-                  { key: 'interesMensual', label: 'Int. Mensual' },
-                  { key: 'interesDevengado', label: 'Int. Devengado' },
-                  { key: 'interesADevengar', label: 'Int. a Devengar' },
-                  { key: 'capitalMasDevengado', label: 'Cap. + Int. Dev.' },
-                  { key: 'comision', label: 'Comisión' },
-                ].map(col => {
-                  const isMonetaryCol = ["capital", "interes", "total", "interesMensual", "interesDevengado", "interesADevengar", "tna", "plazo", "capitalMasDevengado"].includes(col.key);
-                  const isDateCol = ["fecha_suscripcion", "fecha_vencimiento"].includes(col.key);
-                  
-                  return (
-                    <th key={col.key} onClick={() => handleSort(col.key)} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                      <div style={{ marginBottom: '8px' }}>
-                        {col.label} <SortIcon columnKey={col.key} />
-                      </div>
-                      <div onClick={e => e.stopPropagation()}>
-                        {isMonetaryCol ? (
-                          <ExcelNumberRangeFilter
-                            selectedRange={tableFilters[col.key]}
-                            onChange={(range) => handleTableFilterChange(col.key, range)}
-                          />
-                        ) : isDateCol ? (
-                          <ExcelDateFilter
-                            availableDates={getAvailableOptions(col.key)}
-                            selectedDates={tableFilters[col.key] || []}
-                            onChange={(dates) => handleTableFilterChange(col.key, dates)}
-                          />
-                        ) : (
-                          <ExcelListFilter
-                            availableOptions={getAvailableOptions(col.key)}
-                            selectedOptions={tableFilters[col.key] || []}
-                            onChange={(selected) => handleTableFilterChange(col.key, selected)}
-                            title={`Filtrar ${col.label}`}
-                          />
-                        )}
-                      </div>
-                    </th>
-                  );
-                })}
-                <th style={{ whiteSpace: 'nowrap' }}>Acciones</th>
+                {seriesColumns.map(col => (
+                  <th key={col.key} onClick={() => toggleSort(col.key)} style={{ cursor: 'pointer', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                      <span>{col.label}</span>
+                      <SortIcon columnKey={col.key} sortConfig={sortConfig} />
+                    </div>
+                    <div onClick={e => e.stopPropagation()}>
+                      {col.type === 'number' ? (
+                        <ExcelNumberRangeFilter
+                          selectedRange={tableFilters[col.key]}
+                          onChange={(range) => setTableFilter(col.key, range)}
+                          title={`Filtrar ${col.label}`}
+                        />
+                      ) : col.type === 'date' ? (
+                        <ExcelDateFilter
+                          availableDates={availableOptions[col.key] || []}
+                          selectedDates={tableFilters[col.key] || []}
+                          onChange={(dates) => setTableFilter(col.key, dates)}
+                          title={`Filtrar ${col.label}`}
+                        />
+                      ) : (
+                        <ExcelListFilter
+                          availableOptions={availableOptions[col.key] || []}
+                          selectedOptions={tableFilters[col.key] || []}
+                          onChange={(selected) => setTableFilter(col.key, selected)}
+                          title={`Filtrar ${col.label}`}
+                        />
+                      )}
+                    </div>
+                  </th>
+                ))}
+                <th style={{ whiteSpace: 'nowrap', verticalAlign: 'top' }}>Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -591,118 +424,87 @@ const SeriesPage = () => {
               ) : filteredAndSortedSeries.length === 0 ? (
                 <tr><td colSpan="15" style={{ textAlign: 'center', padding: '20px' }}>No se encontraron series.</td></tr>
               ) : (
-                filteredAndSortedSeries.map(s => {
-                  const capital = s.computedCapital || 0;
-                  const interes = capital * s.tna * (s.plazo / 365);
-                  const total = capital + interes;
-
-                  // Handle timezone issues by using string parsing if necessary, but simple Date object works well for YYYY-MM-DD
-                  const fSuscripcion = new Date(s.fecha_suscripcion + 'T00:00:00');
-                  const fVencimiento = new Date(s.fecha_vencimiento + 'T00:00:00');
-                  const fCorte = new Date(fechaCorte + 'T00:00:00');
-
-                  let interesDevengado;
-                  if (fCorte <= fSuscripcion) {
-                    interesDevengado = 0;
-                  } else if (fCorte >= fVencimiento) {
-                    interesDevengado = interes;
-                  } else {
-                    const diasTranscurridos = (fCorte - fSuscripcion) / (1000 * 60 * 60 * 24);
-                    interesDevengado = capital * s.tna * (diasTranscurridos / 365);
-                  }
-
-                  const interesADevengar = Math.max(0, interes - interesDevengado);
-
-                  // Calculo de interes mensual
-                  const primerDiaMes = new Date(fCorte.getFullYear(), fCorte.getMonth(), 1);
-                  const fechaInicioMensual = fSuscripcion > primerDiaMes ? fSuscripcion : primerDiaMes;
-                  const fechaFinMensual = fCorte < fVencimiento ? fCorte : fVencimiento;
-                  let diasMensuales = (fechaFinMensual - fechaInicioMensual) / (1000 * 60 * 60 * 24);
-                  if (diasMensuales < 0) diasMensuales = 0;
-                  const interesMensual = capital * s.tna * (diasMensuales / 365);
-
-                  return (
-                    <tr key={s.id}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{s.id}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}><strong>{s.name}</strong></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatDate(fSuscripcion)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{(s.tna * 100).toFixed(2)}%</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{s.plazo}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatDate(fVencimiento)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(capital)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(interes)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(total)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(interesMensual)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(interesDevengado)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(interesADevengar)}</td>
-                      <td style={{ fontWeight: 'bold', whiteSpace: 'nowrap' }}>{formatCurrency(capital + interesDevengado)}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {s.comision ? (
-                          <span style={{ color: 'var(--success-color)', fontWeight: 'bold' }}>
-                            Sí {s.comisiones?.length > 0 ? `(${s.comisiones.length})` : ''}
-                          </span>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>No</span>
+                filteredAndSortedSeries.map(s => (
+                  <tr key={s.id}>
+                    <td style={{ whiteSpace: 'nowrap' }}>{s.id}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}><strong>{s.name}</strong></td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatDate(s.fSuscripcion)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{(s.tna * 100).toFixed(2)}%</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{s.plazo}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatDate(s.fVencimiento)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(s.computedCapital)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(s.computedInteres)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(s.computedTotal)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(s.computedInteresMensual)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(s.computedInteresDevengado)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatCurrency(s.computedInteresADevengar)}</td>
+                    <td style={{ fontWeight: 'bold', whiteSpace: 'nowrap' }}>{formatCurrency(s.computedCapitalMasDevengado)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {s.comision ? (
+                        <span style={{ color: 'var(--accent-secondary)', fontWeight: 'bold' }}>
+                          Sí {s.comisiones?.length > 0 ? `(${s.comisiones.length})` : ''}
+                        </span>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>No</span>
+                      )}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <button 
+                          className="btn-secondary" 
+                          style={{ padding: '4px', fontSize: '14px' }}
+                          onClick={async () => {
+                            try {
+                              const res = await axiosClient.get(`/api/v1/inversores/series/${s.id}/resumen`);
+                              setResumenData({ serieName: s.name, data: res.data.data });
+                            } catch(error) {
+                              alert(error.response?.data?.detail || 'Error al obtener el resumen');
+                            }
+                          }}
+                          title="Ver Resumen"
+                        >
+                          📋
+                        </button>
+                        {!isAuditor && (
+                          <>
+                            <button 
+                              className="btn-secondary" 
+                              style={{ padding: '4px', fontSize: '14px' }}
+                              onClick={() => setEditSerieData(s)}
+                              title="Editar Serie"
+                            >
+                              ✏️
+                            </button>
+                            <button 
+                              className="btn-secondary" 
+                              style={{ padding: '4px', fontSize: '14px' }}
+                              onClick={() => {
+                                setInitialRenovacionData(null);
+                                setSelectedSerieVieja(s);
+                                setShowRenovacionModal(true);
+                              }}
+                              title="Renovar Serie"
+                            >
+                              🔄
+                            </button>
+                            <button 
+                              className="btn-secondary" 
+                              style={{ padding: '4px', fontSize: '14px', color: 'var(--error)' }}
+                              onClick={() => {
+                                if (window.confirm('¿Está seguro de eliminar esta serie? Se eliminarán también todos los movimientos asociados.')) {
+                                  deleteMutation.mutate(s.id);
+                                }
+                              }}
+                              title="Eliminar Serie"
+                            >
+                              🗑️
+                            </button>
+                          </>
                         )}
-                      </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <div style={{ display: 'flex', gap: '4px' }}>
-                          <button 
-                            className="btn-secondary" 
-                            style={{ padding: '4px', fontSize: '14px' }}
-                            onClick={async () => {
-                              try {
-                                const res = await axiosClient.get(`/api/v1/inversores/series/${s.id}/resumen`);
-                                setResumenData({ serieName: s.name, data: res.data.data });
-                              } catch(error) {
-                                alert(error.response?.data?.detail || 'Error al obtener el resumen');
-                              }
-                            }}
-                            title="Ver Resumen"
-                          >
-                            📋
-                          </button>
-                          {!isAuditor && (
-                            <>
-                              <button 
-                                className="btn-secondary" 
-                                style={{ padding: '4px', fontSize: '14px' }}
-                                onClick={() => setEditSerieData(s)}
-                                title="Editar Serie"
-                              >
-                                ✏️
-                              </button>
-                              <button 
-                                className="btn-secondary" 
-                                style={{ padding: '4px', fontSize: '14px' }}
-                                onClick={() => {
-                                  setInitialRenovacionData(null);
-                                  setSelectedSerieVieja(s);
-                                  setShowRenovacionModal(true);
-                                }}
-                                title="Renovar Serie"
-                              >
-                                🔄
-                              </button>
-                              <button 
-                                className="btn-secondary" 
-                                style={{ padding: '4px', fontSize: '14px', color: 'var(--danger-color)' }}
-                                onClick={() => {
-                                  if (window.confirm('¿Está seguro de eliminar esta serie? Se eliminarán también todos los movimientos asociados.')) {
-                                    deleteMutation.mutate(s.id);
-                                  }
-                                }}
-                                title="Eliminar Serie"
-                              >
-                                🗑️
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
+                      </div>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
             <tfoot>
@@ -845,7 +647,7 @@ const AddSerieModal = ({ onClose, onSubmit, onPreview, isPreviewLoading, isLoadi
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '400px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <h3 style={{ marginTop: 0, marginBottom: '20px' }}>Nueva Serie de Deuda</h3>
@@ -1005,7 +807,7 @@ const RenovacionModal = ({ serieVieja, allSeries = [], onClose, onPreview, isPre
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '460px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <h3 style={{ marginTop: 0, marginBottom: '6px' }}>Renovar Serie: {serieVieja.name}</h3>
@@ -1075,7 +877,7 @@ const RenovacionModal = ({ serieVieja, allSeries = [], onClose, onPreview, isPre
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
                 <Layers size={16} color="var(--accent-primary, #6366f1)" />
-                <label style={{ margin: 0, fontWeight: 600, fontSize: '13px', color: 'var(--text-color)' }}>
+                <label style={{ margin: 0, fontWeight: 600, fontSize: '13px', color: 'var(--text-primary)' }}>
                   Fusionar con otra(s) serie(s)
                 </label>
               </div>
@@ -1113,7 +915,7 @@ const RenovacionModal = ({ serieVieja, allSeries = [], onClose, onPreview, isPre
                         style={{ width: '15px', height: '15px', cursor: 'pointer' }}
                       />
                       <div style={{ flex: 1, fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ fontWeight: 600, color: 'var(--text-color)' }}>{s.name}</span>
+                        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{s.name}</span>
                         <span style={{ color: 'var(--text-muted)' }}>
                           {(s.tna * 100).toFixed(1)}% | {s.plazo}d
                         </span>
@@ -1168,7 +970,7 @@ const RenovacionResultsModal = ({ data, onClose }) => {
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '800px', maxWidth: '95%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
@@ -1211,130 +1013,39 @@ const RenovacionResultsModal = ({ data, onClose }) => {
 
 // Resumen Modal
 const ResumenModal = ({ serieName, data, onClose }) => {
-  const [filters, setFilters] = useState({});
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
-
-  const handleSort = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
-    setSortConfig({ key, direction });
-  };
-
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.4, marginLeft: '5px' }} title="Haz clic para ordenar">↕</span>;
-    return <span style={{ marginLeft: '5px' }}>{sortConfig.direction === 'asc' ? '↑' : '↓'}</span>;
-  };
-
-  const handleFilterChange = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
-  };
-
-  // Filter data
-  const filteredAndSortedData = useMemo(() => {
-    if (!data) return [];
-    let result = data.filter(row => {
-      return Object.entries(filters).every(([key, filterValue]) => {
-        if (!filterValue) return true;
-        
-        const isMonetaryCol = ["Capital", "Interés", "Total", "Monto", "Int. Dev."].includes(key);
-        
-        if (isMonetaryCol) {
-          if (filterValue.min === undefined && filterValue.max === undefined) return true;
-          let val = row[key];
-          if (typeof val === 'string') val = val.replace(/[^0-9.-]+/g,"");
-          const numVal = Number(val);
-          if (isNaN(numVal)) return false;
-          if (filterValue.min !== undefined && numVal < filterValue.min) return false;
-          if (filterValue.max !== undefined && numVal > filterValue.max) return false;
-          return true;
-        } else {
-          if (!Array.isArray(filterValue) || filterValue.length === 0) return true;
-          const valStr = String(row[key] !== null ? row[key] : '');
-          return filterValue.includes(valStr);
-        }
-      });
+  const resumenColumns = useMemo(() => {
+    if (!data || data.length === 0) return [];
+    return Object.keys(data[0]).map((key) => {
+      if (['Capital', 'Interés', 'Total', 'Monto', 'Int. Dev.'].includes(key)) {
+        return { key, type: 'number', accessor: (row) => row[key] };
+      }
+      if (String(key).toLowerCase().includes('fecha')) {
+        return { key, type: 'date', accessor: (row) => row[key] };
+      }
+      return { key, type: 'list', accessor: (row) => row[key] };
     });
+  }, [data]);
 
-    if (sortConfig.key) {
-      result.sort((a, b) => {
-        let valA = a[sortConfig.key];
-        let valB = b[sortConfig.key];
-        const isMonetaryCol = ["Capital", "Interés", "Total", "Monto", "Int. Dev."].includes(sortConfig.key);
-        const isDateCol = String(sortConfig.key).toLowerCase().includes('fecha');
-
-        if (isMonetaryCol) {
-          if (typeof valA === 'string') valA = Number(valA.replace(/[^0-9.-]+/g,""));
-          if (typeof valB === 'string') valB = Number(valB.replace(/[^0-9.-]+/g,""));
-          valA = isNaN(valA) ? 0 : valA;
-          valB = isNaN(valB) ? 0 : valB;
-        } else if (isDateCol && valA && valB) {
-          const parseDate = (d) => {
-            if (typeof d === 'string' && d.includes('/')) {
-              const parts = d.split('/');
-              return new Date(parts[2], parts[1] - 1, parts[0]).getTime();
-            }
-            return new Date(d).getTime();
-          };
-          valA = parseDate(valA);
-          valB = parseDate(valB);
-        }
-
-        if (typeof valA === 'string') valA = valA.toLowerCase();
-        if (typeof valB === 'string') valB = valB.toLowerCase();
-
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-
-    return result;
-  }, [data, filters, sortConfig]);
-
-  const getAvailableOptions = (key) => {
-    if (!data) return [];
-    
-    const validRows = data.filter(row => {
-      return Object.entries(filters).every(([filterKey, filterValue]) => {
-        if (filterKey === key) return true; // Skip filtering for this column itself
-        if (!filterValue) return true;
-        
-        const isMonetaryCol = ["Capital", "Interés", "Total", "Monto", "Int. Dev."].includes(filterKey);
-        
-        if (isMonetaryCol) {
-          if (filterValue.min === undefined && filterValue.max === undefined) return true;
-          let val = row[filterKey];
-          if (typeof val === 'string') val = val.replace(/[^0-9.-]+/g,"");
-          const numVal = Number(val);
-          if (isNaN(numVal)) return false;
-          if (filterValue.min !== undefined && numVal < filterValue.min) return false;
-          if (filterValue.max !== undefined && numVal > filterValue.max) return false;
-          return true;
-        } else {
-          if (!Array.isArray(filterValue) || filterValue.length === 0) return true;
-          const valStr = String(row[filterKey] !== null ? row[filterKey] : '');
-          return filterValue.includes(valStr);
-        }
-      });
-    });
-
-    const options = new Set(validRows.map(row => String(row[key] !== null ? row[key] : '')));
-    return Array.from(options).sort();
-  };
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    sortedData: filteredAndSortedData,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(data || [], resumenColumns, { treatDashAsEmpty: true });
 
   // Calculate subtotals
   const subtotals = useMemo(() => {
     const totals = {};
     if (filteredAndSortedData.length > 0) {
       Object.keys(filteredAndSortedData[0]).forEach(key => {
-        const isMonetaryCol = ["Capital", "Interés", "Total", "Monto", "Int. Dev."].includes(key);
+        const isMonetaryCol = ['Capital', 'Interés', 'Total', 'Monto', 'Int. Dev.'].includes(key);
         if (isMonetaryCol) {
           totals[key] = filteredAndSortedData.reduce((acc, row) => {
-            let val = row[key];
-            if (typeof val === 'string') {
-              val = val.replace(/[^0-9.-]+/g,"");
-            }
-            return acc + (val && !isNaN(val) ? Number(val) : 0);
+            return acc + (parseNumberValue(row[key]) ?? 0);
           }, 0);
         } else {
           totals[key] = null; // not a subtotal col
@@ -1351,12 +1062,18 @@ const ResumenModal = ({ serieName, data, onClose }) => {
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '1100px', maxWidth: '96%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', paddingRight: '32px' }}>
           <h3 style={{ margin: 0 }}>Resumen de Serie: {serieName}</h3>
-          <ExportExcelButton data={filteredAndSortedData} filename={`Resumen_Serie_${serieName}`} />
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <ClearFiltersButton
+              activeCount={activeFilterCount}
+              onClear={clearAllFilters}
+            />
+            <ExportExcelButton data={data} filteredData={filteredAndSortedData} filename={`Resumen_Serie_${serieName}`} />
+          </div>
         </div>
         
         {data && data.length > 0 ? (
@@ -1365,46 +1082,44 @@ const ResumenModal = ({ serieName, data, onClose }) => {
               <table className="data-table" style={{ width: '100%', minWidth: '1150px' }}>
                 <thead>
                   <tr>
-                    {Object.keys(data[0]).map((key) => {
-                      const isMonetaryCol = ["Capital", "Interés", "Total", "Monto", "Int. Dev."].includes(key);
-                      const isDateCol = String(key).toLowerCase().includes('fecha');
-                      return (
-                        <th key={key} onClick={() => handleSort(key)} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                            <span>{key}</span>
-                            <SortIcon columnKey={key} />
-                          </div>
-                          <div onClick={e => e.stopPropagation()}>
-                            {isMonetaryCol ? (
-                              <ExcelNumberRangeFilter
-                                selectedRange={filters[key]}
-                                onChange={(range) => handleFilterChange(key, range)}
-                              />
-                            ) : isDateCol ? (
-                              <ExcelDateFilter
-                                availableDates={getAvailableOptions(key)}
-                                selectedDates={filters[key] || []}
-                                onChange={(selected) => handleFilterChange(key, selected)}
-                              />
-                            ) : (
-                              <ExcelListFilter
-                                availableOptions={getAvailableOptions(key)}
-                                selectedOptions={filters[key] || []}
-                                onChange={(selected) => handleFilterChange(key, selected)}
-                                title={`Filtrar ${key}`}
-                              />
-                            )}
-                          </div>
-                        </th>
-                      );
-                    })}
+                    {resumenColumns.map((col) => (
+                      <th key={col.key} onClick={() => toggleSort(col.key)} style={{ cursor: 'pointer', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                          <span>{col.key}</span>
+                          <SortIcon columnKey={col.key} sortConfig={sortConfig} />
+                        </div>
+                        <div onClick={e => e.stopPropagation()}>
+                          {col.type === 'number' ? (
+                            <ExcelNumberRangeFilter
+                              selectedRange={filters[col.key]}
+                              onChange={(range) => setFilter(col.key, range)}
+                              title={`Filtrar ${col.key}`}
+                            />
+                          ) : col.type === 'date' ? (
+                            <ExcelDateFilter
+                              availableDates={availableOptions[col.key] || []}
+                              selectedDates={filters[col.key] || []}
+                              onChange={(selected) => setFilter(col.key, selected)}
+                              title={`Filtrar ${col.key}`}
+                            />
+                          ) : (
+                            <ExcelListFilter
+                              availableOptions={availableOptions[col.key] || []}
+                              selectedOptions={filters[col.key] || []}
+                              onChange={(selected) => setFilter(col.key, selected)}
+                              title={`Filtrar ${col.key}`}
+                            />
+                          )}
+                        </div>
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {filteredAndSortedData.map((row, index) => (
                     <tr key={index}>
                       {Object.entries(row).map(([key, val], idx) => {
-                        const isMonetaryCol = ["Capital", "Interés", "Total", "Monto", "Int. Dev."].includes(key);
+                        const isMonetaryCol = ['Capital', 'Interés', 'Total', 'Monto', 'Int. Dev.'].includes(key);
                         const formattedVal = (isMonetaryCol && !isNaN(val) && val !== "" && val !== null)
                           ? (Math.abs(Number(val)) < 0.005 ? '$ 0,00' : new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(val))
                           : String(val !== null ? val : '');
@@ -1523,7 +1238,7 @@ const EditSerieModal = ({ initialData, onClose, onSubmit, isLoading, comisionesD
       display: 'flex', justifyContent: 'center', alignItems: 'center'
     }}>
       <div className="glass-panel" style={{ width: '500px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', padding: '24px', position: 'relative' }}>
-        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-color)' }}>
+        <button onClick={onClose} style={{ position: 'absolute', top: '16px', right: '16px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-primary)' }}>
           <X size={20} />
         </button>
         <h3 style={{ marginTop: 0, marginBottom: '20px' }}>Editar Serie</h3>
@@ -1610,7 +1325,7 @@ const EditSerieModal = ({ initialData, onClose, onSubmit, isLoading, comisionesD
                         type="button"
                         onClick={() => handleRemoveComision(cs)}
                         disabled={comisionLoading}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger-color)', padding: '2px' }}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--error)', padding: '2px' }}
                         title="Quitar comisión"
                       >
                         <MinusCircle size={16} />
@@ -1626,7 +1341,7 @@ const EditSerieModal = ({ initialData, onClose, onSubmit, isLoading, comisionesD
                   <select
                     value={selectedNewComision}
                     onChange={e => setSelectedNewComision(e.target.value)}
-                    style={{ flex: 1, padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-color)', backgroundColor: 'var(--input-bg)', color: 'var(--text-color)' }}
+                    style={{ flex: 1, padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-color)', backgroundColor: 'var(--surface-color)', color: 'var(--text-primary)' }}
                   >
                     <option value="">Agregar comisión...</option>
                     {availableComisiones.map(c => (

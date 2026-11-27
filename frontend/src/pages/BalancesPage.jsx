@@ -1,10 +1,12 @@
 import React, { useState, useMemo } from 'react';
-import { FilterX } from 'lucide-react';
 import axiosClient, { downloadFile } from '../api/axiosClient';
 import ExportExcelButton from '../components/ExportExcelButton';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import { getLocalDateISO } from '../utils/dates';
 
 const formatCurrency = (num) => {
@@ -17,9 +19,6 @@ const BalancesPage = () => {
   const [activeGroups, setActiveGroups] = useState([]);
   const [reportDate, setReportDate] = useState(null);
   const [hasSearched, setHasSearched] = useState(false);
-
-  const [tableFilters, setTableFilters] = useState({});
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
 
   const [filters, setFilters] = useState({
     fecha: getLocalDateISO(),
@@ -64,6 +63,74 @@ const BalancesPage = () => {
     return params;
   };
 
+  const isGrouping = activeGroups.length > 0;
+
+  const columns = useMemo(() => {
+    const groupTypeMap = {
+      'ID Credito': 'list',
+      'CUIL Cliente': 'text',
+      'ID Cartera': 'list',
+      'Proveedor': 'list',
+      'Originador': 'list',
+      'Fecha Vencimiento': 'date',
+      'Dueño': 'list',
+      'recurso': 'list',
+      'iva_operado': 'list',
+    };
+
+    const baseCols = isGrouping
+      ? activeGroups.map((g) => {
+          const type = groupTypeMap[g.id] || 'text';
+          if (g.id === 'recurso' || g.id === 'iva_operado') {
+            return {
+              key: g.id,
+              label: g.label,
+              type,
+              accessor: (row) =>
+                row[g.id] === true ? 'Sí' : row[g.id] === false ? 'No' : (row[g.id] ?? null),
+            };
+          }
+          return { key: g.id, label: g.label, type };
+        })
+      : [
+          { key: 'ID Credito', label: 'ID Crédito', type: 'list' },
+          { key: 'Proveedor', label: 'Proveedor', type: 'list' },
+          { key: 'Originador', label: 'Originador', type: 'list' },
+          { key: 'CUIL Cliente', label: 'Cliente CUIL', type: 'text' },
+          { key: 'ID Cartera', label: 'Cartera', type: 'list' },
+          { key: 'Nro. Cuota', label: 'Nro. Cuota', type: 'number' },
+          { key: 'Fecha Vencimiento', label: 'Fecha Vencimiento', type: 'date' },
+        ];
+
+    return baseCols.concat([
+      { key: 'Capital', label: 'Capital', type: 'number' },
+      { key: 'Interés', label: 'Interés', type: 'number' },
+      { key: 'IVA', label: 'IVA', type: 'number' },
+      {
+        key: 'Total',
+        label: 'Total Saldo',
+        type: 'number',
+        accessor: (row) => row.Total ?? row.total,
+      },
+    ]);
+  }, [isGrouping, activeGroups]);
+
+  const {
+    filters: tableFilters,
+    setFilter: setTableFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData,
+    sortConfig,
+    setSortConfig,
+    toggleSort,
+  } = useTableFilters(results, columns, {
+    sortCycle: 'tri-state',
+    treatDashAsEmpty: true,
+  });
+
   const handleConsultar = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -86,8 +153,8 @@ const BalancesPage = () => {
       const newActiveGroups = selectedGroupings.map(k => groupMapper[k]);
       setActiveGroups(newActiveGroups);
       setResults(res.data);
-      setTableFilters({});
-      setSortConfig({ key: null, direction: 'asc' });
+      clearAllFilters();
+      setSortConfig({ key: null, direction: null });
       setReportDate(filters.fecha ? new Date(filters.fecha + 'T00:00:00') : new Date());
       setHasSearched(true);
     } catch (error) {
@@ -106,125 +173,14 @@ const BalancesPage = () => {
     }
   };
 
-  const isGrouping = activeGroups.length > 0;
-  
-  let columns;
-  if (isGrouping) {
-    columns = activeGroups.map(g => ({ label: g.label, key: g.id })).concat([
-      { label: "Capital", key: "Capital" },
-      { label: "Interés", key: "Interés" },
-      { label: "IVA", key: "IVA" },
-      { label: "Total Saldo", key: "Total" }
-    ]);
-  } else {
-    columns = [
-      { label: "ID Crédito", key: "ID Credito" },
-      { label: "Proveedor", key: "Proveedor" },
-      { label: "Originador", key: "Originador" },
-      { label: "Cliente CUIL", key: "CUIL Cliente" },
-      { label: "Cartera", key: "ID Cartera" },
-      { label: "Nro. Cuota", key: "Nro. Cuota" },
-      { label: "Fecha Vencimiento", key: "Fecha Vencimiento" },
-      { label: "Capital", key: "Capital" },
-      { label: "Interés", key: "Interés" },
-      { label: "IVA", key: "IVA" },
-      { label: "Total Saldo", key: "Total" }
-    ];
-  }
-
-  const filteredAndSortedResults = useMemo(() => {
-    let res = [...results];
-
-    // Aplicar filtros
-    Object.keys(tableFilters).forEach(key => {
-      const filterVal = tableFilters[key];
-      if (!filterVal || (Array.isArray(filterVal) && filterVal.length === 0)) return;
-      if (typeof filterVal === 'object' && !Array.isArray(filterVal)) {
-        if (filterVal.min === undefined && filterVal.max === undefined) return;
-      }
-      
-      res = res.filter(row => {
-        let rowVal = row[key];
-        if (key === "Total") rowVal = row.Total || row.total; // Support fallback for Total
-        
-        if (Array.isArray(filterVal)) {
-          return filterVal.includes(rowVal);
-        } else if (typeof filterVal === 'object' && filterVal !== null) {
-          // Es un rango numérico
-          const numVal = Number(rowVal);
-          if (isNaN(numVal)) return false;
-          if (filterVal.min !== undefined && numVal < filterVal.min) return false;
-          if (filterVal.max !== undefined && numVal > filterVal.max) return false;
-          return true;
-        } else {
-          if (rowVal === null || rowVal === undefined) return false;
-          return String(rowVal).toLowerCase().includes(String(filterVal).toLowerCase());
-        }
-      });
-    });
-
-    // Aplicar ordenamiento
-    if (sortConfig.key) {
-      res.sort((a, b) => {
-        let valA = a[sortConfig.key];
-        let valB = b[sortConfig.key];
-        if (sortConfig.key === "Total") {
-          valA = a.Total || a.total;
-          valB = b.Total || b.total;
-        }
-        
-        if (valA === null || valA === undefined) valA = '';
-        if (valB === null || valB === undefined) valB = '';
-        
-        if (typeof valA === 'string' && typeof valB === 'string') {
-          valA = valA.toLowerCase();
-          valB = valB.toLowerCase();
-        }
-        
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
-      });
-    }
-
-    return res;
-  }, [results, tableFilters, sortConfig]);
-
   const totals = useMemo(() => {
-    return filteredAndSortedResults.reduce((acc, curr) => ({
+    return sortedData.reduce((acc, curr) => ({
       capital: acc.capital + (curr.Capital || 0),
       interes: acc.interes + (curr['Interés'] || 0),
       iva: acc.iva + (curr.IVA || 0),
-      total: acc.total + (curr.Total || curr.total || 0)
+      total: acc.total + (curr.Total ?? curr.total ?? 0)
     }), { capital: 0, interes: 0, iva: 0, total: 0 });
-  }, [filteredAndSortedResults]);
-
-  const availableFechas = useMemo(() => {
-    const dates = new Set();
-    results.forEach(r => {
-      if (r['Fecha Vencimiento']) dates.add(r['Fecha Vencimiento']);
-    });
-    return Array.from(dates).sort();
-  }, [results]);
-
-  const availableCreditIds = useMemo(() => {
-    const ids = new Set();
-    results.forEach(r => {
-      if (r['ID Credito']) ids.add(String(r['ID Credito']));
-    });
-    return Array.from(ids).sort((a,b)=>Number(a)-Number(b));
-  }, [results]);
-
-  const handleSort = (key) => {
-    let direction = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') direction = 'desc';
-    setSortConfig({ key, direction });
-  };
-
-  const SortIcon = ({ columnKey }) => {
-    if (sortConfig.key !== columnKey) return <span style={{ opacity: 0.3, marginLeft: '5px' }}>↕</span>;
-    return <span style={{ marginLeft: '5px' }}>{sortConfig.direction === 'asc' ? '↑' : '↓'}</span>;
-  };
+  }, [sortedData]);
 
   return (
     <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>
@@ -265,7 +221,7 @@ const BalancesPage = () => {
                 {selectedGroupings.map((key, index) => (
                   <React.Fragment key={`pill-${key}`}>
                     <div style={{ 
-                      background: 'var(--primary)', 
+                      background: 'var(--accent-primary)', 
                       color: 'white', 
                       padding: '4px 12px', 
                       borderRadius: '16px',
@@ -310,73 +266,57 @@ const BalancesPage = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
             <h3 style={{ margin: 0, fontFamily: 'var(--font-heading)' }}>Resultados del Reporte</h3>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button 
-                className="btn-secondary" 
-                onClick={() => setTableFilters({})}
-                title="Limpiar todos los filtros de la tabla"
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', height: '100%', padding: '0 12px' }}
-              >
-                <FilterX size={16} /> Limpiar Filtros
-              </button>
-              <ExportExcelButton data={results} filteredData={filteredAndSortedResults} filename="balances_export" />
+              <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} style={{ height: '100%', padding: '0 12px' }} />
+              <ExportExcelButton data={results} filteredData={sortedData} filename="balances_export" />
             </div>
           </div>
           <div className="table-responsive" style={{ maxHeight: '500px', overflowY: 'auto' }}>
             <table className="data-table">
               <thead>
                 <tr>
-                  {columns.map((col, i) => {
-                    const isCurrency = ["Capital", "Interés", "IVA", "Total", "Total Saldo"].includes(col.label);
-                    
-                    return (
-                      <th key={i} onClick={() => handleSort(col.key)} style={{ cursor: 'pointer' }}>
-                        {col.label} <SortIcon columnKey={col.key} />
-                        {col.key === 'Fecha Vencimiento' ? (
-                          <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                            <ExcelDateFilter 
-                              availableDates={availableFechas}
-                              selectedDates={tableFilters[col.key] || []}
-                              onChange={dates => setTableFilters({ ...tableFilters, [col.key]: dates })}
-                            />
-                          </div>
-                        ) : col.key === 'ID Credito' ? (
-                          <div style={{ marginTop: '5px' }} onClick={e => e.stopPropagation()}>
-                            <ExcelListFilter 
-                              availableOptions={availableCreditIds}
-                              selectedOptions={tableFilters[col.key] || []}
-                              onChange={ids => setTableFilters({ ...tableFilters, [col.key]: ids })}
-                              title="Filtrar IDs..."
-                            />
-                          </div>
-                        ) : isCurrency ? (
-                          <div onClick={e => e.stopPropagation()}>
-                            <ExcelNumberRangeFilter
-                              selectedRange={tableFilters[col.key] || {}}
-                              onChange={range => setTableFilters({ ...tableFilters, [col.key]: range })}
-                            />
-                          </div>
+                  {columns.map((col) => (
+                    <th key={col.key} onClick={() => toggleSort(col.key)} style={{ cursor: 'pointer', verticalAlign: 'top' }}>
+                      {col.label} <SortIcon columnKey={col.key} sortConfig={sortConfig} />
+                      <div onClick={e => e.stopPropagation()}>
+                        {col.type === 'date' ? (
+                          <ExcelDateFilter 
+                            availableDates={availableOptions[col.key] || []}
+                            selectedDates={tableFilters[col.key] || []}
+                            onChange={dates => setTableFilter(col.key, dates)}
+                          />
+                        ) : col.type === 'list' ? (
+                          <ExcelListFilter 
+                            availableOptions={availableOptions[col.key] || []}
+                            selectedOptions={tableFilters[col.key] || []}
+                            onChange={vals => setTableFilter(col.key, vals)}
+                            title="Filtrar..."
+                          />
+                        ) : col.type === 'number' ? (
+                          <ExcelNumberRangeFilter
+                            selectedRange={tableFilters[col.key] || {}}
+                            onChange={range => setTableFilter(col.key, range)}
+                          />
                         ) : (
-                          <input 
-                            type="text" 
-                            placeholder={`Filtrar...`} 
-                            value={tableFilters[col.key] || ''} 
-                            onChange={e => setTableFilters({ ...tableFilters, [col.key]: e.target.value })} 
-                            onClick={e => e.stopPropagation()} 
-                            style={{ width: '100%', marginTop: '5px', padding: '4px', fontSize: '12px' }} 
+                          <ExcelTextFilter
+                            value={tableFilters[col.key] || ''}
+                            onChange={val => setTableFilter(col.key, val)}
+                            placeholder="Filtrar..."
+                            title={`Filtrar ${col.label}...`}
+                            hasEmpty={Boolean(hasEmptyOptions[col.key])}
                           />
                         )}
-                      </th>
-                    );
-                  })}
+                      </div>
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {filteredAndSortedResults.length === 0 ? (
+                {sortedData.length === 0 ? (
                   <tr>
                     <td colSpan={columns.length} className="text-center empty-state">No se encontraron saldos que coincidan con los filtros.</td>
                   </tr>
                 ) : (
-                  filteredAndSortedResults.map((row, i) => {
+                  sortedData.map((row, i) => {
                     let colorTotal = "var(--accent-secondary)";
                     if (row['Fecha Vencimiento']) {
                       const vto = new Date(row['Fecha Vencimiento'] + 'T00:00:00');
@@ -389,12 +329,20 @@ const BalancesPage = () => {
                       return (
                         <tr key={i}>
                           {activeGroups.map((g, gi) => (
-                            <td key={gi}>{(row[g.id] !== undefined && row[g.id] !== null) ? row[g.id] : '-'}</td>
+                            <td key={gi}>
+                              {row[g.id] === true
+                                ? 'Sí'
+                                : row[g.id] === false
+                                ? 'No'
+                                : (row[g.id] !== undefined && row[g.id] !== null)
+                                ? row[g.id]
+                                : '-'}
+                            </td>
                           ))}
                           <td>{formatCurrency(row.Capital || 0)}</td>
                           <td>{formatCurrency(row['Interés'] || 0)}</td>
                           <td>{formatCurrency(row.IVA || 0)}</td>
-                          <td style={{ fontWeight: 600, color: colorTotal }}>{formatCurrency(row.Total || 0)}</td>
+                          <td style={{ fontWeight: 600, color: colorTotal }}>{formatCurrency(row.Total ?? row.total ?? 0)}</td>
                         </tr>
                       );
                     } else {
@@ -410,14 +358,14 @@ const BalancesPage = () => {
                           <td>{formatCurrency(row.Capital || 0)}</td>
                           <td>{formatCurrency(row['Interés'] || 0)}</td>
                           <td>{formatCurrency(row.IVA || 0)}</td>
-                          <td style={{ fontWeight: 600, color: colorTotal }}>{formatCurrency(row.Total || row.total || 0)}</td>
+                          <td style={{ fontWeight: 600, color: colorTotal }}>{formatCurrency(row.Total ?? row.total ?? 0)}</td>
                         </tr>
                       );
                     }
                   })
                 )}
               </tbody>
-              {filteredAndSortedResults.length > 0 && (
+              {sortedData.length > 0 && (
                 <tfoot>
                   <tr>
                     <td colSpan={columns.length - 4} style={{ textAlign: 'right' }}>TOTALES VISIBLES:</td>

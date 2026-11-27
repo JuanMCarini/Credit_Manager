@@ -1,22 +1,37 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import axiosClient from '../api/axiosClient';
-import { CheckCircle, Edit, Trash2, XCircle, Eye } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import useAppStore from '../store/useAppStore';
 import CarteraPreviewModal from '../components/CarteraPreviewModal';
 import CarteraContratoModal from '../components/CarteraContratoModal';
 import ExcelDateFilter from '../components/ExcelDateFilter';
+import ExcelListFilter from '../components/ExcelListFilter';
+import ExcelTextFilter from '../components/ExcelTextFilter';
+import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
+import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useTableFilters } from '../hooks/useTableFilters';
 import ExportExcelButton from '../components/ExportExcelButton';
 import * as XLSX from 'xlsx';
 import { getLocalDateISO } from '../utils/dates';
 import { CARTERAS_EXPORT_COLUMNS, formatExcelValue } from '../utils/carteraExcelColumns';
 
+const OPERACIONES_FILTER_COLUMNS = [
+  { key: 'id', type: 'number' },
+  { key: 'nombre', type: 'text' },
+  { key: 'tipo_operacion', type: 'list' },
+  { key: 'estado', type: 'list' },
+  { key: 'socio', type: 'list', treatDashAsEmpty: true },
+  { key: 'fecha_compra', type: 'date' },
+  {
+    key: 'tna_descuento',
+    type: 'number',
+    accessor: (row) => (row.tna_descuento != null ? Number((Number(row.tna_descuento) * 100).toFixed(2)) : null),
+  },
+  { key: 'recurso', type: 'list', accessor: (row) => (row.recurso ? 'Sí' : 'No') },
+  { key: 'iva', type: 'list', accessor: (row) => (row.iva ? 'Sí' : 'No') },
+];
+
 const PortfolioOperationsPage = () => {
-  const navigate = useNavigate();
-  const { setEditingCompra } = useAppStore();
   const [carteras, setCarteras] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [filterFecha, setFilterFecha] = useState([]);
   
   // State for Contratos Firmados Modal
   const [viewContratoCartera, setViewContratoCartera] = useState(null);
@@ -41,13 +56,17 @@ const PortfolioOperationsPage = () => {
     }
   };
 
-  const AVAILABLE_FECHAS = useMemo(() => [...new Set(carteras.map(c => c.fecha_compra).filter(Boolean))], [carteras]);
-
-  const filteredCarteras = useMemo(() => {
-    let result = [...carteras];
-    if (filterFecha && filterFecha.length > 0) result = result.filter(c => filterFecha.includes(c.fecha_compra));
-    return result;
-  }, [carteras, filterFecha]);
+  const {
+    filters,
+    setFilter,
+    clearAllFilters,
+    activeFilterCount,
+    availableOptions,
+    hasEmptyOptions,
+    sortedData,
+    sortConfig,
+    toggleSort,
+  } = useTableFilters(carteras, OPERACIONES_FILTER_COLUMNS, { treatDashAsEmpty: true });
 
   useEffect(() => {
     fetchCarteras();
@@ -343,13 +362,14 @@ const PortfolioOperationsPage = () => {
           <h2>Operaciones de Cartera</h2>
           <p>Administración y registro de compras, ventas y recompras de cartera de créditos.</p>
         </div>
-        <div style={{ display: 'flex', gap: '12px', marginBottom: '8px' }}>
+        <div style={{ display: 'flex', gap: '12px', marginBottom: '8px', alignItems: 'center' }}>
           <button className="btn-secondary" onClick={fetchCarteras} disabled={loading} style={{ height: 'fit-content', width: 'fit-content', paddingLeft: '24px', paddingRight: '24px' }}>
             {loading ? 'Actualizando...' : 'Actualizar Datos'}
           </button>
+          <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} />
           <ExportExcelButton 
             data={carteras} 
-            filteredData={filteredCarteras} 
+            filteredData={sortedData} 
             filename="operaciones_cartera_export" 
             columns={CARTERAS_EXPORT_COLUMNS}
           />
@@ -360,30 +380,110 @@ const PortfolioOperationsPage = () => {
         <table className="data-table">
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Nombre</th>
-              <th>Tipo Operación</th>
-              <th>Estado</th>
-              <th>Socio Comercial</th>
-              <th>
-                Fecha <br/>
-                <ExcelDateFilter 
-                  availableDates={AVAILABLE_FECHAS}
-                  selectedDates={filterFecha}
-                  onChange={setFilterFecha}
-                />
+              <th style={{ minWidth: '90px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('id')}>
+                ID <SortIcon columnKey="id" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelNumberRangeFilter
+                    selectedRange={filters.id || {}}
+                    onChange={(val) => setFilter('id', val)}
+                    title="Filtrar ID..."
+                  />
+                </div>
               </th>
-              <th>TNA</th>
-              <th>Recurso</th>
-              <th>IVA</th>
-              <th>Acciones</th>
+              <th style={{ minWidth: '160px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('nombre')}>
+                Nombre <SortIcon columnKey="nombre" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelTextFilter
+                    value={filters.nombre || ''}
+                    onChange={(val) => setFilter('nombre', val)}
+                    hasEmpty={hasEmptyOptions.nombre}
+                    title="Filtrar Nombre..."
+                  />
+                </div>
+              </th>
+              <th style={{ minWidth: '130px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('tipo_operacion')}>
+                Tipo Operación <SortIcon columnKey="tipo_operacion" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelListFilter
+                    availableOptions={availableOptions.tipo_operacion || []}
+                    selectedOptions={filters.tipo_operacion || []}
+                    onChange={(val) => setFilter('tipo_operacion', val)}
+                    title="Filtrar Tipo..."
+                  />
+                </div>
+              </th>
+              <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('estado')}>
+                Estado <SortIcon columnKey="estado" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelListFilter
+                    availableOptions={availableOptions.estado || []}
+                    selectedOptions={filters.estado || []}
+                    onChange={(val) => setFilter('estado', val)}
+                    title="Filtrar Estado..."
+                  />
+                </div>
+              </th>
+              <th style={{ minWidth: '150px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('socio')}>
+                Socio Comercial <SortIcon columnKey="socio" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelListFilter
+                    availableOptions={availableOptions.socio || []}
+                    selectedOptions={filters.socio || []}
+                    onChange={(val) => setFilter('socio', val)}
+                    title="Filtrar Socio..."
+                  />
+                </div>
+              </th>
+              <th style={{ minWidth: '120px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('fecha_compra')}>
+                Fecha <SortIcon columnKey="fecha_compra" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelDateFilter 
+                    availableDates={availableOptions.fecha_compra || []}
+                    selectedDates={filters.fecha_compra || []}
+                    onChange={(val) => setFilter('fecha_compra', val)}
+                  />
+                </div>
+              </th>
+              <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('tna_descuento')}>
+                TNA <SortIcon columnKey="tna_descuento" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelNumberRangeFilter
+                    selectedRange={filters.tna_descuento || {}}
+                    onChange={(val) => setFilter('tna_descuento', val)}
+                    title="Filtrar TNA (%)..."
+                  />
+                </div>
+              </th>
+              <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('recurso')}>
+                Recurso <SortIcon columnKey="recurso" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelListFilter
+                    availableOptions={availableOptions.recurso || []}
+                    selectedOptions={filters.recurso || []}
+                    onChange={(val) => setFilter('recurso', val)}
+                    title="Filtrar Recurso..."
+                  />
+                </div>
+              </th>
+              <th style={{ minWidth: '100px', cursor: 'pointer', verticalAlign: 'top' }} onClick={() => toggleSort('iva')}>
+                IVA <SortIcon columnKey="iva" sortConfig={sortConfig} />
+                <div onClick={(e) => e.stopPropagation()}>
+                  <ExcelListFilter
+                    availableOptions={availableOptions.iva || []}
+                    selectedOptions={filters.iva || []}
+                    onChange={(val) => setFilter('iva', val)}
+                    title="Filtrar IVA..."
+                  />
+                </div>
+              </th>
+              <th style={{ verticalAlign: 'top' }}>Acciones</th>
             </tr>
           </thead>
           <tbody>
-            {filteredCarteras.length === 0 ? (
+            {sortedData.length === 0 ? (
               <tr><td colSpan="10" className="text-center empty-state">{loading ? "Cargando..." : "No hay operaciones de cartera."}</td></tr>
             ) : (
-              filteredCarteras.map(c => (
+              sortedData.map(c => (
                 <tr key={c.id}>
                   <td>{c.id}</td>
                   <td>{c.nombre}</td>
@@ -507,7 +607,7 @@ const PortfolioOperationsPage = () => {
                       {c.estado === 'PENDIENTE' && (
                         <button 
                           className="btn-secondary" 
-                          style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px', color: 'var(--danger-color)' }} 
+                          style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px', color: 'var(--error)' }} 
                           onClick={() => handleDelete(c.id)} 
                           title="Eliminar" 
                           disabled={loadingActions[`delete-${c.id}`]}
