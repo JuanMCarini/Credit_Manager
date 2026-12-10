@@ -65,10 +65,7 @@ const MovimientoModal = ({ isOpen, onClose, onSaved, movimiento = null, cuentaId
           descripcion: movimiento.descripcion || '',
           info_adicional: movimiento.info_adicional || ''
         });
-        const isUnclassified = !movimiento.concepto
-          || ['INGRESO_NO_CLASIFICADO', 'EGRESO_NO_CLASIFICADO'].includes(movimiento.concepto.rol_sistema)
-          || (movimiento.concepto.name || '').toUpperCase().includes('NO CLASIFICADO');
-        setGuardarRelacion(isUnclassified);
+        setGuardarRelacion(false);
         setDetalleForaneo((movimiento.descripcion || '').split(' - Ref: ')[0].trim());
       } else {
         setFormData({

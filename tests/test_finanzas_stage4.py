@@ -627,6 +627,27 @@ def test_import_extract_via_tabla_relaciones_y_clasificacion(db_session, monkeyp
     assert mov_202.concepto_id == conc_imp_debito.id
     assert mov_203.concepto.name == "EGRESO NO CLASIFICADO"
 
+    # Clasificación masiva sin especificar guardar_relacion -> por defecto es False y NO crea relación
+    update_movimiento_bulk(
+        MovimientoBulkConceptoUpdate(
+            movimiento_ids=[mov_203.id],
+            concepto_id=conc_gastos_bco.id,
+        ),
+        db=db_session,
+    )
+    db_session.refresh(mov_203)
+    assert mov_203.concepto_id == conc_gastos_bco.id
+    rel_no_guardada = (
+        db_session.query(Relacion)
+        .filter_by(
+            socio_id=banco_bica.socio_id,
+            tabla="conceptos",
+            id_foraneo="Débito Nuevo Desconocido",
+        )
+        .first()
+    )
+    assert rel_no_guardada is None
+
     # 4. Verificar también Santander (limpieza de Ref) y Pampa usando tabla relaciones
     banco_santander = db_session.query(Banco).filter_by(nombre_banco="Banco Santander").first()
     cuenta_sant = Cuenta(

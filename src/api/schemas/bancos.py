@@ -137,7 +137,7 @@ class MovimientoUpdate(BaseModel):
 class MovimientoBulkConceptoUpdate(BaseModel):
     movimiento_ids: List[int]
     concepto_id: int
-    guardar_relacion: bool = True
+    guardar_relacion: bool = False
 
 class MovimientoResponse(MovimientoBase):
     id: int

@@ -45,7 +45,7 @@ const BancosTab = () => {
   const [selectedMovimientoIds, setSelectedMovimientoIds] = useState([]);
   const [conceptosOptions, setConceptosOptions] = useState([]);
   const [bulkConceptoId, setBulkConceptoId] = useState('');
-  const [bulkGuardarRelacion, setBulkGuardarRelacion] = useState(true);
+  const [bulkGuardarRelacion, setBulkGuardarRelacion] = useState(false);
   const [bulkUpdating, setBulkUpdating] = useState(false);
 
   const setColumnFilter = useCallback((key, value) => {
@@ -93,6 +93,12 @@ const BancosTab = () => {
   useEffect(() => {
     setSelectedMovimientoIds([]);
   }, [selectedCuentaId]);
+
+  useEffect(() => {
+    if (selectedMovimientoIds.length === 0) {
+      setBulkGuardarRelacion(false);
+    }
+  }, [selectedMovimientoIds.length]);
 
   const fetchCuentas = useCallback(async () => {
     try {
@@ -236,6 +242,7 @@ const BancosTab = () => {
       });
       setSelectedMovimientoIds([]);
       setBulkConceptoId('');
+      setBulkGuardarRelacion(false);
       fetchKpis();
       queryClient.invalidateQueries({ queryKey: ['movimientos'] });
       if (useAppStore.getState().fetchAuxiliares) {
@@ -496,7 +503,10 @@ const BancosTab = () => {
             <button
               className="btn btn-outline"
               style={{ padding: '6px 12px', fontSize: '13px', width: 'auto' }}
-              onClick={() => setSelectedMovimientoIds([])}
+              onClick={() => {
+                setSelectedMovimientoIds([]);
+                setBulkGuardarRelacion(false);
+              }}
             >
               Cancelar
             </button>
