@@ -6,6 +6,8 @@ import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import ExportExcelButton from '../components/ExportExcelButton';
+import { CUENTAS_COMITENTES_EXPORT_COLUMNS } from '../utils/inversoresExcelColumns';
 import { useAuthStore } from '../store/useAuthStore';
 
 const CuentasComitentesPage = () => {
@@ -132,6 +134,12 @@ const CuentasComitentesPage = () => {
           <ClearFiltersButton
             activeCount={activeFilterCount}
             onClear={clearAllFilters}
+          />
+          <ExportExcelButton
+            data={cuentas}
+            filteredData={filteredAndSortedCuentas}
+            filename="cuentas_comitentes_export"
+            columns={CUENTAS_COMITENTES_EXPORT_COLUMNS}
           />
           {!isAuditor && (
             <button className="btn-primary" onClick={() => setShowAddModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

@@ -7,22 +7,12 @@ import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import ExportExcelButton from '../components/ExportExcelButton';
+import { MOVIMIENTOS_DEUDA_EXPORT_COLUMNS, getMontoMultiplier } from '../utils/inversoresExcelColumns';
 import { normalizeDateToISO } from '../utils/tableFilterUtils';
 import CurrencyInput from '../components/CurrencyInput';
 import { useAuthStore } from '../store/useAuthStore';
 import { getLocalDateISO, parseLocalDate } from '../utils/dates';
-
-const getMontoMultiplier = (tipo) => {
-  switch (tipo) {
-    case 'Suscripción': return 1;
-    case 'Renovación suscripción': return 1;
-    case 'Rescate': return -1;
-    case 'Renovación rescate': return -1;
-    case 'Vencimiento': return -1;
-    case 'Retiro de intereses': return -1;
-    default: return 1;
-  }
-};
 
 const MovimientosDeudaPage = () => {
   const queryClient = useQueryClient();
@@ -177,6 +167,12 @@ const MovimientosDeudaPage = () => {
           <ClearFiltersButton
             activeCount={activeFilterCount}
             onClear={clearAllFilters}
+          />
+          <ExportExcelButton
+            data={movimientos}
+            filteredData={filteredMovimientos}
+            filename="movimientos_deuda_export"
+            columns={MOVIMIENTOS_DEUDA_EXPORT_COLUMNS}
           />
           {!isAuditor && (
             <button className="btn-primary" onClick={() => setShowAddModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axiosClient from '../api/axiosClient';
 import { Plus, X, PlusCircle, MinusCircle, Layers } from 'lucide-react';
 import ExportExcelButton from '../components/ExportExcelButton';
+import { SERIES_DEUDA_EXPORT_COLUMNS } from '../utils/inversoresExcelColumns';
 import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
@@ -353,6 +354,12 @@ const SeriesPage = () => {
           <ClearFiltersButton
             activeCount={activeFilterCount}
             onClear={clearAllFilters}
+          />
+          <ExportExcelButton
+            data={computedSeries}
+            filteredData={filteredAndSortedSeries}
+            filename={`series_deuda_${fechaCorte}`}
+            columns={SERIES_DEUDA_EXPORT_COLUMNS}
           />
           {!isAuditor && (
             <button

@@ -6,6 +6,8 @@ import { useTableFilters } from '../hooks/useTableFilters';
 import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelTextFilter from '../components/ExcelTextFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import ExportExcelButton from '../components/ExportExcelButton';
+import { INVERSORES_EXPORT_COLUMNS } from '../utils/inversoresExcelColumns';
 import { useAuthStore } from '../store/useAuthStore';
 
 const InversoresPage = () => {
@@ -112,6 +114,12 @@ const InversoresPage = () => {
           <ClearFiltersButton
             activeCount={activeFilterCount}
             onClear={clearAllFilters}
+          />
+          <ExportExcelButton
+            data={inversores}
+            filteredData={filteredInversores}
+            filename="inversores_export"
+            columns={INVERSORES_EXPORT_COLUMNS}
           />
           {!isAuditor && (
             <button className="btn-primary" onClick={() => setShowAddModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
