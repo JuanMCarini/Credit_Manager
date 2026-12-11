@@ -125,23 +125,27 @@ const isPlainNumericString = (val) =>
   typeof val === 'number' ||
   (typeof val === 'string' && /^[+-]?\d+(?:\.\d+)?$/.test(val.trim()));
 
-const sortListOptions = (values) => {
+const sortListOptions = (values, optionComparator) => {
   const arr = [...values];
   const hasEmpty = arr.includes(EMPTY_FILTER_VALUE);
   const nonEmpty = arr.filter((v) => v !== EMPTY_FILTER_VALUE);
 
-  const allNumeric =
-    nonEmpty.length > 0 && nonEmpty.every((v) => isPlainNumericString(v));
+  if (typeof optionComparator === 'function') {
+    nonEmpty.sort(optionComparator);
+  } else {
+    const allNumeric =
+      nonEmpty.length > 0 && nonEmpty.every((v) => isPlainNumericString(v));
 
-  nonEmpty.sort((a, b) => {
-    if (allNumeric) {
-      return Number(a) - Number(b);
-    }
-    return String(a).localeCompare(String(b), 'es', {
-      numeric: true,
-      sensitivity: 'base',
+    nonEmpty.sort((a, b) => {
+      if (allNumeric) {
+        return Number(a) - Number(b);
+      }
+      return String(a).localeCompare(String(b), 'es', {
+        numeric: true,
+        sensitivity: 'base',
+      });
     });
-  });
+  }
 
   return hasEmpty ? [EMPTY_FILTER_VALUE, ...nonEmpty] : nonEmpty;
 };
@@ -252,7 +256,7 @@ export function useTableFilters(data = [], columns = [], options = {}) {
             opts.add(norm);
           }
         }
-        avail[col.key] = sortListOptions(opts);
+        avail[col.key] = sortListOptions(opts, col.optionComparator);
       } else if (col.type === 'date') {
         const opts = new Set();
         for (const row of rowsExcludingSelf) {

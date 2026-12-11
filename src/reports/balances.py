@@ -14,6 +14,17 @@ from src.config import get_company_data
 from src.database import engine
 
 
+TRAMO_MORA_ORDER = {
+    "Al día": 0,
+    "1 - 30 días": 1,
+    "31 - 60 días": 2,
+    "61 - 90 días": 3,
+    "91 - 180 días": 4,
+    "181 - 365 días": 5,
+    "> 365 días": 6,
+}
+
+
 def saldos(
     fecha: datetime | None = None,
     con_saldo: bool = True,
@@ -265,6 +276,14 @@ def saldos(
 
         # We perform the sum but skip the string formatting
         df = df.groupby(lista_agrupadores, dropna=False)[["capital", "interes", "iva", "total"]].sum()
+        if not df.empty and "tramo_mora" in lista_agrupadores:
+            df = df.sort_index(
+                key=lambda idx: (
+                    idx.map(lambda v: TRAMO_MORA_ORDER.get(v, 999))
+                    if idx.name == "tramo_mora"
+                    else idx
+                )
+            )
     else:
         df.reset_index(drop=False, inplace=True)
         df.set_index(["credito_id", "nro_cuota"], inplace=True)

@@ -30,6 +30,24 @@ const MORA_TRAMO_RANGES = {
   '181+': { min: 181, max: null },
 };
 
+const TRAMO_MORA_ORDER = {
+  'Al día': 0,
+  '1 - 30 días': 1,
+  '31 - 60 días': 2,
+  '61 - 90 días': 3,
+  '91 - 180 días': 4,
+  '181 - 365 días': 5,
+  '> 365 días': 6,
+};
+
+const getTramoMoraOrder = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  return val in TRAMO_MORA_ORDER ? TRAMO_MORA_ORDER[val] : 999;
+};
+
+const compareTramoMora = (a, b) =>
+  (TRAMO_MORA_ORDER[a] ?? 999) - (TRAMO_MORA_ORDER[b] ?? 999);
+
 const BalancesPage = () => {
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState([]);
@@ -186,6 +204,15 @@ const BalancesPage = () => {
                 row[g.id] === true ? 'Sí' : row[g.id] === false ? 'No' : (row[g.id] ?? null),
             };
           }
+          if (g.id === 'Tramo de Mora') {
+            return {
+              key: g.id,
+              label: g.label,
+              type,
+              sortAccessor: (row) => getTramoMoraOrder(row[g.id]),
+              optionComparator: compareTramoMora,
+            };
+          }
           return { key: g.id, label: g.label, type };
         })
       : [
@@ -198,7 +225,13 @@ const BalancesPage = () => {
           { key: 'Fecha Vencimiento', label: 'Fecha Vencimiento', type: 'date' },
           { key: 'Estado Credito', label: 'Estado Crédito', type: 'list' },
           { key: 'Días de Mora', label: 'Días de Mora', type: 'number' },
-          { key: 'Tramo de Mora', label: 'Tramo de Mora', type: 'list' },
+          {
+            key: 'Tramo de Mora',
+            label: 'Tramo de Mora',
+            type: 'list',
+            sortAccessor: (row) => getTramoMoraOrder(row['Tramo de Mora']),
+            optionComparator: compareTramoMora,
+          },
         ];
 
     return baseCols.concat([

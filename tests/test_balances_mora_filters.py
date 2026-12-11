@@ -327,11 +327,30 @@ def test_saldos_grouping_by_tramo_mora_and_estado_credito(db_session, seeded_mor
     monkeypatch.setattr("src.reports.balances.engine", db_session.get_bind())
     cutoff = datetime(2026, 9, 30)
 
+    df_tramo_only = saldos(
+        fecha=cutoff,
+        agrupar=True,
+        agrupadores=["tramo_mora"],
+    ).reset_index()
+    assert df_tramo_only["Tramo de Mora"].tolist() == [
+        "Al día",
+        "1 - 30 días",
+        "31 - 60 días",
+        "> 365 días",
+    ]
+
     df_grouped = saldos(
         fecha=cutoff,
         agrupar=True,
         agrupadores=["tramo_mora", "estado_credito"],
     ).reset_index()
+
+    assert df_grouped["Tramo de Mora"].tolist() == [
+        "Al día",
+        "1 - 30 días",
+        "31 - 60 días",
+        "> 365 días",
+    ]
 
     rows = {
         (row["Tramo de Mora"], row["Estado Credito"]): row["Total"]

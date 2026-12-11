@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import axiosClient, { downloadFile } from '../api/axiosClient';
@@ -203,5 +203,60 @@ describe('BalancesPage delinquency filters and columns', () => {
     expect(screen.getByRole('columnheader', { name: /Estado Crédito/i })).toBeInTheDocument();
     expect(screen.getByText('1 - 30 días')).toBeInTheDocument();
     expect(screen.getByText('MOROSO')).toBeInTheDocument();
+  });
+
+  it('sorts Tramo de Mora chronologically (asc, desc) and orders filter dropdown options chronologically', async () => {
+    const user = userEvent.setup();
+    const scrambledRows = [
+      { 'Tramo de Mora': '181 - 365 días', Capital: 1000, Interés: 100, IVA: 21, Total: 1121 },
+      { 'Tramo de Mora': 'Al día', Capital: 2000, Interés: 200, IVA: 42, Total: 2242 },
+      { 'Tramo de Mora': '61 - 90 días', Capital: 3000, Interés: 300, IVA: 63, Total: 3363 },
+      { 'Tramo de Mora': '> 365 días', Capital: 4000, Interés: 400, IVA: 84, Total: 4484 },
+      { 'Tramo de Mora': '1 - 30 días', Capital: 5000, Interés: 500, IVA: 105, Total: 5605 },
+      { 'Tramo de Mora': '91 - 180 días', Capital: 6000, Interés: 600, IVA: 126, Total: 6726 },
+      { 'Tramo de Mora': '31 - 60 días', Capital: 7000, Interés: 700, IVA: 147, Total: 7847 },
+    ];
+    const expectedAsc = [
+      'Al día',
+      '1 - 30 días',
+      '31 - 60 días',
+      '61 - 90 días',
+      '91 - 180 días',
+      '181 - 365 días',
+      '> 365 días',
+    ];
+
+    axiosClient.get.mockResolvedValueOnce({ data: scrambledRows });
+    const { container } = render(<BalancesPage />);
+
+    await user.click(screen.getByLabelText('Tramo de Mora'));
+    await user.click(screen.getByRole('button', { name: /Consultar Reporte/i }));
+
+    await waitFor(() => expect(axiosClient.get).toHaveBeenCalledTimes(1));
+
+    const header = screen.getByRole('columnheader', { name: /Tramo de Mora/i });
+
+    // Click once -> ascending chronological order
+    await user.click(header);
+    const getRowTramos = () =>
+      Array.from(container.querySelectorAll('tbody tr')).map(
+        (tr) => tr.querySelector('td')?.textContent
+      );
+    expect(getRowTramos()).toEqual(expectedAsc);
+
+    // Click twice -> descending chronological order
+    await user.click(header);
+    expect(getRowTramos()).toEqual([...expectedAsc].reverse());
+
+    // Open Tramo de Mora list filter dropdown -> options ordered chronologically
+    const filterTrigger = within(header).getByTitle('Filtrar...');
+    await user.click(filterTrigger);
+
+    const optionLabels = screen
+      .getAllByRole('checkbox')
+      .map((el) => el.getAttribute('aria-label'))
+      .filter((label) => label && label !== '(Seleccionar todos)');
+
+    expect(optionLabels).toEqual(expectedAsc);
   });
 });
