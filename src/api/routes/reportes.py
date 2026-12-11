@@ -19,12 +19,29 @@ def get_saldos(
     propias: Optional[bool] = Query(None, description="Verdadero para cartera propia, Falso para terceros, Nulo para ambas."),
     agrupar: bool = Query(False, description="Activa el pipeline de agrupación dinámico."),
     agrupadores: Optional[str] = Query(None, description="Lista ordenada de agrupadores separados por coma."),
+    moroso: Optional[bool] = Query(
+        None,
+        description="Verdadero para créditos morosos, Falso para no morosos, Nulo para todos.",
+    ),
+    dias_mora_min: Optional[int] = Query(
+        None,
+        ge=0,
+        description="Días mínimos de mora del crédito (inclusive).",
+    ),
+    dias_mora_max: Optional[int] = Query(
+        None,
+        ge=0,
+        description="Días máximos de mora del crédito (inclusive).",
+    ),
 ) -> List[Dict[str, Any]]:
     """
     Expone la generación del reporte de saldos. Devuelve los registros crudos o 
     agrupados desde el core engine, mapeados como una estructura JSON-friendly.
     """
     try:
+        if dias_mora_min is not None and dias_mora_max is not None and dias_mora_min > dias_mora_max:
+            raise HTTPException(status_code=400, detail="dias_mora_min no puede ser mayor que dias_mora_max")
+
         lista_agrupadores = agrupadores.split(',') if agrupadores else None
 
         df = saldos(
@@ -33,6 +50,9 @@ def get_saldos(
             propias=propias,
             agrupar=agrupar,
             agrupadores=lista_agrupadores,
+            moroso=moroso,
+            dias_mora_min=dias_mora_min,
+            dias_mora_max=dias_mora_max,
         )
 
         df = df.reset_index()
@@ -43,6 +63,8 @@ def get_saldos(
 
         return df.to_dict(orient="records")
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error en la generación del reporte: {str(e)}")
 
@@ -89,13 +111,36 @@ def export_saldos_excel(
     propias: Optional[bool] = Query(None, description="Verdadero para cartera propia, Falso para terceros, Nulo para ambas."),
     agrupar: bool = Query(False, description="Activa el pipeline de agrupación dinámico."),
     agrupadores: Optional[str] = Query(None, description="Lista ordenada de agrupadores separados por coma."),
+    moroso: Optional[bool] = Query(
+        None,
+        description="Verdadero para créditos morosos, Falso para no morosos, Nulo para todos.",
+    ),
+    dias_mora_min: Optional[int] = Query(
+        None,
+        ge=0,
+        description="Días mínimos de mora del crédito (inclusive).",
+    ),
+    dias_mora_max: Optional[int] = Query(
+        None,
+        ge=0,
+        description="Días máximos de mora del crédito (inclusive).",
+    ),
 ):
     try:
+        if dias_mora_min is not None and dias_mora_max is not None and dias_mora_min > dias_mora_max:
+            raise HTTPException(status_code=400, detail="dias_mora_min no puede ser mayor que dias_mora_max")
+
         lista_agrupadores = agrupadores.split(',') if agrupadores else None
         
         df = saldos(
-            fecha=fecha, con_saldo=con_saldo, propias=propias, agrupar=agrupar,
-            agrupadores=lista_agrupadores
+            fecha=fecha,
+            con_saldo=con_saldo,
+            propias=propias,
+            agrupar=agrupar,
+            agrupadores=lista_agrupadores,
+            moroso=moroso,
+            dias_mora_min=dias_mora_min,
+            dias_mora_max=dias_mora_max,
         )
         df = df.reset_index()
 
@@ -106,6 +151,8 @@ def export_saldos_excel(
 
         headers = {'Content-Disposition': 'attachment; filename="reporte_saldos.xlsx"'}
         return StreamingResponse(output, headers=headers, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generando Excel: {str(e)}")
 

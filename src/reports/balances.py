@@ -20,6 +20,9 @@ def saldos(
     propias: bool | None = None,
     agrupar: bool = False,
     agrupadores: list[str] | None = None,
+    moroso: bool | None = None,
+    dias_mora_min: int | None = None,
+    dias_mora_max: int | None = None,
 ):
     """
     =============================================================================
@@ -28,7 +31,13 @@ def saldos(
                  Returns raw numeric DataFrames for API compatibility.
     =============================================================================
     """
-    
+    if dias_mora_min is not None and dias_mora_min < 0:
+        raise ValueError("dias_mora_min debe ser mayor o igual a 0")
+    if dias_mora_max is not None and dias_mora_max < 0:
+        raise ValueError("dias_mora_max debe ser mayor o igual a 0")
+    if dias_mora_min is not None and dias_mora_max is not None and dias_mora_min > dias_mora_max:
+        raise ValueError("dias_mora_min no puede ser mayor que dias_mora_max")
+
     if isinstance(fecha, str):
         fecha = pd.to_datetime(fecha)
     elif fecha is None:
@@ -116,35 +125,72 @@ def saldos(
     df["total"] = df[["capital", "interes", "iva"]].sum(axis=1).astype(float)
 
     # 3.5. Recalcular estados a la fecha de corte
-    df["_vencida"] = pd.to_datetime(df["fecha_vencimiento"]) < pd.to_datetime(fecha_str)
-    
-    # Estado de la cuota
-    df.loc[df["total"].round(2) <= 0, "estado"] = "PAGADA"
-    df.loc[(df["total"].round(2) > 0) & df["_vencida"], "estado"] = "VENCIDA"
-    df.loc[(df["total"].round(2) > 0) & ~df["_vencida"], "estado"] = "PENDIENTE"
-    
-    # Estado del crédito
-    agg_states = df.assign(
-        vencida_con_saldo=lambda x: x["_vencida"] & (x["total"].round(2) > 0)
-    ).groupby("credito_id").agg(
-        cred_total=("total", "sum"),
-        any_vencida=("vencida_con_saldo", "any")
+    fecha_corte_ts = pd.to_datetime(fecha_str)
+    fecha_vto_ts = pd.to_datetime(df["fecha_vencimiento"], errors="coerce").dt.normalize()
+    df["_vencida"] = fecha_vto_ts < fecha_corte_ts
+    df["_saldo_positivo"] = df["total"].round(2) > 0
+
+    if df.empty:
+        df["_dias_atraso_cuota"] = pd.Series(dtype=int)
+        df["_cred_total"] = pd.Series(dtype=float)
+        df["_any_vencida"] = pd.Series(dtype=bool)
+        df["dias_mora"] = pd.Series(dtype=int)
+        df["tramo_mora"] = pd.Series(dtype=object)
+    else:
+        dias_diff = (fecha_corte_ts - fecha_vto_ts).dt.days.fillna(0).astype(int)
+        df["_dias_atraso_cuota"] = np.where(df["_vencida"] & df["_saldo_positivo"], dias_diff, 0).astype(int)
+
+        # Estado de la cuota
+        df.loc[df["total"].round(2) <= 0, "estado"] = "PAGADA"
+        df.loc[df["_saldo_positivo"] & df["_vencida"], "estado"] = "VENCIDA"
+        df.loc[df["_saldo_positivo"] & ~df["_vencida"], "estado"] = "PENDIENTE"
+
+        # Estado del crédito y días de mora a nivel crédito
+        agg_states = df.assign(
+            vencida_con_saldo=lambda x: x["_vencida"] & x["_saldo_positivo"]
+        ).groupby("credito_id").agg(
+            cred_total=("total", "sum"),
+            any_vencida=("vencida_con_saldo", "any"),
+            dias_mora=("_dias_atraso_cuota", "max"),
+        )
+
+        df["_cred_total"] = df["credito_id"].map(agg_states["cred_total"])
+        df["_any_vencida"] = df["credito_id"].map(agg_states["any_vencida"])
+        df["dias_mora"] = df["credito_id"].map(agg_states["dias_mora"]).fillna(0).astype(int)
+
+        mask_cancelado = df["_cred_total"].round(2) <= 0
+        mask_moroso = (df["_cred_total"].round(2) > 0) & df["_any_vencida"]
+        mask_activo = (df["_cred_total"].round(2) > 0) & ~df["_any_vencida"]
+
+        mask_keep_special = df["estado_credito"].isin(["INCOBRABLE", "JUDICIAL", "JUDICIALIZADO"])
+
+        df.loc[mask_cancelado, "estado_credito"] = "CANCELADO"
+        df.loc[mask_moroso & ~mask_keep_special, "estado_credito"] = "MOROSO"
+        df.loc[mask_activo & ~mask_keep_special, "estado_credito"] = "ACTIVO"
+
+        mora_conditions = [
+            df["dias_mora"] <= 0,
+            df["dias_mora"] <= 30,
+            df["dias_mora"] <= 60,
+            df["dias_mora"] <= 90,
+            df["dias_mora"] <= 180,
+            df["dias_mora"] <= 365,
+        ]
+        mora_choices = [
+            "Al día",
+            "1 - 30 días",
+            "31 - 60 días",
+            "61 - 90 días",
+            "91 - 180 días",
+            "181 - 365 días",
+        ]
+        df["tramo_mora"] = np.select(mora_conditions, mora_choices, default="> 365 días")
+
+    df.drop(
+        columns=["_vencida", "_saldo_positivo", "_dias_atraso_cuota", "_cred_total", "_any_vencida"],
+        inplace=True,
+        errors="ignore",
     )
-    
-    df["_cred_total"] = df["credito_id"].map(agg_states["cred_total"])
-    df["_any_vencida"] = df["credito_id"].map(agg_states["any_vencida"])
-    
-    mask_cancelado = df["_cred_total"].round(2) <= 0
-    mask_moroso = (df["_cred_total"].round(2) > 0) & df["_any_vencida"]
-    mask_activo = (df["_cred_total"].round(2) > 0) & ~df["_any_vencida"]
-    
-    mask_keep_special = df["estado_credito"].isin(["INCOBRABLE", "JUDICIAL", "JUDICIALIZADO"])
-    
-    df.loc[mask_cancelado, "estado_credito"] = "CANCELADO"
-    df.loc[mask_moroso & ~mask_keep_special, "estado_credito"] = "MOROSO"
-    df.loc[mask_activo & ~mask_keep_special, "estado_credito"] = "ACTIVO"
-    
-    df.drop(columns=["_vencida", "_cred_total", "_any_vencida"], inplace=True)
 
     if con_saldo:
         df = df[df["total"].round(2) != 0.0]
@@ -188,6 +234,16 @@ def saldos(
     else:
         df = df[df["Dueño"] != company_data.razon_social]
 
+    if moroso is True:
+        df = df[df["dias_mora"] > 0]
+    elif moroso is False:
+        df = df[df["dias_mora"] == 0]
+
+    if dias_mora_min is not None:
+        df = df[df["dias_mora"] >= dias_mora_min]
+    if dias_mora_max is not None:
+        df = df[df["dias_mora"] <= dias_mora_max]
+
     if agrupar and agrupadores:
         mapper = {
             "credito": "credito_id",
@@ -199,7 +255,9 @@ def saldos(
             "dueño": "Dueño",
             "vencimientos": "fecha_vencimiento",
             "recurso": "recurso",
-            "iva": "iva_operado"
+            "iva": "iva_operado",
+            "estado_credito": "estado_credito",
+            "tramo_mora": "tramo_mora",
         }
         lista_agrupadores = [mapper[g] for g in agrupadores if g in mapper]
         if "fecha_vencimiento" in lista_agrupadores:
@@ -222,6 +280,8 @@ def saldos(
                 "Dueño",
                 "estado",
                 "estado_credito",
+                "dias_mora",
+                "tramo_mora",
                 "capital",
                 "interes",
                 "iva",
@@ -240,6 +300,8 @@ def saldos(
         "fecha_vencimiento": "Fecha Vencimiento",
         "estado": "Estado",
         "estado_credito": "Estado Credito",
+        "dias_mora": "Días de Mora",
+        "tramo_mora": "Tramo de Mora",
         "capital": "Capital",
         "interes": "Interés",
         "iva": "IVA",

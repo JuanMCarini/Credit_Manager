@@ -13,6 +13,23 @@ const formatCurrency = (num) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(num);
 };
 
+const MORA_TRAMO_RANGES = {
+  '1-30': { min: 1, max: 30 },
+  '31-60': { min: 31, max: 60 },
+  '61-90': { min: 61, max: 90 },
+  '91-180': { min: 91, max: 180 },
+  '181-365': { min: 181, max: 365 },
+  '366+': { min: 366, max: null },
+  '1-60': { min: 1, max: 60 },
+  '1-90': { min: 1, max: 90 },
+  '1-180': { min: 1, max: 180 },
+  '1-365': { min: 1, max: 365 },
+  '31+': { min: 31, max: null },
+  '61+': { min: 61, max: null },
+  '91+': { min: 91, max: null },
+  '181+': { min: 181, max: null },
+};
+
 const BalancesPage = () => {
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState([]);
@@ -23,7 +40,11 @@ const BalancesPage = () => {
   const [filters, setFilters] = useState({
     fecha: getLocalDateISO(),
     conSaldo: true,
-    propias: ''
+    propias: '',
+    moroso: '',
+    tramoMora: '',
+    diasMoraMin: '',
+    diasMoraMax: '',
   });
 
   const availableGroups = {
@@ -35,7 +56,9 @@ const BalancesPage = () => {
     vencimientos: 'Vencimiento',
     dueno: 'Dueño',
     recurso: 'Recurso',
-    iva: 'Tasa IVA'
+    iva: 'Tasa IVA',
+    estado_credito: 'Estado Crédito',
+    tramo_mora: 'Tramo de Mora',
   };
 
   const [selectedGroupings, setSelectedGroupings] = useState([]);
@@ -50,11 +73,82 @@ const BalancesPage = () => {
     });
   };
 
+  const handleMorosoChange = (value) => {
+    setFilters(prev => {
+      if (value === 'false' || value === '') {
+        return {
+          ...prev,
+          moroso: value,
+          tramoMora: '',
+          diasMoraMin: '',
+          diasMoraMax: '',
+        };
+      }
+      return {
+        ...prev,
+        moroso: value,
+      };
+    });
+  };
+
+  const handleTramoMoraChange = (value) => {
+    setFilters(prev => {
+      if (value === '') {
+        return {
+          ...prev,
+          tramoMora: '',
+          diasMoraMin: '',
+          diasMoraMax: '',
+        };
+      }
+      if (value === 'custom') {
+        return {
+          ...prev,
+          moroso: 'true',
+          tramoMora: 'custom',
+        };
+      }
+      return {
+        ...prev,
+        moroso: 'true',
+        tramoMora: value,
+        diasMoraMin: '',
+        diasMoraMax: '',
+      };
+    });
+  };
+
+  const validateMoraRange = () => {
+    if (filters.moroso !== 'false' && filters.tramoMora === 'custom') {
+      if (
+        filters.diasMoraMin !== '' &&
+        filters.diasMoraMax !== '' &&
+        Number(filters.diasMoraMin) > Number(filters.diasMoraMax)
+      ) {
+        alert('El mínimo de días de mora no puede ser mayor que el máximo.');
+        return false;
+      }
+    }
+    return true;
+  };
+
   const buildParams = () => {
     const params = new URLSearchParams();
     if (filters.fecha) params.append('fecha', filters.fecha);
     if (!filters.conSaldo) params.append('con_saldo', 'false');
     if (filters.propias !== '') params.append('propias', filters.propias);
+    if (filters.moroso !== '') params.append('moroso', filters.moroso);
+
+    if (filters.moroso !== 'false' && filters.tramoMora) {
+      if (filters.tramoMora === 'custom') {
+        if (filters.diasMoraMin !== '') params.append('dias_mora_min', filters.diasMoraMin);
+        if (filters.diasMoraMax !== '') params.append('dias_mora_max', filters.diasMoraMax);
+      } else if (MORA_TRAMO_RANGES[filters.tramoMora]) {
+        const { min, max } = MORA_TRAMO_RANGES[filters.tramoMora];
+        if (min !== null) params.append('dias_mora_min', String(min));
+        if (max !== null) params.append('dias_mora_max', String(max));
+      }
+    }
 
     if (selectedGroupings.length > 0) {
       params.append('agrupar', 'true');
@@ -76,6 +170,8 @@ const BalancesPage = () => {
       'Dueño': 'list',
       'recurso': 'list',
       'iva_operado': 'list',
+      'Estado Credito': 'list',
+      'Tramo de Mora': 'list',
     };
 
     const baseCols = isGrouping
@@ -100,6 +196,9 @@ const BalancesPage = () => {
           { key: 'ID Cartera', label: 'Cartera', type: 'list' },
           { key: 'Nro. Cuota', label: 'Nro. Cuota', type: 'number' },
           { key: 'Fecha Vencimiento', label: 'Fecha Vencimiento', type: 'date' },
+          { key: 'Estado Credito', label: 'Estado Crédito', type: 'list' },
+          { key: 'Días de Mora', label: 'Días de Mora', type: 'number' },
+          { key: 'Tramo de Mora', label: 'Tramo de Mora', type: 'list' },
         ];
 
     return baseCols.concat([
@@ -133,6 +232,7 @@ const BalancesPage = () => {
 
   const handleConsultar = async (e) => {
     e.preventDefault();
+    if (!validateMoraRange()) return;
     setLoading(true);
     try {
       const params = buildParams();
@@ -147,7 +247,9 @@ const BalancesPage = () => {
         vencimientos: { id: 'Fecha Vencimiento', label: 'Vencimiento' },
         dueno: { id: 'Dueño', label: 'Dueño' },
         recurso: { id: 'recurso', label: 'Recurso' },
-        iva: { id: 'iva_operado', label: 'Tasa IVA' }
+        iva: { id: 'iva_operado', label: 'Tasa IVA' },
+        estado_credito: { id: 'Estado Credito', label: 'Estado Crédito' },
+        tramo_mora: { id: 'Tramo de Mora', label: 'Tramo de Mora' },
       };
       
       const newActiveGroups = selectedGroupings.map(k => groupMapper[k]);
@@ -165,6 +267,7 @@ const BalancesPage = () => {
   };
 
   const handleExportarExcel = async () => {
+    if (!validateMoraRange()) return;
     try {
       const params = buildParams();
       await downloadFile(`/api/v1/reports/balances/excel`, params, 'reporte_saldos.xlsx');
@@ -197,7 +300,7 @@ const BalancesPage = () => {
               <input type="date" value={filters.fecha} onChange={e => setFilters({...filters, fecha: e.target.value})} style={{ width: 'auto' }} />
             </div>
 
-            <div className="filters-options" style={{ display: 'flex', gap: '16px', background: 'rgba(0,0,0,0.2)', padding: '10px', borderRadius: 'var(--radius-sm)' }}>
+            <div className="filters-options" style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', alignItems: 'center', background: 'rgba(0,0,0,0.2)', padding: '10px', borderRadius: 'var(--radius-sm)' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
                 <input type="checkbox" checked={filters.conSaldo} onChange={e => setFilters({...filters, conSaldo: e.target.checked})} /> Con Saldo Deudor
               </label>
@@ -209,6 +312,80 @@ const BalancesPage = () => {
                   <option value="false">Terceros</option>
                 </select>
               </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                Estado Mora:
+                <select
+                  aria-label="Estado Mora"
+                  value={filters.moroso}
+                  onChange={e => handleMorosoChange(e.target.value)}
+                  style={{ marginLeft: '8px', padding: '4px', width: 'auto' }}
+                >
+                  <option value="">Todos</option>
+                  <option value="true">Morosos</option>
+                  <option value="false">No Morosos (Al día)</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                Morosidad:
+                <select
+                  aria-label="Tramo de Morosidad"
+                  value={filters.tramoMora}
+                  onChange={e => handleTramoMoraChange(e.target.value)}
+                  disabled={filters.moroso === 'false'}
+                  style={{ marginLeft: '8px', padding: '4px', width: 'auto' }}
+                >
+                  <option value="">{filters.moroso === 'false' ? 'Al día (0 días)' : 'Todos los tramos'}</option>
+                  <optgroup label="Tramos de Mora">
+                    <option value="1-30">1 a 30 días</option>
+                    <option value="31-60">31 a 60 días</option>
+                    <option value="61-90">61 a 90 días</option>
+                    <option value="91-180">91 a 180 días</option>
+                    <option value="181-365">181 a 365 días</option>
+                    <option value="366+">Más de 365 días</option>
+                  </optgroup>
+                  <optgroup label="Acumulados">
+                    <option value="1-60">1 a 60 días</option>
+                    <option value="1-90">1 a 90 días</option>
+                    <option value="1-180">1 a 180 días</option>
+                    <option value="1-365">1 a 365 días</option>
+                    <option value="31+">Más de 30 días</option>
+                    <option value="61+">Más de 60 días</option>
+                    <option value="91+">Más de 90 días</option>
+                    <option value="181+">Más de 180 días</option>
+                  </optgroup>
+                  <optgroup label="Personalizado">
+                    <option value="custom">Rango personalizado...</option>
+                  </optgroup>
+                </select>
+              </label>
+              {filters.moroso !== 'false' && filters.tramoMora === 'custom' && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    Desde (días):
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="1"
+                      aria-label="Días de mora desde"
+                      value={filters.diasMoraMin}
+                      onChange={e => setFilters({ ...filters, diasMoraMin: e.target.value })}
+                      style={{ width: '72px', padding: '4px' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    Hasta (días):
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="60"
+                      aria-label="Días de mora hasta"
+                      value={filters.diasMoraMax}
+                      onChange={e => setFilters({ ...filters, diasMoraMax: e.target.value })}
+                      style={{ width: '72px', padding: '4px' }}
+                    />
+                  </label>
+                </div>
+              )}
             </div>
           </div>
 
@@ -355,6 +532,9 @@ const BalancesPage = () => {
                           <td>{row['ID Cartera'] || '-'}</td>
                           <td>{row['Nro. Cuota'] || '-'}</td>
                           <td>{row['Fecha Vencimiento'] || '-'}</td>
+                          <td>{row['Estado Credito'] || '-'}</td>
+                          <td>{row['Días de Mora'] !== undefined && row['Días de Mora'] !== null ? row['Días de Mora'] : '-'}</td>
+                          <td>{row['Tramo de Mora'] || '-'}</td>
                           <td>{formatCurrency(row.Capital || 0)}</td>
                           <td>{formatCurrency(row['Interés'] || 0)}</td>
                           <td>{formatCurrency(row.IVA || 0)}</td>
