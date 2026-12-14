@@ -122,6 +122,8 @@ async def lifespan(app: FastAPI):
     with _startup_db_lock(engine):
         try:
             Base.metadata.create_all(bind=engine)
+            from src.database.models.creditos.creditos import ensure_creditos_schema
+            ensure_creditos_schema(engine)
             from src.database.models.creditos.facturacion import ensure_facturas_schema
             ensure_facturas_schema(engine)
             from src.database.models.socios import ensure_tasas_comisiones_schema

@@ -14,14 +14,18 @@ from PIL import Image
 
 from src.database import get_db, Credito, Transferencia
 from src.database.models import (
+    Cartera,
     Cliente,
+    Cobranza,
     Cuota,
     DocumentoLegajo,
     EstadoCredito,
     EstadoCuota,
+    EstadoCuotaCedida,
     HistorialEstadoCredito,
     LiquidacionCuotaCedida,
     OperacionCartera,
+    TipoOperacionCartera,
 )
 from src.api.schemas.creditos import CreditoCreate, CreditoEstadoUpdate, CreditoCorrerVencimientos, DocumentoLegajoOut, HistorialEstadoCreditoOut
 from src.logic.creditos.origination import LoanOriginator
@@ -29,7 +33,8 @@ from src.logic.creditos.amortization import AmortizationEngine
 from pathlib import Path
 from src.api.dependencies.auth import get_current_user
 from src.database.models.auth import Usuario
-from src.services.estado_audit import registrar_cambio_estado_credito
+from src.services.estado_audit import registrar_cambio_estado_cliente, registrar_cambio_estado_credito
+from src.utils.dates import normalize_date
 
 router = APIRouter(tags=["Créditos"])
 
@@ -132,9 +137,20 @@ def create_penalty_cuota(
         credito = db.query(Credito).options(joinedload(Credito.cuotas)).filter(Credito.id == credito_id).first()
         if not credito:
             raise HTTPException(status_code=404, detail="Crédito no encontrado")
-            
+
+        estado_cred_str = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+        if estado_cred_str == EstadoCredito.RECHAZADO.value:
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede generar penalty/punitorios sobre un crédito en estado RECHAZADO.",
+            )
+
         all_penalties = db.query(Penalty).all()
-        cuotas_pendientes = len([q for q in credito.cuotas if q.estado and str(q.estado.value if hasattr(q.estado, "value") else q.estado) not in ["CANCELADA", "NO COMPRADA"]])
+        cuotas_pendientes = len([
+            q for q in credito.cuotas
+            if q.estado and str(q.estado.value if hasattr(q.estado, "value") else q.estado)
+            not in ["CANCELADA", "NO COMPRADA", "NO_COMPRADA", "ANULADA"]
+        ])
         valid_pen = [p for p in all_penalties if p.socio_originador_id in (credito.socio_originador_id, None) and p.plazo_hasta > cuotas_pendientes]
         
         if not valid_pen:
@@ -148,6 +164,9 @@ def create_penalty_cuota(
         cuotas_db = db.query(Cuota).options(joinedload(Cuota.cobranzas)).filter(Cuota.credito_id == credito_id).all()
         total_futuro = 0.0
         for cuota in cuotas_db:
+            cuota_est_str = str(cuota.estado.value if hasattr(cuota.estado, "value") else cuota.estado)
+            if cuota_est_str in ("ANULADA", "NO COMPRADA", "NO_COMPRADA"):
+                continue
             if cuota.fecha_vencimiento:
                 vto_mes = cuota.fecha_vencimiento.replace(day=1)
                 if vto_mes > hoy_mes:
@@ -240,13 +259,20 @@ def create_credito(
             joinedload(Credito.cuotas).joinedload(Cuota.cobranzas)
         ).filter(
             Credito.cliente_cuil == credito_data.cliente_cuil,
-            Credito.socio_originador_id == credito_data.socio_originador_id
+            Credito.socio_originador_id == credito_data.socio_originador_id,
+            Credito.estado != EstadoCredito.RECHAZADO,
         ).all()
         
         capital_adeudado = 0.0
         for cred in creditos_activos:
             for cuota in cred.cuotas:
-                if cuota.estado not in (EstadoCuota.CANCELADA, EstadoCuota.NO_COMPRADA):
+                cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
+                if cuota_est not in (
+                    EstadoCuota.CANCELADA.value,
+                    EstadoCuota.NO_COMPRADA.value,
+                    "NO_COMPRADA",
+                    EstadoCuota.ANULADA.value,
+                ):
                     cap_esperado = float(cuota.capital or 0.0)
                     cap_cobrado = sum(float(cob.capital or 0.0) for cob in cuota.cobranzas)
                     capital_adeudado += max(0.0, cap_esperado - cap_cobrado)
@@ -309,15 +335,82 @@ def update_credito_estado(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
-    credito = db.query(Credito).options(joinedload(Credito.cuotas)).filter(Credito.id == credito_id).first()
+    credito = (
+        db.query(Credito)
+        .options(joinedload(Credito.cuotas), joinedload(Credito.cliente))
+        .filter(Credito.id == credito_id)
+        .first()
+    )
     if not credito:
         raise HTTPException(status_code=404, detail="Crédito no encontrado")
-    
+
     try:
         nuevo_estado = EstadoCredito(data.estado.upper())
     except ValueError:
         raise HTTPException(status_code=400, detail="Estado inválido.")
-        
+
+    estado_anterior_str = (
+        credito.estado.value
+        if hasattr(credito.estado, "value")
+        else (str(credito.estado) if credito.estado is not None else None)
+    )
+
+    if nuevo_estado == EstadoCredito.RECHAZADO:
+        if data.motivo is None or data.motivo.strip() == "":
+            raise HTTPException(
+                status_code=400,
+                detail="Debe ingresar un motivo obligatorio para rechazar el crédito.",
+            )
+
+        cuota_ids = [c.id for c in credito.cuotas if c.id is not None]
+        if cuota_ids:
+            has_cobranzas = (
+                db.query(Cobranza.id)
+                .filter(Cobranza.cuota_id.in_(cuota_ids))
+                .first()
+            )
+            if has_cobranzas:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No se puede rechazar el crédito porque posee cobranzas registradas.",
+                )
+
+            has_liquidaciones = (
+                db.query(LiquidacionCuotaCedida.id)
+                .filter(LiquidacionCuotaCedida.cuota_id.in_(cuota_ids))
+                .first()
+            )
+            if has_liquidaciones:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No se puede rechazar el crédito porque posee liquidaciones asociadas.",
+                )
+
+            has_cesion_estado = any(
+                (c.estado_cesion.value if hasattr(c.estado_cesion, "value") else str(c.estado_cesion))
+                not in (
+                    EstadoCuotaCedida.NO_VENDIDA.value,
+                    EstadoCuotaCedida.NO_COMPRADA.value,
+                    "NO_VENDIDA",
+                    "NO_COMPRADA",
+                )
+                for c in credito.cuotas
+            )
+            has_venta_cartera = (
+                db.query(OperacionCartera.id)
+                .join(Cartera, OperacionCartera.cartera_id == Cartera.id)
+                .filter(
+                    OperacionCartera.cuota_id.in_(cuota_ids),
+                    Cartera.tipo_operacion == TipoOperacionCartera.VENTA,
+                )
+                .first()
+            )
+            if has_cesion_estado or has_venta_cartera:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No se puede rechazar el crédito porque posee cuotas cedidas/vendidas en cartera.",
+                )
+
     registrar_cambio_estado_credito(
         db=db,
         credito=credito,
@@ -327,19 +420,62 @@ def update_credito_estado(
         origen="MANUAL"
     )
 
-    if nuevo_estado == EstadoCredito.INCOBRABLE:
+    if nuevo_estado == EstadoCredito.RECHAZADO:
         for cuota in credito.cuotas:
-            cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
-            if cuota_est not in [EstadoCuota.CANCELADA.value, EstadoCuota.NO_COMPRADA.value]:
-                cuota.estado = EstadoCuota.INCOBRABLE.value
-    elif nuevo_estado == EstadoCredito.ACTIVO:
-        from datetime import date
+            cuota.estado = EstadoCuota.ANULADA
+    else:
         hoy = date.today()
-        for cuota in credito.cuotas:
-            cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
-            if cuota_est == EstadoCuota.INCOBRABLE.value:
-                cuota.estado = EstadoCuota.PENDIENTE
-                cuota.actualizar_estado(hoy)
+        if estado_anterior_str == EstadoCredito.RECHAZADO.value:
+            for cuota in credito.cuotas:
+                cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
+                if cuota_est == EstadoCuota.ANULADA.value:
+                    if cuota.fecha_vencimiento and normalize_date(cuota.fecha_vencimiento, as_type=date) < hoy:
+                        cuota.estado = EstadoCuota.MOROSA
+                    else:
+                        cuota.estado = EstadoCuota.PENDIENTE
+
+        if nuevo_estado == EstadoCredito.INCOBRABLE:
+            for cuota in credito.cuotas:
+                cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
+                if cuota_est not in [
+                    EstadoCuota.CANCELADA.value,
+                    EstadoCuota.NO_COMPRADA.value,
+                    "NO_COMPRADA",
+                    EstadoCuota.ANULADA.value,
+                ]:
+                    cuota.estado = EstadoCuota.INCOBRABLE.value
+        elif nuevo_estado == EstadoCredito.ACTIVO:
+            for cuota in credito.cuotas:
+                cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
+                if cuota_est == EstadoCuota.INCOBRABLE.value:
+                    cuota.estado = EstadoCuota.PENDIENTE
+                    cuota.actualizar_estado(hoy)
+
+    db.flush()
+    cliente = credito.cliente or (
+        db.query(Cliente).filter(Cliente.cuil == credito.cliente_cuil).first()
+        if credito.cliente_cuil
+        else None
+    )
+    if cliente:
+        db.expire(cliente, ["creditos"])
+        prev_estado = cliente.estado
+        prev_estado_str = (
+            prev_estado.value
+            if hasattr(prev_estado, "value")
+            else (str(prev_estado) if prev_estado is not None else None)
+        )
+        nuevo_estado_cliente = cliente.actualizar_estado()
+        if nuevo_estado_cliente != prev_estado_str:
+            cliente.estado = prev_estado
+            registrar_cambio_estado_cliente(
+                db=db,
+                cliente=cliente,
+                nuevo_estado=nuevo_estado_cliente,
+                usuario_id=current_user.id if current_user else None,
+                origen="CASCADA_CREDITO",
+                motivo=f"Actualizado por cambio de estado del crédito #{credito.id} a {nuevo_estado.value}",
+            )
 
     db.commit()
     return {"status": "success", "message": "Estado actualizado"}
@@ -366,10 +502,22 @@ def correr_vencimientos_credito(
     if not credito:
         raise HTTPException(status_code=404, detail="Crédito no encontrado")
 
+    estado_cred_str = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+    if estado_cred_str == EstadoCredito.RECHAZADO.value:
+        raise HTTPException(
+            status_code=400,
+            detail="No se pueden correr los vencimientos de un crédito en estado RECHAZADO.",
+        )
+
     cuotas_elegibles = [
         c for c in credito.cuotas
         if (c.estado.value if hasattr(c.estado, "value") else str(c.estado))
-        not in [EstadoCuota.CANCELADA.value, EstadoCuota.NO_COMPRADA.value]
+        not in [
+            EstadoCuota.CANCELADA.value,
+            EstadoCuota.NO_COMPRADA.value,
+            "NO_COMPRADA",
+            EstadoCuota.ANULADA.value,
+        ]
     ]
 
     if not cuotas_elegibles:
@@ -613,37 +761,44 @@ def get_creditos_list(
         if id_tasa and id_tasa not in str(c.comision_id):
             continue
 
+        estado_cred_str = c.estado.value if hasattr(c.estado, "value") else (str(c.estado) if c.estado else "-")
         saldo_mora = 0.0
         dias_mora = 0
         min_vencimiento_mora = None
 
-        for cuota in c.cuotas:
-            if cuota.estado == EstadoCuota.NO_COMPRADA:
-                continue
-            if cuota.fecha_vencimiento <= fecha_corte:
-                c_capital = float(cuota.capital) if cuota.capital is not None else 0.0
-                c_interes = float(cuota.interes) if cuota.interes is not None else 0.0
-                c_iva = float(cuota.iva) if cuota.iva is not None else 0.0
-                total_esperado = round(c_capital + c_interes + c_iva, 2)
-                
-                total_cobrado = 0.0
-                for cob in cuota.cobranzas:
-                    cob_cap = float(cob.capital) if cob.capital is not None else 0.0
-                    cob_int = float(cob.interes) if cob.interes is not None else 0.0
-                    cob_iva = float(cob.iva) if cob.iva is not None else 0.0
-                    total_cobrado += round(cob_cap + cob_int + cob_iva, 2)
+        if estado_cred_str != EstadoCredito.RECHAZADO.value:
+            for cuota in c.cuotas:
+                cuota_est_str = cuota.estado.value if hasattr(cuota.estado, "value") else (str(cuota.estado) if cuota.estado else "")
+                if cuota.estado in (EstadoCuota.NO_COMPRADA, EstadoCuota.ANULADA) or cuota_est_str in (
+                    EstadoCuota.NO_COMPRADA.value,
+                    "NO_COMPRADA",
+                    EstadoCuota.ANULADA.value,
+                ):
+                    continue
+                if cuota.fecha_vencimiento <= fecha_corte:
+                    c_capital = float(cuota.capital) if cuota.capital is not None else 0.0
+                    c_interes = float(cuota.interes) if cuota.interes is not None else 0.0
+                    c_iva = float(cuota.iva) if cuota.iva is not None else 0.0
+                    total_esperado = round(c_capital + c_interes + c_iva, 2)
                     
-                total_cobrado = round(total_cobrado, 2)
-                saldo_pendiente = round(total_esperado - total_cobrado, 2)
-                if saldo_pendiente > 0.01: # Use 0.01 to handle minor float differences
-                    saldo_mora += float(saldo_pendiente)
-                    if min_vencimiento_mora is None or cuota.fecha_vencimiento < min_vencimiento_mora:
-                        min_vencimiento_mora = cuota.fecha_vencimiento
+                    total_cobrado = 0.0
+                    for cob in cuota.cobranzas:
+                        cob_cap = float(cob.capital) if cob.capital is not None else 0.0
+                        cob_int = float(cob.interes) if cob.interes is not None else 0.0
+                        cob_iva = float(cob.iva) if cob.iva is not None else 0.0
+                        total_cobrado += round(cob_cap + cob_int + cob_iva, 2)
+                        
+                    total_cobrado = round(total_cobrado, 2)
+                    saldo_pendiente = round(total_esperado - total_cobrado, 2)
+                    if saldo_pendiente > 0.01: # Use 0.01 to handle minor float differences
+                        saldo_mora += float(saldo_pendiente)
+                        if min_vencimiento_mora is None or cuota.fecha_vencimiento < min_vencimiento_mora:
+                            min_vencimiento_mora = cuota.fecha_vencimiento
         
-        if min_vencimiento_mora:
-            dias_mora = (fecha_corte - min_vencimiento_mora).days
-            if dias_mora < 0:
-                dias_mora = 0
+            if min_vencimiento_mora:
+                dias_mora = (fecha_corte - min_vencimiento_mora).days
+                if dias_mora < 0:
+                    dias_mora = 0
 
         saldo_mora_val = float(round(saldo_mora, 2))
         
@@ -699,10 +854,14 @@ def delete_credito(credito_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Crédito no encontrado")
 
     estado_actual = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
-    if estado_actual not in (EstadoCredito.APROBADO.value, EstadoCredito.FIRMADO.value):
+    if estado_actual not in (
+        EstadoCredito.APROBADO.value,
+        EstadoCredito.FIRMADO.value,
+        EstadoCredito.RECHAZADO.value,
+    ):
         raise HTTPException(
             status_code=400,
-            detail="Solo se puede eliminar un crédito si su estado es APROBADO o FIRMADO."
+            detail="Solo se puede eliminar un crédito si su estado es APROBADO, FIRMADO o RECHAZADO."
         )
 
     has_cobranzas = any(len(cuota.cobranzas) > 0 for cuota in credito.cuotas)
@@ -712,7 +871,7 @@ def delete_credito(credito_id: int, db: Session = Depends(get_db)):
             detail="No se puede eliminar el crédito porque ya tiene cobranzas asociadas."
         )
 
-    cuota_ids = [c.id for c in credito.cuotas]
+    cuota_ids = [c.id for c in credito.cuotas if c.id is not None]
     if cuota_ids:
         has_liquidaciones = (
             db.query(LiquidacionCuotaCedida)
@@ -723,6 +882,31 @@ def delete_credito(credito_id: int, db: Session = Depends(get_db)):
             raise HTTPException(
                 status_code=400,
                 detail="No se puede eliminar el crédito porque ya tiene liquidaciones asociadas."
+            )
+
+        has_cesion_estado = any(
+            (c.estado_cesion.value if hasattr(c.estado_cesion, "value") else str(c.estado_cesion))
+            not in (
+                EstadoCuotaCedida.NO_VENDIDA.value,
+                EstadoCuotaCedida.NO_COMPRADA.value,
+                "NO_VENDIDA",
+                "NO_COMPRADA",
+            )
+            for c in credito.cuotas
+        )
+        has_venta_cartera = (
+            db.query(OperacionCartera.id)
+            .join(Cartera, OperacionCartera.cartera_id == Cartera.id)
+            .filter(
+                OperacionCartera.cuota_id.in_(cuota_ids),
+                Cartera.tipo_operacion == TipoOperacionCartera.VENTA,
+            )
+            .first()
+        )
+        if has_cesion_estado or has_venta_cartera:
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede eliminar el crédito porque ya tiene cuotas cedidas o vendidas en cartera."
             )
 
     cliente_cuil = credito.cliente_cuil
@@ -800,7 +984,14 @@ async def upload_documento(
         credito = db.query(Credito).filter(Credito.id == credito_id).first()
         if not credito:
             raise HTTPException(status_code=404, detail="Crédito no encontrado")
-            
+
+        estado_cred_str = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+        if estado_cred_str == EstadoCredito.RECHAZADO.value and transferencia_id is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="No se pueden subir comprobantes de transferencia mientras el crédito esté en estado RECHAZADO.",
+            )
+
         os.makedirs(UPLOAD_DIR, exist_ok=True)
         clean_filename = os.path.basename(file.filename or "documento.pdf")
         file_path = os.path.join(UPLOAD_DIR, f"{credito_id}_{clean_filename}")
@@ -1051,6 +1242,14 @@ async def upload_batch_documentos(files: List[UploadFile] = File(...), db: Sessi
                 else:
                     errores.append({"archivo": filename, "error": "No se pudo inferir el ID de crédito en el nombre del archivo"})
                     return
+
+            estado_cred_str = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+            if transferencia is not None and estado_cred_str == EstadoCredito.RECHAZADO.value:
+                errores.append({
+                    "archivo": filename,
+                    "error": f"No se pueden subir comprobantes de transferencia para el crédito {credito.id} porque está en estado RECHAZADO.",
+                })
+                return
 
             # File save
             file_path = os.path.join(UPLOAD_DIR, f"{credito.id}_{filename}")

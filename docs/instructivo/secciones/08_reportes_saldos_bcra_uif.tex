@@ -25,6 +25,10 @@ Desde \textbf{Reportes $>$ Reportes de Saldos} podés consultar cuánta deuda ex
   \item Hacé clic en \textbf{Consultar Reporte} para ver la grilla en pantalla (con filtros tipo Excel por columna, resaltado en rojo de vencimientos anteriores al corte y fila final \textbf{TOTALES VISIBLES} de Capital, Interés, IVA y Total Saldo), o presioná \textbf{Descargar Excel} para bajar directamente el archivo \texttt{reporte\_saldos.xlsx}.
 \end{enumerate}
 
+\begin{consejo}[Exclusión automática de créditos \texttt{RECHAZADO} en Saldos, Dashboard y Evolución]
+El motor central de saldos (\texttt{saldos()}) excluye automáticamente todos los créditos en estado \texttt{RECHAZADO} y sus cuotas \texttt{ANULADA}. De este modo, el \textbf{Reporte de Saldos} (en pantalla y Excel), las series de \textbf{Evolución} y el \textbf{Estado de Situación Patrimonial} reflejan únicamente la cartera vigente real.
+\end{consejo}
+
 \section{Reportes Regulados: BCRA y UIF (\texttt{/reportes/bcra})}
 
 Entrá a \textbf{Cartera de Créditos $>$ Reportes $>$ Reportes Regulados}. La pantalla se divide en dos pestañas: \textbf{Reporte BCRA} y \textbf{Reporte UIF}.
@@ -58,12 +62,14 @@ Entrá a \textbf{Cartera de Créditos $>$ Reportes $>$ Reportes Regulados}. La p
         \end{itemize}
 \end{enumerate}
 
+\noindent\textit{Alcance regulatorio BCRA:} los créditos en estado \texttt{RECHAZADO} y las cuotas \texttt{ANULADA} quedan excluidos tanto de los saldos informados al BCRA como del cálculo de tasa mínima de referencia.
+
 \subsection{Pestaña Reporte UIF (Prevención de Lavado)}
 
 \begin{enumerate}
   \item Cambiá a la pestaña \textbf{Reporte UIF}.
   \item Indicá el \textbf{Año (Requerido)} y el \textbf{Mes (Opcional)}. Si dejás el mes en blanco, el sistema genera el consolidado anual.
-  \item Hacé clic en \textbf{Descargar Reporte UIF (Excel)} para obtener la planilla con el padrón de clientes, montos operados, matriz de riesgo y marcas de control RePET/PEP.
+  \item Hacé clic en \textbf{Descargar Reporte UIF (Excel)} para obtener la planilla con el padrón de clientes, montos operados, matriz de riesgo y marcas de control RePET/PEP. El reporte excluye automáticamente los créditos en estado \texttt{RECHAZADO} del conteo de operaciones, capital originado y capital adeudado por cliente.
 \end{enumerate}
 
 \begin{consejo}[Registro automático de auditoría en descargas sensibles]

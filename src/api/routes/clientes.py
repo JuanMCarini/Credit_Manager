@@ -384,7 +384,12 @@ def get_cliente_cuenta_corriente(
         from datetime import date
         from dateutil.relativedelta import relativedelta
         for c in cliente.creditos:
+            estado_cred_str = c.estado.value if hasattr(c.estado, "value") else str(c.estado)
+            is_rechazado = estado_cred_str == EstadoCredito.RECHAZADO.value
             for cuota in c.cuotas:
+                cuota_est_str = cuota.estado.value if hasattr(cuota.estado, "value") else (str(cuota.estado) if cuota.estado else "-")
+                is_anulada = cuota_est_str == EstadoCuota.ANULADA.value
+
                 cuota_capital = float(cuota.capital or 0.0)
                 cuota_interes = float(cuota.interes or 0.0)
                 cuota_iva = float(cuota.iva or 0.0)
@@ -426,7 +431,9 @@ def get_cliente_cuenta_corriente(
                 int_punitorio = 0.0
                 iva_punitorio = 0.0
                 
-                if dias_mora > 0 and saldo > 0:
+                if is_rechazado or is_anulada:
+                    saldo = 0.0
+                elif dias_mora > 0 and saldo > 0:
                     tna = float(c.tna_c_iva or 0.0)
                     multiplicador = float(c.comision.multiplicador_punitorio) if c.comision and c.comision.multiplicador_punitorio is not None else 1.0
                     int_punitorio = round(saldo * (tna * multiplicador) / 365 * dias_mora / 1.21, 2)
@@ -452,7 +459,7 @@ def get_cliente_cuenta_corriente(
                     "credito_id": c.id,
                     "id_externo": c.id_externo or "-",
                     "tipo_credito": c.tipo_credito.value if hasattr(c.tipo_credito, "value") else str(c.tipo_credito),
-                    "estado_credito": c.estado.value if hasattr(c.estado, "value") else str(c.estado),
+                    "estado_credito": estado_cred_str,
                     "nro_cuota": cuota.nro_cuota,
                     "vencimiento": cuota.fecha_vencimiento.strftime("%d/%m/%Y") if cuota.fecha_vencimiento else "-",
                     "vencimiento_raw": cuota.fecha_vencimiento or date.min,
@@ -463,15 +470,18 @@ def get_cliente_cuenta_corriente(
                     "total_esperado": total_esperado,
                     "total_cobrado": total_cobrado,
                     "saldo_pendiente": saldo,
-                    "estado": cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado) if cuota.estado else "-",
+                    "estado": EstadoCuota.ANULADA.value if is_rechazado else cuota_est_str,
                     "dueno": dueno,
                     "detalle_cobranzas": detalle_cobranzas
                 })
                 
+            if is_rechazado:
+                continue
+
             # PENALTY (Cancelación Anticipada) logic
             # Solo aplica cuotas futuras (vencimiento > mes actual)
             # Y necesitamos contar las cuotas pendientes
-            cuotas_pendientes = len([q for q in c.cuotas if q.estado and str(q.estado.value if hasattr(q.estado, "value") else q.estado) not in ["CANCELADA", "NO COMPRADA"]])
+            cuotas_pendientes = len([q for q in c.cuotas if q.estado and str(q.estado.value if hasattr(q.estado, "value") else q.estado) not in ["CANCELADA", "NO COMPRADA", "NO_COMPRADA", "ANULADA"]])
             valid_pen = [p for p in all_penalties if p.socio_originador_id in (c.socio_originador_id, None) and p.plazo_hasta > cuotas_pendientes]
             has_real_penalty = any(q.nro_cuota == 99 and str(q.estado.value if hasattr(q.estado, "value") else q.estado) == "PENDIENTE" for q in c.cuotas)
             
@@ -483,6 +493,9 @@ def get_cliente_cuenta_corriente(
                 hoy_mes = hoy.replace(day=1)
                 total_futuro = 0.0
                 for cuota in c.cuotas:
+                    q_est = str(cuota.estado.value if hasattr(cuota.estado, "value") else cuota.estado)
+                    if q_est in ("ANULADA", "NO COMPRADA", "NO_COMPRADA"):
+                        continue
                     if cuota.fecha_vencimiento:
                         vto_mes = cuota.fecha_vencimiento.replace(day=1)
                         if vto_mes > hoy_mes:
@@ -590,7 +603,7 @@ def update_cliente(
                     )
                     for cuota in cred.cuotas:
                         cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
-                        if cuota_est not in [EstadoCuota.CANCELADA.value, EstadoCuota.NO_COMPRADA.value]:
+                        if cuota_est not in [EstadoCuota.CANCELADA.value, EstadoCuota.NO_COMPRADA.value, "NO_COMPRADA", EstadoCuota.ANULADA.value]:
                             cuota.estado = EstadoCuota.INCOBRABLE.value
             elif nuevo_estado_str == EstadoClienteEnum.ACTIVO.value:
                 from datetime import date

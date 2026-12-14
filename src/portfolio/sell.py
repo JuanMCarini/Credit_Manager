@@ -5,7 +5,7 @@ from datetime import date
 from typing import Optional, Union
 
 import pandas as pd
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from src.database.connection import SessionLocal
@@ -45,6 +45,26 @@ class PortfolioSell:
         self.cartera = None
         self.df_cuotas_venta = None
 
+    def _validate_installments_not_rejected(self, cuotas_ids: list[int]) -> None:
+        if not cuotas_ids:
+            return
+        invalid = (
+            self.db.query(Cuota.id)
+            .join(Credito, Cuota.credito_id == Credito.id)
+            .filter(
+                Cuota.id.in_(cuotas_ids),
+                or_(
+                    Credito.estado == EstadoCredito.RECHAZADO,
+                    Cuota.estado == EstadoCuota.ANULADA,
+                ),
+            )
+            .first()
+        )
+        if invalid is not None:
+            raise ValueError(
+                "No se pueden vender o ceder cuotas de créditos en estado RECHAZADO o cuotas ANULADAS."
+            )
+
     def fetch_available_installments_for_sale(
         self,
         mora: bool = True,
@@ -74,8 +94,6 @@ class PortfolioSell:
                 actualizar_estados(db_session=self.db)
                 cuotas_admitidas.append(EstadoCuota.MOROSA)
                 creditos_admitidos.append(EstadoCredito.MOROSO)
-
-            from sqlalchemy import or_
 
             estado_condition = Cuota.estado_cesion == EstadoCuotaCedida.NO_VENDIDA
             if cartera_id:
@@ -108,6 +126,8 @@ class PortfolioSell:
                 .join(Credito, Cuota.credito_id == Credito.id)
                 .outerjoin(Cartera, Credito.cartera_id == Cartera.id)
                 .filter(
+                    Credito.estado != EstadoCredito.RECHAZADO,
+                    Cuota.estado != EstadoCuota.ANULADA,
                     Credito.estado.in_(creditos_admitidos),
                     Cuota.estado.in_(cuotas_admitidas),
                     estado_condition,
@@ -250,9 +270,15 @@ class PortfolioSell:
         if df_seleccion is None or df_seleccion.empty:
             raise ValueError("No installments selected for sale.")
 
+        cuotas_ids = [int(cid) for cid in df_seleccion["cuota_id"].tolist()]
+        self._validate_installments_not_rejected(cuotas_ids)
+
         cartera = self.db.query(Cartera).filter(Cartera.id == cartera_id).first()
         if not cartera:
             raise ValueError("Cartera no encontrada.")
+
+        new_cuotas_ids = [int(cid) for cid in df_seleccion["cuota_id"].tolist()]
+        self._validate_installments_not_rejected(new_cuotas_ids)
 
         fecha_venta_date = normalize_date(fecha_venta, date)
 
@@ -294,7 +320,6 @@ class PortfolioSell:
         old_cuotas_ids = [op.cuota_id for op in old_operaciones]
 
         # We need to revert the old ones that are NOT in the new selection
-        new_cuotas_ids = df_seleccion["cuota_id"].tolist()
         cuotas_to_revert = set(old_cuotas_ids) - set(new_cuotas_ids)
 
         if cuotas_to_revert:
@@ -358,6 +383,9 @@ class PortfolioSell:
         if df_seleccion is None or df_seleccion.empty:
             raise ValueError("No installments selected for sale.")
 
+        cuotas_ids = [int(cid) for cid in df_seleccion["cuota_id"].tolist()]
+        self._validate_installments_not_rejected(cuotas_ids)
+
         fecha_venta_date = normalize_date(fecha_venta, date)
 
         # 1. Partner (Comprador)
@@ -415,8 +443,6 @@ class PortfolioSell:
         df_seleccion["valor_actual_venta"] = va_calculado
 
         # 4. Database updates (OperacionCartera and Cuota state)
-        cuotas_ids = df_seleccion["cuota_id"].tolist()
-
         try:
             # Create OperacionCartera mapping records
             operaciones = [

@@ -11,7 +11,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from src.database import SessionLocal
-from src.database.models import Credito, Cuota, EstadoCuota, TipoCredito
+from src.database.models import Credito, Cuota, EstadoCredito, EstadoCuota, TipoCredito
 from src.utils.dates import normalize_date
 
 
@@ -80,6 +80,14 @@ class PenaltyManager:
             raise ValueError(
                 f"Origin credit with ID {credito_origen_id} not found."
             )
+
+        estado_original = (
+            original_credit.estado.value
+            if hasattr(original_credit.estado, "value")
+            else str(original_credit.estado)
+        )
+        if estado_original == EstadoCredito.RECHAZADO.value:
+            raise ValueError("Cannot generate PENALTY for a RECHAZADO credit.")
 
         cliente_cuil = original_credit.cliente_cuil
 

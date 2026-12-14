@@ -54,6 +54,14 @@ En la captura anterior podés identificar los tres elementos principales de la p
 
 \subsection*{Revisar y confirmar en la Vista Previa}
 
+\begin{alerta}[Bloqueo de cobranzas sobre créditos \texttt{RECHAZADO} y cuotas \texttt{ANULADA}]
+El motor de cobranzas (\texttt{CollectionManager}) bloquea cualquier imputación de pago sobre créditos en estado \texttt{RECHAZADO} o cuotas \texttt{ANULADA}:
+\begin{itemize}
+  \item Si en \textbf{Cobranza Individual} o \textbf{Masiva} buscás por \textbf{ID del Crédito} o \textbf{ID Externo} de un préstamo \texttt{RECHAZADO}, el sistema rechaza la operación con un mensaje de error explícito (y en cargas masivas lo lista en la solapa \textbf{Errores} de la vista previa).
+  \item Cuando imputás por \textbf{CUIL}, \textbf{DNI}, \textbf{CUIT del Socio/Proveedor} o \textbf{ID de Cartera}, el motor excluye automáticamente todo crédito \texttt{RECHAZADO} y toda cuota \texttt{ANULADA} para no asignar pagos sobre operaciones anuladas.
+\end{itemize}
+\end{alerta}
+
 Ninguna de las tres modalidades guarda cambios de forma directa: todas abren primero la ventana \textbf{Vista Previa} (\texttt{CobranzaPreviewModal}) para que controles cada peso antes de confirmar.
 
 \captura[width=0.94\textwidth]{img/20_cobranza_preview_modal.png}{Modal de Vista Previa de Cobranza mostrando la imputación en cascada cuota por cuota antes de persistir.}

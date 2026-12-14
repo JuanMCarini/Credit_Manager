@@ -4,7 +4,7 @@ from pandas import DataFrame, Period
 from sqlalchemy import func
 
 from src.database import SessionLocal
-from src.database.models import PerfilTransaccional, Empleador, SocioComercial, ReglasPerfilTransaccional, RiesgoCliente, RepetAuditLog, Cliente, Credito, TipoCredito, Cuota, Cobranza
+from src.database.models import PerfilTransaccional, Empleador, SocioComercial, ReglasPerfilTransaccional, RiesgoCliente, RepetAuditLog, Cliente, Credito, EstadoCredito, TipoCredito, Cuota, Cobranza
 from src.logic.uif.perfil_transaccional import cuota_afectable
 from src.utils import select_directory
 
@@ -31,6 +31,7 @@ def reportes_uif(save: bool = False, year: str | None = None, month: str | None 
             )
             .join(Cuota, Cuota.credito_id == Credito.id)
             .join(Cobranza, Cobranza.cuota_id == Cuota.id)
+            .filter(Credito.estado != EstadoCredito.RECHAZADO)
         )
         if periodo:
             subq_cob = subq_cob.filter(Cobranza.fecha <= periodo.end_time)
@@ -49,7 +50,10 @@ def reportes_uif(save: bool = False, year: str | None = None, month: str | None 
                     .join(Credito, Credito.cliente_cuil == Cliente.cuil)
                     .outerjoin(subq_cob, subq_cob.c.cliente_cuil == Cliente.cuil)
                     .group_by(Cliente.cuil)
-                    .filter(Credito.tipo_credito != TipoCredito.PENALTY))
+                    .filter(
+                        Credito.tipo_credito != TipoCredito.PENALTY,
+                        Credito.estado != EstadoCredito.RECHAZADO,
+                    ))
 
         if periodo:
             query = (query.filter(Credito.fecha_emision <= periodo.end_time))

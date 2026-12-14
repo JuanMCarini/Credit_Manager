@@ -8,7 +8,7 @@ import math
 from typing import Dict, Any, List, Optional
 
 from src.database import get_db
-from src.database.models.creditos.creditos import Credito, Cuota
+from src.database.models.creditos.creditos import Credito, Cuota, EstadoCredito
 from src.database.models.creditos.cobranzas import Cobranza, TipoCobranzaEnum, Proceso, EstadoProcesoEnum
 from src.database.models.socios import TasaYComision, Relacion
 from src.database.models.cheques import Cheque
@@ -91,7 +91,8 @@ def calcular_colocacion(
     ).filter(
         Credito.fecha_emision >= start_date,
         Credito.fecha_emision <= end_date,
-        Credito.comision_id.isnot(None)
+        Credito.comision_id.isnot(None),
+        Credito.estado != EstadoCredito.RECHAZADO,
     ).options(
         joinedload(Credito.comision).joinedload(TasaYComision.socio_originador),
         joinedload(Credito.comision).joinedload(TasaYComision.socio_intermediario)
@@ -176,6 +177,7 @@ def calcular_cobranza(
             TipoCobranzaEnum.AJUSTE.value
         ]),
         Credito.comision_id.isnot(None),
+        Credito.estado != EstadoCredito.RECHAZADO,
         or_(
             Cobranza.proceso_id.is_(None),
             Proceso.estado == EstadoProcesoEnum.COMPLETADO.value

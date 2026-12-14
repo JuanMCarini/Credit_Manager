@@ -106,6 +106,10 @@ En la captura anterior podés ubicar los tres bloques principales:
   \item Si cambiás filtros o excluís créditos dentro del modal, usá \textbf{Recalcular} (o \textbf{Filtros Avanzados} $>$ \textbf{Aplicar y Re-generar}). Cuando el precio y el detalle estén correctos, confirmá el guardado. La operación quedará registrada inicialmente en estado \texttt{PENDIENTE}.
 \end{enumerate}
 
+\begin{alerta}[Exclusión de créditos \texttt{RECHAZADO} y bloqueo recíproco por cesiones]
+Los créditos en estado \texttt{RECHAZADO} y las cuotas en estado \texttt{ANULADA} quedan automáticamente excluidos y bloqueados en la selección, ejecución y actualización de cualquier \textbf{Venta de Cartera}. De manera recíproca, si un crédito ya posee cuotas cedidas/vendidas en cartera o \textbf{Liquidaciones} registradas, el sistema bloquea su pase a estado \texttt{RECHAZADO} para preservar la integridad contable frente al comprador.
+\end{alerta}
+
 \subsection{Paso a paso: Cómo cargar una Compra de Cartera}
 
 \begin{enumerate}

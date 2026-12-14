@@ -364,6 +364,13 @@ def procesar_documentos_web_carga(file_paths: list, db_session: Session, upload_
                 errores.append(f"Archivo {filename}: Crédito ID {id_externo} no encontrado en BD")
                 continue
 
+            estado_cred = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+            if transfer_match and estado_cred == EstadoCredito.RECHAZADO.value:
+                errores.append(
+                    f"Archivo {filename}: No se pueden subir comprobantes de transferencia para el crédito {credito.id} porque está en estado RECHAZADO."
+                )
+                continue
+
             creditos_afectados.add(credito.id)
             transferencia = None
 

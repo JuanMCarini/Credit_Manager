@@ -66,7 +66,7 @@ const CreditShiftVencimientosModal = ({ credito, onClose, onSuccess }) => {
   }, [sentido, cantidadMeses]);
 
   const cuotasElegibles = useMemo(() => {
-    return cuotas.filter((c) => !['CANCELADA', 'NO COMPRADA'].includes(c.estado));
+    return cuotas.filter((c) => !['CANCELADA', 'NO COMPRADA', 'ANULADA'].includes(c.estado));
   }, [cuotas]);
 
   const cuotasCanceladasCount = useMemo(() => {

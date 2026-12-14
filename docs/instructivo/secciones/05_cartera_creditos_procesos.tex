@@ -14,12 +14,12 @@ Cada crédito otorgado en \textbf{Credit Manager} inicia su recorrido en el asis
     \node[cmNode, fill=cmBadgeSigned!18, draw=cmBadgeSigned, text width=2.0cm, minimum width=1.8cm, right=5mm of apr] (fir) {FIRMADO};
     \node[cmSuccessNode, text width=2.0cm, minimum width=1.8cm, right=5mm of fir] (act) {ACTIVO};
 
-    \node[cmErrNode, fill=cmBadgeRejected!16, draw=cmBadgeRejected, text width=2.1cm, minimum width=1.8cm, below=12mm of apr] (rec) {RECHAZADO};
-    \node[cmWarnNode, text width=2.0cm, minimum width=1.8cm, below=12mm of act] (mor) {MOROSO};
+    \node[cmErrNode, fill=cmBadgeRejected!16, draw=cmBadgeRejected, text width=3.1cm, minimum width=2.4cm, below=16mm of apr, xshift=4mm] (rec) {RECHAZADO\\{\scriptsize (Cuotas $\rightarrow$ ANULADA)}};
+    \node[cmWarnNode, text width=2.0cm, minimum width=1.8cm, below=14mm of act] (mor) {MOROSO};
     \node[cmSuccessNode, fill=cmEmerald!22, text width=2.2cm, minimum width=1.8cm, right=17mm of mor] (can) {CANCELADO};
 
-    \node[cmNode, fill=cmJudicial!18, draw=cmJudicial, text width=2.0cm, minimum width=1.8cm, below=12mm of mor, xshift=-1.6cm] (jud) {JUDICIAL};
-    \node[cmErrNode, text width=2.2cm, minimum width=1.8cm, below=12mm of mor, xshift=1.8cm] (inc) {INCOBRABLE};
+    \node[cmNode, fill=cmJudicial!18, draw=cmJudicial, text width=2.0cm, minimum width=1.8cm, below=14mm of mor, xshift=-1.6cm] (jud) {JUDICIAL};
+    \node[cmErrNode, text width=2.2cm, minimum width=1.8cm, below=14mm of mor, xshift=1.8cm] (inc) {INCOBRABLE};
 
     \draw[cmArrow] (alta) -- (apr);
     \draw[cmArrow] (apr) -- (fir);
@@ -29,17 +29,44 @@ Cada crédito otorgado en \textbf{Credit Manager} inicia su recorrido en el asis
     \draw[cmArrow] ([xshift=4mm]mor.north) -- node[right, font=\sffamily\scriptsize, align=left]{Cobro / Correr\\vencimientos} ([xshift=4mm]act.south);
     \draw[cmArrow] (mor.east) -- node[above, font=\sffamily\scriptsize]{Pago total} (can.west);
 
-    \draw[cmDashedArrow] (apr.south) -- (rec.north);
-    \draw[cmDashedArrow] (fir.south) |- (rec.east);
+    % Transición a RECHAZADO desde cualquier estado sin movimientos + reversibilidad
+    \draw[cmDashedArrow, <->] (apr.south) -- node[left, font=\sffamily\scriptsize, align=right]{Sin movs.\\+ motivo} ([xshift=-4mm]rec.north);
+    \draw[cmDashedArrow, <->] (fir.south) |- ([yshift=2.5mm]rec.east) node[pos=0.22, right, font=\sffamily\scriptsize, align=left]{Desde/hacia cualquier\\estado sin cobros,\\liquid. ni cesiones};
     \draw[cmDashedArrow] (mor.south) -- (jud.north);
     \draw[cmDashedArrow] (mor.south) -- (inc.north);
     \draw[cmDashedArrow] (jud.east) -- (inc.west);
+
+    \node[
+      rectangle,
+      rounded corners=3pt,
+      draw=cmBadgeRejected!80,
+      fill=cmBadgeRejected!8,
+      text=cmDarkBg,
+      font=\sffamily\scriptsize,
+      text width=5.6cm,
+      align=left,
+      inner sep=5pt,
+      below=6mm of rec
+    ] (recNote) {\textbf{Regla \texttt{RECHAZADO} / \texttt{ANULADA}:}\\
+      $\bullet$ \textbf{Elegible:} 0 cobranzas, 0 liquidaciones y 0 cuotas cedidas/vendidas.\\
+      $\bullet$ \textbf{Cuotas \texttt{ANULADA}:} no pasan a \texttt{MOROSA}; preservan cronograma.\\
+      $\bullet$ \textbf{Reversible:} restaura cuotas a \texttt{PENDIENTE} o \texttt{MOROSA} según vto.\\
+      $\bullet$ \textbf{Cascada:} recalcula \texttt{Estado} del cliente al instante.};
   \end{tikzpicture}
-  \caption{Ciclo de vida del crédito y transiciones de estado disponibles en Credit Manager.}
+  \caption{Ciclo de vida del crédito, estado \texttt{RECHAZADO}, cuotas \texttt{ANULADA} y transiciones disponibles en Credit Manager.}
 \end{figure}
 
+\subsection*{Reglas del ciclo de vida \texttt{RECHAZADO} y cuotas \texttt{ANULADA}}
+
+\begin{itemize}
+  \item \textbf{Elegibilidad desde cualquier estado y motivo obligatorio:} podés pasar un crédito a \texttt{RECHAZADO} desde \textbf{cualquier estado} (\texttt{APROBADO}, \texttt{FIRMADO}, \texttt{ACTIVO}, \texttt{MOROSO}, \texttt{JUDICIAL}, \texttt{INCOBRABLE} o \texttt{CANCELADO}) \textbf{únicamente} cuando no tenga \textbf{ninguna cobranza}, \textbf{ninguna liquidación} ni \textbf{cuotas cedidas o vendidas en cartera} (si existe alguno de esos movimientos, el sistema bloquea el cambio). Además, es \textbf{obligatorio} ingresar un \textbf{motivo}.
+  \item \textbf{Cuotas en estado \texttt{ANULADA} (sin mora automática):} al declararse \texttt{RECHAZADO}, todas las cuotas del crédito pasan a estado \texttt{ANULADA}, conservando su cronograma original (capital, interés, IVA y fechas de vencimiento) para auditoría. Las cuotas \texttt{ANULADA} nunca avanzan a \texttt{MOROSA} aunque pase su fecha de vencimiento.
+  \item \textbf{Reversibilidad y recálculo inmediato del cliente:} si revertís un crédito desde \texttt{RECHAZADO} hacia otro estado, cada cuota \texttt{ANULADA} se restaura automáticamente a \texttt{PENDIENTE} (si aún no venció) o a \texttt{MOROSA} (si su vencimiento es anterior a hoy). Tanto al rechazar como al revertir, el sistema recalcula de inmediato el estado del cliente (pasando a \texttt{INACTIVO} si no le quedan otros créditos activos).
+  \item \textbf{Historial preservado y operaciones bloqueadas:} las transferencias y documentos de legajo ya registrados se conservan como historial (mostrando una advertencia en el modal si existen transferencias al rechazar), pero queda bloqueada la carga de nuevos comprobantes de transferencia mientras el crédito siga \texttt{RECHAZADO}. También quedan bloqueados sobre créditos \texttt{RECHAZADO}: \textbf{cobranzas}, \textbf{corrimiento de vencimientos}, \textbf{punitorios (\texttt{PENALTY})}, \textbf{renovación/refinanciación} y \textbf{venta en cartera}, y el crédito se excluye de saldos, reportes (BCRA/UIF), comisiones y cupo disponible.
+\end{itemize}
+
 \begin{consejo}[¿Cuándo podés eliminar un crédito por error de carga?]
-Por seguridad contable, el botón \textbf{Eliminar} de la grilla de créditos solo se habilita cuando el préstamo está en estado \texttt{APROBADO} o \texttt{FIRMADO}. Una vez que pasa a \texttt{ACTIVO} o tiene movimientos, ya no puede eliminarse; si necesitás anular una operación no desembolsada, cambiá su estado a \texttt{RECHAZADO}.
+Por seguridad contable, el botón \textbf{Eliminar} (\texttt{DELETE}) de la grilla de créditos se habilita cuando el préstamo está en estado \texttt{APROBADO}, \texttt{FIRMADO} o \texttt{RECHAZADO}, siempre que no registre cobranzas, liquidaciones ni cuotas cedidas/vendidas en cartera. Si el préstamo ya tiene movimientos, no puede eliminarse ni rechazarse; si no tuvo movimientos y querés anularlo conservando trazabilidad, pasalo a \texttt{RECHAZADO} (y desde allí también podés eliminarlo definitivamente si corresponde).
 \end{consejo}
 
 \section{Alta de Crédito: asistente guiado en 5 pasos (\texttt{/alta-credito})}
@@ -59,7 +86,7 @@ En la captura del \textbf{Paso 4} se destacan tres sectores numerados:
 
 \begin{itemize}
   \item \textbf{(1) Encabezado de etapa y navegación:} Identifica en qué paso del asistente de 5 pasos estás parado y te permite volver al perfil transaccional si necesitás corregir un ingreso.
-  \item \textbf{(2) Los 4 paneles de evaluación en vivo:} Antes de simular, revisás en una sola mirada: \textbf{Situación BCRA (Central de Deudores)}, \textbf{Perfil de Riesgo UIF}, \textbf{Cuota Afectable} (sueldo base, cupo máximo y tabla de capital neto máximo por plazo) y \textbf{Situación Crediticia con la Empresa} (créditos previos, cuotas adeudadas y deuda total interna).
+  \item \textbf{(2) Los 4 paneles de evaluación en vivo:} Antes de simular, revisás en una sola mirada: \textbf{Situación BCRA (Central de Deudores)}, \textbf{Perfil de Riesgo UIF}, \textbf{Cuota Afectable} (sueldo base, cupo máximo y tabla de capital neto máximo por plazo) y \textbf{Situación Crediticia con la Empresa} (créditos previos, cuotas adeudadas y deuda total interna, excluyendo créditos \texttt{RECHAZADO} y cuotas \texttt{ANULADA} del cómputo de deuda y cupo disponible).
   \item \textbf{(3) Formulario de condiciones del crédito:} Elegí el \textbf{Socio Originador} (si el empleador tiene uno asociado, se preselecciona solo), escribí el \textbf{Capital Neto (Mano)} que va a recibir el cliente, seleccioná las \textbf{Condiciones (Plazo y TNA)} activas (filtradas automáticamente para que no excedan el cupo máximo disponible), verificá \textbf{Tipo de Crédito} (\textit{Sistema Francés}), \textbf{Fecha de Emisión} e \textbf{ID Externo} opcional, y tocá \botonui{Simular Crédito}.
 \end{itemize}
 
@@ -83,7 +110,7 @@ En \menupath{Cartera de Créditos > Créditos > Listado de Créditos} consultás
 \captura[width=0.94\textwidth]{img/15_listado_creditos.png}{Listado de Créditos: control de Fecha Corte y las 8 acciones disponibles por crédito.}
 
 \begin{enumerate}
-  \item \textbf{(1) Fecha Corte y herramientas superiores:} Elegí la \textbf{Fecha Corte} arriba a la derecha para calcular en vivo el \textbf{Saldo Mora} y los \textbf{Días Mora} de cada crédito a esa fecha exacta. Además tenés los botones \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} y \botonui{Exportar a Excel}, junto con filtros tipo Excel en cada columna (\textbf{ID}, \textbf{ID Externo}, \textbf{Originador}, \textbf{Cliente CUIL}, \textbf{Capital Originado}, \textbf{Plazo}, \textbf{TNA}, \textbf{ID Tasa}, \textbf{Tipo Crédito}, \textbf{Estado}, \textbf{Saldo Mora}, \textbf{Días Mora}, \textbf{Fecha Emisión} y \textbf{1er Vencimiento}).
+  \item \textbf{(1) Fecha Corte y herramientas superiores:} Elegí la \textbf{Fecha Corte} arriba a la derecha para calcular en vivo el \textbf{Saldo Mora} y los \textbf{Días Mora} de cada crédito a esa fecha exacta (los créditos \texttt{RECHAZADO} permanecen visibles y filtrables en el listado, siempre con \textbf{Saldo Mora} y \textbf{Días Mora} en \texttt{0}). Además tenés los botones \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} y \botonui{Exportar a Excel}, junto con filtros tipo Excel en cada columna (\textbf{ID}, \textbf{ID Externo}, \textbf{Originador}, \textbf{Cliente CUIL}, \textbf{Capital Originado}, \textbf{Plazo}, \textbf{TNA}, \textbf{ID Tasa}, \textbf{Tipo Crédito}, \textbf{Estado}, \textbf{Saldo Mora}, \textbf{Días Mora}, \textbf{Fecha Emisión} y \textbf{1er Vencimiento}).
   \item \textbf{(2) Las 8 acciones por fila:} Cada crédito ofrece hasta ocho botones en la columna \textbf{Acciones} (si ingresás con rol \rolbadge{Auditor / Solo Lectura}, los últimos tres botones mutadores permanecen ocultos):
 \end{enumerate}
 
@@ -100,15 +127,15 @@ En \menupath{Cartera de Créditos > Créditos > Listado de Créditos} consultás
     \hline
     \textbf{3. Ver Historial de Estados} & Muestra quién y cuándo cambió de estado el crédito y con qué motivo (también se abre haciendo clic sobre la insignia del estado). \\
     \hline
-    \textbf{4. Ver Transferencias} & Muestra el detalle de transferencias al cliente y gastos, con subida/consulta de comprobantes bancarios. \\
+    \textbf{4. Ver Transferencias} & Muestra el detalle de transferencias al cliente y gastos; las transferencias previas se conservan como historial si el crédito pasa a \texttt{RECHAZADO}. \\
     \hline
-    \textbf{5. Ver Legajo} & Permite descargar los documentos Word/PDF armados desde Papelería, subir archivos escaneados (DNI, recibos, pagaré) y fusionar el legajo en PDF. \\
+    \textbf{5. Ver Legajo} & Permite descargar los documentos Word/PDF armados desde Papelería, subir archivos escaneados (DNI, recibos, pagaré) y fusionar el legajo en PDF. Mientras el crédito está \texttt{RECHAZADO}, los documentos previos se preservan como historial pero queda bloqueada la vinculación de nuevos comprobantes de transferencia. \\
     \hline
-    \textbf{6. Correr Vencimientos} & Desplaza hacia adelante o atrás las fechas de vencimiento de cuotas no canceladas (deshabilitado si el crédito está \texttt{CANCELADO}). \\
+    \textbf{6. Correr Vencimientos} & Desplaza hacia adelante o atrás las fechas de vencimiento de cuotas activas (deshabilitado si el crédito está \texttt{CANCELADO} o \texttt{RECHAZADO}; excluye cuotas \texttt{ANULADA}). \\
     \hline
-    \textbf{7. Editar Estado} & Cambia el estado del crédito entre \texttt{APROBADO}, \texttt{FIRMADO}, \texttt{ACTIVO}, \texttt{CANCELADO}, \texttt{MOROSO}, \texttt{RECHAZADO}, \texttt{JUDICIAL} e \texttt{INCOBRABLE}, registrando un motivo. \\
+    \textbf{7. Editar Estado} & Cambia el estado del crédito entre \texttt{APROBADO}, \texttt{FIRMADO}, \texttt{ACTIVO}, \texttt{CANCELADO}, \texttt{MOROSO}, \texttt{RECHAZADO}, \texttt{JUDICIAL} e \texttt{INCOBRABLE}. Al seleccionar \texttt{RECHAZADO} exige \textbf{motivo obligatorio}, valida ausencia de cobranzas/liquidaciones/cesiones, muestra advertencia si ya hay transferencias registradas y recalcula el estado del cliente; permite revertir \texttt{RECHAZADO} restaurando cuotas \texttt{ANULADA}. \\
     \hline
-    \textbf{8. Eliminar} & Elimina el crédito únicamente cuando su estado es \texttt{APROBADO} o \texttt{FIRMADO}. \\
+    \textbf{8. Eliminar} & Elimina definitivamente el crédito cuando su estado es \texttt{APROBADO}, \texttt{FIRMADO} o \texttt{RECHAZADO} (siempre que no tenga cobranzas, liquidaciones ni cuotas cedidas/vendidas). \\
     \hline
   \end{tabular}
   \caption{Las 8 acciones disponibles por fila en el Listado de Créditos.}
@@ -138,8 +165,8 @@ Prestá atención a los dos sectores señalados en la captura:
   \item \textbf{(1) Cuotas, cobros y punitorios \texttt{PENALTY}:} Cada fila muestra crédito, número de cuota, vencimiento, dueño actual de la cuota, capital, interés, punitorios, IVA, total esperado, total cobrado, saldo pendiente y estado.
   \begin{itemize}
     \item Si una cuota tiene un cobro aplicado, podés desplegarlo para ver el recibo y, si fue un error, usar el botón de eliminar cobranza para revertir el pago y recalcular los saldos.
-    \item En cuotas con saldo pendiente, el botón de cobro directo te permite abrir la vista previa de cobranza por ese saldo exacto.
-    \item Cuando el crédito registra atrasos y activás \textbf{Cancelación Anticipada} (o consultás punitorios acumulados), puede mostrarse la fila especial \texttt{PENALTY} con el botón \botonui{Crear}: al presionarlo, el sistema asienta definitivamente el punitorio calculado como una cuota real a cobrar en el crédito.
+    \item En cuotas con saldo pendiente, el botón de cobro directo te permite abrir la vista previa de cobranza por ese saldo exacto. En créditos \texttt{RECHAZADO}, sus cuotas figuran con la insignia \texttt{ANULADA}, saldo pendiente \texttt{-} (cero), punitorios en cero y sin botón de cobro.
+    \item Cuando un crédito vigente registra atrasos y activás \textbf{Cancelación Anticipada} (o consultás punitorios acumulados), puede mostrarse la fila especial \texttt{PENALTY} con el botón \botonui{Crear}: al presionarlo, el sistema asienta definitivamente el punitorio calculado como una cuota real a cobrar en el crédito (esta fila y la generación de punitorios quedan bloqueadas si el crédito está \texttt{RECHAZADO}).
   \end{itemize}
   \item \textbf{(2) Barra de controles superiores:}
   \begin{itemize}
@@ -163,7 +190,7 @@ Sirve para vincular decenas de comprobantes o legajos PDF/JPG/PNG (sueltos o den
 
 \begin{itemize}
   \item \textbf{Para legajos de créditos:} nombrá cada archivo incluyendo el \textbf{ID} o \textbf{ID Externo} del crédito (por ejemplo, \texttt{contrato-664.pdf}).
-  \item \textbf{Para comprobantes de transferencia:} respetá el formato \texttt{T-ID-N} (por ejemplo, \texttt{T-664-1.jpg} para la primera transferencia del crédito \texttt{664}).
+  \item \textbf{Para comprobantes de transferencia:} respetá el formato \texttt{T-ID-N} (por ejemplo, \texttt{T-664-1.jpg} para la primera transferencia del crédito \texttt{664}). Si el crédito se encuentra en estado \texttt{RECHAZADO}, el sistema bloquea la carga de comprobantes de transferencia y reporta el error sin guardar el archivo (de igual modo, las importaciones masivas de proveedores impiden agregar transferencias sobre créditos \texttt{RECHAZADO}).
   \item Seleccioná los archivos o el \texttt{.zip} y hacé clic en \botonui{Subir y Procesar Archivos}. Al finalizar, verás el resumen de \textbf{Procesados con éxito} y una tabla filtrable con el detalle de los archivos que tuvieron algún error de nombre o coincidencia.
 \end{itemize}
 

@@ -141,7 +141,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
 
   const processedData = React.useMemo(() => {
     let result = [...data].map(c => {
-      if (c.estado === 'NO COMPRADA') {
+      if (c.estado === 'NO COMPRADA' || c.estado === 'ANULADA') {
         return { ...c, saldo_pendiente: 0 };
       }
       return c;
@@ -219,6 +219,9 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
 
   const totals = React.useMemo(() => {
     return sortedData.reduce((acc, curr) => {
+      if (curr.estado === 'ANULADA') {
+        return acc;
+      }
       let netCapital = curr.capital || 0;
       let netInteres = curr.interes || 0;
       let netPunitorio = curr.int_punitorio || 0;
@@ -264,7 +267,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
         'IVA': c.iva,
         'Total': c.total_esperado,
         'Total Cobrado': c.total_cobrado ? -c.total_cobrado : 0,
-        'Saldo Pendiente': c.estado === 'CANCELADA' || c.estado === 'NO COMPRADA' ? 0 : c.saldo_pendiente
+        'Saldo Pendiente': ['CANCELADA', 'NO COMPRADA', 'ANULADA'].includes(c.estado) ? 0 : c.saldo_pendiente
       });
       if (c.detalle_cobranzas && c.detalle_cobranzas.length > 0) {
         c.detalle_cobranzas.forEach(cob => {
@@ -519,19 +522,31 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                             color: (c.estado === 'MOROSA' || c.estado === 'INCOBRABLE') ? 'var(--error)' : c.estado === 'PENDIENTE' ? 'var(--accent-secondary)' : 'inherit',
                             fontWeight: 500
                           }}>
-                            {c.estado === 'CANCELADA' || c.estado === 'NO COMPRADA' ? '-' : formatCurrency(c.saldo_pendiente)}
+                            {['CANCELADA', 'NO COMPRADA', 'ANULADA'].includes(c.estado) ? '-' : formatCurrency(c.saldo_pendiente)}
                           </td>
                           <td>
-                            <span style={{
-                              padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 600,
-                              background: c.estado === 'CANCELADA' ? 'var(--accent-secondary)' : (c.estado === 'MOROSA' || c.estado === 'INCOBRABLE') ? 'var(--error)' : c.estado === 'NO COMPRADA' ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.1)',
-                              color: '#fff'
-                            }}>
+                            <span
+                              className={`status-badge status-${(c.estado || '').toLowerCase().replace(/\s+/g, '-')}`}
+                              style={{
+                                padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 600,
+                                background: c.estado === 'CANCELADA'
+                                  ? 'var(--accent-secondary)'
+                                  : (c.estado === 'MOROSA' || c.estado === 'INCOBRABLE')
+                                    ? 'var(--error)'
+                                    : c.estado === 'NO COMPRADA'
+                                      ? 'rgba(255,255,255,0.3)'
+                                      : c.estado === 'ANULADA'
+                                        ? 'rgba(100, 116, 139, 0.25)'
+                                        : 'rgba(255,255,255,0.1)',
+                                color: c.estado === 'ANULADA' ? '#cbd5e1' : '#fff',
+                                border: c.estado === 'ANULADA' ? '1px solid rgba(148, 163, 184, 0.35)' : undefined
+                              }}
+                            >
                               {c.estado}
                             </span>
                           </td>
                           <td>
-                            {(c.estado !== 'CANCELADA' && c.estado !== 'NO COMPRADA' && c.estado !== 'PENALTY') && (
+                            {!['CANCELADA', 'NO COMPRADA', 'PENALTY', 'ANULADA'].includes(c.estado) && (
                               <button 
                                 onClick={() => handleCobrar(c)} 
                                 disabled={processingCobranza}

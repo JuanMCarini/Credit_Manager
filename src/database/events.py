@@ -5,6 +5,7 @@ from src.database.models import (
     Cobranza,
     Cuota,
     Credito,
+    EstadoCredito,
     EstadoCuota,
     TipoCobranzaEnum,
     HistorialEstadoCredito,
@@ -72,7 +73,26 @@ def auto_adjust_rounding_errors(session, flush_context, instances):
         else:
             cuota = session.query(Cuota).filter(Cuota.id == cuota_id).first()
             
-        if not cuota or cuota.estado == EstadoCuota.NO_COMPRADA:
+        if not cuota:
+            continue
+
+        cuota_estado_str = (
+            cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
+        )
+        credito_estado_str = (
+            cuota.credito.estado.value
+            if cuota.credito and hasattr(cuota.credito.estado, "value")
+            else (
+                str(cuota.credito.estado)
+                if cuota.credito and cuota.credito.estado is not None
+                else None
+            )
+        )
+        if (
+            cuota_estado_str
+            in (EstadoCuota.NO_COMPRADA.value, "NO_COMPRADA", EstadoCuota.ANULADA.value)
+            or credito_estado_str == EstadoCredito.RECHAZADO.value
+        ):
             continue
 
         # --- SINCRONIZACIÓN DE MEMORIA ---

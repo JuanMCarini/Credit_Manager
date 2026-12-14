@@ -53,7 +53,7 @@ const LegajoModal = ({ creditoId, creditoEstado, onClose }) => {
     setUploading(true);
     const formData = new FormData();
     formData.append('file', file);
-    if (selectedTransferencia) {
+    if (selectedTransferencia && creditoEstado !== 'RECHAZADO') {
       formData.append('transferencia_id', selectedTransferencia);
     }
     formData.append('es_legajo_firmado', isLegajoFirmado);
@@ -147,6 +147,24 @@ const LegajoModal = ({ creditoId, creditoEstado, onClose }) => {
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-color)', fontSize: '24px', cursor: 'pointer' }}>&times;</button>
         </div>
 
+        {creditoEstado === 'RECHAZADO' && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '16px',
+              padding: '12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(245, 158, 11, 0.14)',
+              border: '1px solid rgba(245, 158, 11, 0.45)',
+              color: '#fbbf24',
+              fontSize: '13px',
+              lineHeight: 1.45
+            }}
+          >
+            <strong>⚠️ Crédito en estado RECHAZADO:</strong> Las transferencias y documentos existentes del legajo se conservan como historial. No está permitido subir nuevos comprobantes de transferencia mientras el crédito permanezca rechazado.
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', alignItems: 'center' }}>
           <input 
             type="file" 
@@ -157,9 +175,20 @@ const LegajoModal = ({ creditoId, creditoEstado, onClose }) => {
           />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <select 
-              value={selectedTransferencia}
+              aria-label="Vincular a Transferencia"
+              value={creditoEstado === 'RECHAZADO' ? '' : selectedTransferencia}
               onChange={(e) => setSelectedTransferencia(e.target.value)}
-              style={{ padding: '8px', background: 'rgba(255,255,255,0.05)', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.1)', color: 'white' }}
+              disabled={creditoEstado === 'RECHAZADO'}
+              title={creditoEstado === 'RECHAZADO' ? 'Carga de comprobantes de transferencia bloqueada para créditos RECHAZADO' : 'Vincular a Transferencia'}
+              style={{
+                padding: '8px',
+                background: 'rgba(255,255,255,0.05)',
+                borderRadius: '4px',
+                border: '1px solid rgba(255,255,255,0.1)',
+                color: 'white',
+                opacity: creditoEstado === 'RECHAZADO' ? 0.5 : 1,
+                cursor: creditoEstado === 'RECHAZADO' ? 'not-allowed' : 'pointer'
+              }}
             >
               <option value="">Vincular a Transf. (Opcional)</option>
               {transferencias.map(t => (

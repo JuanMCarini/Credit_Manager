@@ -3,7 +3,7 @@ from typing import Optional, Union
 import pandas as pd
 from sqlalchemy.orm import Session
 from src.database.connection import SessionLocal
-from src.database.models import Cuota, EstadoCuota, Credito
+from src.database.models import Cuota, EstadoCuota, Credito, EstadoCredito
 from src.utils.dates import normalize_date
 
 
@@ -44,7 +44,10 @@ def actualizar_estados(
         # 1. Query for overdue installments that are not cancelled or excluded
         query = (
             db.query(Cuota)
+            .join(Credito, Cuota.credito_id == Credito.id)
             .filter(Cuota.estado.in_(estados_mutuables))
+            .filter(Cuota.estado != EstadoCuota.ANULADA)
+            .filter(Credito.estado != EstadoCredito.RECHAZADO)
             .filter(Cuota.fecha_vencimiento < fecha)
         )
 
@@ -56,11 +59,27 @@ def actualizar_estados(
         affected_credits = df["credito_id"].unique().tolist()
 
         # 2. Update installments and credits in memory
-        cuotas_db = db.query(Cuota).filter(Cuota.credito_id.in_(affected_credits)).all()
+        cuotas_db = (
+            db.query(Cuota)
+            .join(Credito, Cuota.credito_id == Credito.id)
+            .filter(
+                Cuota.credito_id.in_(affected_credits),
+                Cuota.estado != EstadoCuota.ANULADA,
+                Credito.estado != EstadoCredito.RECHAZADO,
+            )
+            .all()
+        )
         for cuota in cuotas_db:
             cuota.actualizar_estado(fecha)
 
-        creditos_db = db.query(Credito).filter(Credito.id.in_(affected_credits)).all()
+        creditos_db = (
+            db.query(Credito)
+            .filter(
+                Credito.id.in_(affected_credits),
+                Credito.estado != EstadoCredito.RECHAZADO,
+            )
+            .all()
+        )
         for credito in creditos_db:
             credito.actualizar_estado()
 

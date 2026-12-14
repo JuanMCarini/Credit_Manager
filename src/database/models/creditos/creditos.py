@@ -12,6 +12,8 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     DateTime,
+    inspect,
+    text,
 )
 from sqlalchemy.sql import func
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -133,7 +135,12 @@ class Credito(Base):
             logging.warning(mensaje_alerta)
             return estado_actual
 
-        cuotas_activas = [c for c in self.cuotas if (c.estado.value if isinstance(c.estado, EstadoCuota) else c.estado) != EstadoCuota.NO_COMPRADA.value]
+        cuotas_activas = [
+            c
+            for c in self.cuotas
+            if (c.estado.value if isinstance(c.estado, EstadoCuota) else c.estado)
+            not in (EstadoCuota.NO_COMPRADA.value, "NO_COMPRADA", EstadoCuota.ANULADA.value)
+        ]
 
         if not cuotas_activas:
             self.estado = EstadoCredito.CANCELADO.value
@@ -257,6 +264,7 @@ class EstadoCuota(str, enum.Enum):
     MOROSA = "MOROSA"
     CANCELADA = "CANCELADA"
     INCOBRABLE = "INCOBRABLE"
+    ANULADA = "ANULADA"
 
 
 class EstadoCuotaCedida(str, enum.Enum):
@@ -301,7 +309,20 @@ class Cuota(Base):
     def actualizar_estado(self, fecha_evaluacion: str | datetime) -> str:
         from sqlalchemy.orm import object_session
         session = object_session(self)
-        
+
+        c_est_inicial = (
+            self.estado.value
+            if isinstance(self.estado, EstadoCuota)
+            else (str(self.estado) if self.estado is not None else "")
+        )
+        cred_est = (
+            self.credito.estado.value
+            if self.credito and hasattr(self.credito.estado, "value")
+            else (str(self.credito.estado) if self.credito and self.credito.estado is not None else None)
+        )
+        if c_est_inicial == EstadoCuota.ANULADA.value or cred_est == EstadoCredito.RECHAZADO.value:
+            return c_est_inicial
+
         fecha_evaluacion = normalize_date(fecha_evaluacion)
         if self.estado in (EstadoCuota.NO_COMPRADA, EstadoCuota.NO_COMPRADA.value):
             return self.estado.value if isinstance(self.estado, EstadoCuota) else self.estado
@@ -391,3 +412,80 @@ class DocumentoLegajo(Base):
 
     def __repr__(self):
         return f"<DocumentoLegajo(id={self.id}, credito_id={self.credito_id}, nombre_archivo={self.nombre_archivo})>"
+
+
+def ensure_creditos_schema(engine) -> None:
+    """
+    Asegura de forma idempotente que el enum `estadocuota` en PostgreSQL incluya
+    el valor 'ANULADA' y alinea en una transacción separada las cuotas de créditos
+    RECHAZADO elegibles (sin cobranzas, liquidaciones ni cesiones VENTA) a 'ANULADA'.
+    """
+    try:
+        if engine.dialect.name == "postgresql":
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                has_enum = conn.execute(
+                    text(
+                        "SELECT 1 FROM pg_type "
+                        "WHERE typname = 'estadocuota' AND pg_type_is_visible(oid)"
+                    )
+                ).scalar()
+                if has_enum:
+                    conn.execute(
+                        text("ALTER TYPE estadocuota ADD VALUE IF NOT EXISTS 'ANULADA'")
+                    )
+
+        inspector = inspect(engine)
+        if not (inspector.has_table("creditos") and inspector.has_table("cuotas")):
+            return
+
+        cuota_cols = {col["name"] for col in inspector.get_columns("cuotas")}
+        extra_conds = []
+        if "estado_cesion" in cuota_cols:
+            extra_conds.append(
+                "NOT EXISTS ("
+                "SELECT 1 FROM cuotas c2 "
+                "WHERE c2.credito_id = creditos.id "
+                "AND CAST(c2.estado_cesion AS TEXT) NOT IN ('NO_VENDIDA', 'NO_COMPRADA', 'NO VENDIDA', 'NO COMPRADA')"
+                ")"
+            )
+        if inspector.has_table("cobranzas"):
+            extra_conds.append(
+                "NOT EXISTS ("
+                "SELECT 1 FROM cobranzas cob "
+                "JOIN cuotas c2 ON cob.cuota_id = c2.id "
+                "WHERE c2.credito_id = creditos.id"
+                ")"
+            )
+        if inspector.has_table("liquidaciones_cuotas"):
+            extra_conds.append(
+                "NOT EXISTS ("
+                "SELECT 1 FROM liquidaciones_cuotas liq "
+                "JOIN cuotas c2 ON liq.cuota_id = c2.id "
+                "WHERE c2.credito_id = creditos.id"
+                ")"
+            )
+        if inspector.has_table("operaciones_cartera") and inspector.has_table("carteras"):
+            extra_conds.append(
+                "NOT EXISTS ("
+                "SELECT 1 FROM operaciones_cartera op "
+                "JOIN cuotas c2 ON op.cuota_id = c2.id "
+                "JOIN carteras car ON op.cartera_id = car.id "
+                "WHERE c2.credito_id = creditos.id AND car.tipo_operacion = 'VENTA'"
+                ")"
+            )
+
+        where_extra = (" AND " + " AND ".join(extra_conds)) if extra_conds else ""
+        sql = (
+            "UPDATE cuotas "
+            "SET estado = 'ANULADA' "
+            "WHERE estado != 'ANULADA' "
+            "AND credito_id IN ("
+            "SELECT creditos.id FROM creditos "
+            f"WHERE creditos.estado = 'RECHAZADO'{where_extra}"
+            ")"
+        )
+        with engine.begin() as conn:
+            conn.execute(text(sql))
+    except Exception as exc:
+        logging.warning(f"Warning al verificar esquema de creditos: {exc}")
+        print(f"⚠️ Warning al verificar esquema de creditos: {exc}")

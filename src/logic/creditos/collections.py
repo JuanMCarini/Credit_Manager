@@ -23,6 +23,7 @@ from src.database.models import (  # noqa: E402
     Cobranza,
     Credito,
     Cuota,
+    EstadoCredito,
     EstadoCuota,
     SocioComercial,
     TipoCobranzaEnum,
@@ -153,22 +154,54 @@ class CollectionManager:
         match identificador:
             case "CREDITO_ID":
                 val_id = self._normalize_id_val(val_id, as_int=True)
-                query = query.filter(Cuota.credito_id == val_id)
+                credito = self.db.query(Credito).filter(Credito.id == val_id).first()
+                if credito and (
+                    credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+                ) == EstadoCredito.RECHAZADO.value:
+                    raise ValueError(
+                        f"No se pueden procesar cobranzas sobre el crédito #{val_id} porque está en estado RECHAZADO."
+                    )
+                query = query.join(Credito).filter(
+                    Cuota.credito_id == val_id,
+                    Credito.estado != EstadoCredito.RECHAZADO,
+                    Cuota.estado != EstadoCuota.ANULADA,
+                )
 
             case "ID_EXTERNO":
                 val_id = self._normalize_id_val(val_id, as_int=False)
-                query = query.join(Credito).filter(Credito.id_externo == val_id)
+                matching_credits = self.db.query(Credito).filter(Credito.id_externo == val_id).all()
+                if matching_credits and all(
+                    (c.estado.value if hasattr(c.estado, "value") else str(c.estado))
+                    == EstadoCredito.RECHAZADO.value
+                    for c in matching_credits
+                ):
+                    raise ValueError(
+                        f"No se pueden procesar cobranzas sobre el crédito '{val_id}' porque está en estado RECHAZADO."
+                    )
+                query = query.join(Credito).filter(
+                    Credito.id_externo == val_id,
+                    Credito.estado != EstadoCredito.RECHAZADO,
+                    Cuota.estado != EstadoCuota.ANULADA,
+                )
 
             case "CLIENTE_CUIL":
                 val_id = self._normalize_id_val(val_id, as_int=False)
-                query = query.join(Credito).filter(Credito.cliente_cuil == val_id)
+                query = query.join(Credito).filter(
+                    Credito.cliente_cuil == val_id,
+                    Credito.estado != EstadoCredito.RECHAZADO,
+                    Cuota.estado != EstadoCuota.ANULADA,
+                )
 
             case "CLIENTE_DNI":
                 val_id = self._normalize_id_val(val_id, as_int=False)
                 query = (
                     query.join(Credito)
                     .join(Cliente)
-                    .filter(Cliente.documento == val_id)
+                    .filter(
+                        Cliente.documento == val_id,
+                        Credito.estado != EstadoCredito.RECHAZADO,
+                        Cuota.estado != EstadoCuota.ANULADA,
+                    )
                 )
             case "PROVEEDOR_CUIT":
                 val_id = self._normalize_id_val(val_id, as_int=False)
@@ -179,6 +212,8 @@ class CollectionManager:
                     .filter(
                         SocioComercial.cuit == val_id,
                         Cartera.recurso == recurso,
+                        Credito.estado != EstadoCredito.RECHAZADO,
+                        Cuota.estado != EstadoCuota.ANULADA,
                         Cuota.estado.in_([EstadoCuota.PENDIENTE, EstadoCuota.MOROSA]),
                     )
                 )
@@ -191,6 +226,8 @@ class CollectionManager:
                     .filter(
                         Cartera.id == val_id,
                         Cartera.recurso == recurso,
+                        Credito.estado != EstadoCredito.RECHAZADO,
+                        Cuota.estado != EstadoCuota.ANULADA,
                         Cuota.estado.in_([EstadoCuota.PENDIENTE, EstadoCuota.MOROSA]),
                     )
                 )

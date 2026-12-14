@@ -129,6 +129,7 @@ const CreditListPage = () => {
       await axiosClient.delete(`/api/v1/creditos/${id}`);
       alert('Crédito eliminado con éxito.');
       queryClient.invalidateQueries({ queryKey: ['creditos'] });
+      queryClient.invalidateQueries({ queryKey: ['clientes'] });
     } catch (error) {
       alert("Error eliminando crédito: " + (error.response?.data?.detail || error.message));
     }
@@ -383,7 +384,19 @@ const CreditListPage = () => {
                         </button>
                         {!isAuditor && (
                           <>
-                            <button className="btn-secondary" onClick={() => setShiftVencimientosCredito({ id: c.ID, estado: c.Estado, diaVto: c["Día Vto"] })} disabled={c.Estado === 'CANCELADO'} style={{ padding: '4px 8px', fontSize: '14px', opacity: c.Estado === 'CANCELADO' ? 0.4 : 1 }} title={c.Estado === 'CANCELADO' ? "Crédito cancelado" : "Correr Vencimientos"}>
+                            <button
+                              className="btn-secondary"
+                              onClick={() => setShiftVencimientosCredito({ id: c.ID, estado: c.Estado, diaVto: c["Día Vto"] })}
+                              disabled={['CANCELADO', 'RECHAZADO'].includes(c.Estado)}
+                              style={{ padding: '4px 8px', fontSize: '14px', opacity: ['CANCELADO', 'RECHAZADO'].includes(c.Estado) ? 0.4 : 1 }}
+                              title={
+                                c.Estado === 'CANCELADO'
+                                  ? "Crédito cancelado"
+                                  : c.Estado === 'RECHAZADO'
+                                    ? "No disponible para créditos en estado RECHAZADO"
+                                    : "Correr Vencimientos"
+                              }
+                            >
                               📅
                             </button>
                             <button className="btn-secondary" onClick={() => setEditCredito({ id: c.ID, estado: c.Estado })} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar Estado">
@@ -392,14 +405,14 @@ const CreditListPage = () => {
                             <button
                               className="btn-secondary"
                               onClick={() => handleDelete(c.ID)}
-                              disabled={!['APROBADO', 'FIRMADO'].includes(c.Estado)}
+                              disabled={!['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(c.Estado)}
                               style={{
                                 padding: '4px 8px',
                                 fontSize: '14px',
                                 color: 'var(--error)',
-                                opacity: ['APROBADO', 'FIRMADO'].includes(c.Estado) ? 1 : 0.4
+                                opacity: ['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(c.Estado) ? 1 : 0.4
                               }}
-                              title={['APROBADO', 'FIRMADO'].includes(c.Estado) ? "Eliminar" : "Solo se puede eliminar en estado APROBADO o FIRMADO"}
+                              title={['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(c.Estado) ? "Eliminar" : "Solo se puede eliminar en estado APROBADO, FIRMADO o RECHAZADO"}
                             >
                               🗑️
                             </button>
@@ -427,7 +440,18 @@ const CreditListPage = () => {
       </div>
 
       {ccCuil && <ClientCCModal cuil={ccCuil} onClose={() => setCcCuil(null)} />}
-      {editCredito && <CreditEditEstadoModal creditoId={editCredito.id} currentEstado={editCredito.estado} onClose={() => setEditCredito(null)} onSuccess={() => refetch()} />}
+      {editCredito && (
+        <CreditEditEstadoModal
+          creditoId={editCredito.id}
+          currentEstado={editCredito.estado}
+          onClose={() => setEditCredito(null)}
+          onSuccess={() => {
+            queryClient.invalidateQueries({ queryKey: ['creditos'] });
+            queryClient.invalidateQueries({ queryKey: ['clientes'] });
+            refetch();
+          }}
+        />
+      )}
       {shiftVencimientosCredito && <CreditShiftVencimientosModal credito={shiftVencimientosCredito} onClose={() => setShiftVencimientosCredito(null)} onSuccess={() => refetch()} />}
       {viewHistorialCredito && <CreditHistorialModal creditoId={viewHistorialCredito} onClose={() => setViewHistorialCredito(null)} />}
       {viewTransfersCredito && <TransfersModal creditoId={viewTransfersCredito} onClose={() => setViewTransfersCredito(null)} />}

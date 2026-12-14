@@ -126,14 +126,14 @@ def _get_bcra_aggregated_data(
         df = df[pd.to_datetime(df["Fecha Emisión"]) <= dt_vto]
 
     df = calculate_arrears_and_situation(df, dt_corte)
-    
+
+    if df.empty:
+        return pd.DataFrame(), None
+
     df["Importe_BCRA"] = df.apply(
         lambda row: row["Total"] if row["dias_atraso"] > 0 else row["Capital"], 
         axis=1
     )
-    
-    if df.empty:
-        return pd.DataFrame(), None
         
     # Fetch client names
     cuils = df["CUIL Cliente"].dropna().unique().tolist()
@@ -167,13 +167,13 @@ def _get_bcra_aggregated_data(
     min_tna_val = None
     credito_ids = [int(c) for c in df["ID Credito"].dropna().unique().tolist()]
     if len(credito_ids) > 0:
-        min_tna_query = text("SELECT MIN(tna_c_iva) FROM creditos WHERE id IN :ids AND tna_c_iva > 0").bindparams(
+        min_tna_query = text("SELECT MIN(tna_c_iva) FROM creditos WHERE id IN :ids AND tna_c_iva > 0 AND estado != 'RECHAZADO'").bindparams(
             bindparam("ids", list(credito_ids), expanding=True)
         )
         with engine.connect() as conn:
             min_tna_val = conn.execute(min_tna_query).scalar()
             if min_tna_val is None:
-                min_tna_val = conn.execute(text("SELECT MIN(tna_c_iva) FROM creditos WHERE tna_c_iva > 0")).scalar()
+                min_tna_val = conn.execute(text("SELECT MIN(tna_c_iva) FROM creditos WHERE tna_c_iva > 0 AND estado != 'RECHAZADO'")).scalar()
                 
     return agg_df, min_tna_val
 

@@ -146,6 +146,10 @@ const DashboardClientesPage = () => {
     return Array.from(map.entries()).map(([id, info]) => ({ id: String(id), tipo: info.tipo, estado: info.estado }));
   }, [ccData]);
 
+  const activeUniqueCreditos = useMemo(() => {
+    return uniqueCreditos.filter(c => (c.estado || '').toUpperCase() !== 'RECHAZADO');
+  }, [uniqueCreditos]);
+
   const filteredCcData = useMemo(() => {
     if (selectedCreditos.length === 0) return ccData;
     const selectedIds = selectedCreditos.map(String);
@@ -161,6 +165,7 @@ const DashboardClientesPage = () => {
     let cuotasEnMora = 0;
     let cuotasPendientes = 0;
     let cuotasIncobrables = 0;
+    let activeCuotasCount = 0;
 
     let capitalAdeudado = 0;
     let interesComunAdeudado = 0;
@@ -175,6 +180,13 @@ const DashboardClientesPage = () => {
 
     filteredCcData.forEach(quota => {
       const estado = (quota.estado || '').toUpperCase();
+      const estadoCredito = (quota.estado_credito || '').toUpperCase();
+
+      if (estado === 'ANULADA' || estadoCredito === 'RECHAZADO') {
+        return;
+      }
+
+      activeCuotasCount++;
 
       if (estado !== 'NO COMPRADA') {
         if (!creditosFirstCuota[quota.credito_id] || (quota.nro_cuota && quota.nro_cuota < creditosFirstCuota[quota.credito_id].nro)) {
@@ -231,9 +243,12 @@ const DashboardClientesPage = () => {
     });
 
     const valorCuotaTotal = Object.values(creditosFirstCuota).reduce((acc, curr) => acc + curr.val, 0);
+    const totalOps = selectedCreditos.length === 0
+      ? activeUniqueCreditos.length
+      : selectedCreditos.filter(id => activeUniqueCreditos.some(c => c.id === String(id))).length;
 
     return { 
-      totalOps: selectedCreditos.length === 0 ? uniqueCreditos.length : selectedCreditos.length,
+      totalOps,
       montoTotal, 
       saldoPendiente,
       montoEnMora,
@@ -242,7 +257,7 @@ const DashboardClientesPage = () => {
       cuotasEnMora,
       cuotasPendientes,
       cuotasIncobrables,
-      totalCuotas: filteredCcData.length,
+      totalCuotas: activeCuotasCount,
       capitalAdeudado,
       interesAdeudado: interesComunAdeudado + interesPunitorioAdeudado,
       interesComunAdeudado,
@@ -251,7 +266,7 @@ const DashboardClientesPage = () => {
       valorCuotaTotal,
       maxDiasMora
     };
-  }, [filteredCcData, selectedCreditos, uniqueCreditos]);
+  }, [filteredCcData, selectedCreditos, activeUniqueCreditos]);
 
   const chartDataEstadoCuotas = useMemo(() => {
     return [
@@ -661,6 +676,7 @@ const DashboardClientesPage = () => {
                       {uniqueCreditos.map(cred => {
                         const isSelected = selectedCreditos.length === 0 || selectedCreditos.includes(cred.id);
                         const isIncobrable = (cred.estado || '').toUpperCase() === 'INCOBRABLE';
+                        const isRechazado = (cred.estado || '').toUpperCase() === 'RECHAZADO';
                         return (
                           <div 
                             key={cred.id}
@@ -680,10 +696,10 @@ const DashboardClientesPage = () => {
                               borderRadius: '10px',
                               cursor: 'pointer',
                               border: isSelected 
-                                ? (isIncobrable ? '2px solid #ff6b6b' : '2px solid #3b82f6') 
-                                : (isIncobrable ? '1px solid rgba(255, 107, 107, 0.4)' : '1px solid rgba(255,255,255,0.1)'),
+                                ? (isIncobrable ? '2px solid #ff6b6b' : isRechazado ? '2px solid #ff922b' : '2px solid #3b82f6') 
+                                : (isIncobrable ? '1px solid rgba(255, 107, 107, 0.4)' : isRechazado ? '1px solid rgba(255, 146, 43, 0.4)' : '1px solid rgba(255,255,255,0.1)'),
                               background: isSelected 
-                                ? (isIncobrable ? 'rgba(255, 107, 107, 0.2)' : 'rgba(59, 130, 246, 0.15)') 
+                                ? (isIncobrable ? 'rgba(255, 107, 107, 0.2)' : isRechazado ? 'rgba(255, 146, 43, 0.15)' : 'rgba(59, 130, 246, 0.15)') 
                                 : (isIncobrable ? 'rgba(255, 107, 107, 0.05)' : 'rgba(0,0,0,0.2)'),
                               color: isSelected ? 'white' : 'var(--text-muted)',
                               display: 'flex',
@@ -695,7 +711,7 @@ const DashboardClientesPage = () => {
                             }}
                           >
                             <span style={{ fontWeight: 'bold', fontSize: '1.1rem', marginBottom: '4px' }}>Op. #{cred.id}</span>
-                            <span style={{ fontSize: '0.85rem', color: isIncobrable ? '#ff6b6b' : 'inherit' }}>
+                            <span style={{ fontSize: '0.85rem', color: isIncobrable ? '#ff6b6b' : isRechazado ? '#ff922b' : 'inherit' }}>
                               {cred.tipo} • {cred.estado}
                             </span>
                           </div>
@@ -715,7 +731,7 @@ const DashboardClientesPage = () => {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '20px' }}>
                 <div className="glass-panel" style={{ padding: '20px', borderRadius: '12px', borderTop: '4px solid #3b82f6', textAlign: 'center' }}>
                   <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '10px' }}>Operaciones Analizadas</div>
-                  <div style={{ fontSize: '2rem', fontWeight: 'bold' }}>{kpisCreditos.totalOps} <span style={{fontSize: '1rem', color: 'var(--text-muted)'}}>/ {uniqueCreditos.length}</span></div>
+                  <div style={{ fontSize: '2rem', fontWeight: 'bold' }}>{kpisCreditos.totalOps} <span style={{fontSize: '1rem', color: 'var(--text-muted)'}}>/ {activeUniqueCreditos.length}</span></div>
                 </div>
                 <div className="glass-panel" style={{ padding: '20px', borderRadius: '12px', borderTop: '4px solid #14b8a6', textAlign: 'center' }}>
                   <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '10px' }}>Total Esperado (Cap+Int)</div>

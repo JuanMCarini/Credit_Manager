@@ -102,7 +102,15 @@ const CreditOriginationPage = () => {
       const ccData = resCC.data || [];
       
       const merged = creditos.map(cred => {
-        const cuotasCredito = ccData.filter(c => c.credito_id === cred.ID && c.estado !== 'CANCELADA' && c.estado !== 'NO COMPRADA');
+        const isRechazado = (cred.Estado || '').toUpperCase() === 'RECHAZADO';
+        const cuotasCredito = isRechazado
+          ? []
+          : ccData.filter(
+              c =>
+                c.credito_id === cred.ID &&
+                !['CANCELADA', 'NO COMPRADA', 'ANULADA'].includes((c.estado || '').toUpperCase()) &&
+                (c.estado_credito || '').toUpperCase() !== 'RECHAZADO'
+            );
         const cuotasAdeudadas = cuotasCredito.filter(c => c.saldo_pendiente > 0).length;
         const montoTotalDeuda = cuotasCredito.reduce((acc, curr) => acc + (curr.saldo_pendiente || 0), 0);
         
@@ -729,8 +737,20 @@ const CreditOriginationPage = () => {
                             <td style={{ padding: '4px' }}>
                               <span style={{
                                 padding: '2px 4px', borderRadius: '4px', fontSize: '10px', whiteSpace: 'nowrap',
-                                background: cred.estado === 'ACTIVO' || cred.estado === 'NORMAL' ? 'rgba(0, 200, 83, 0.2)' : cred.estado === 'CANCELADO' ? 'rgba(255, 255, 255, 0.1)' : 'rgba(245, 158, 11, 0.2)',
-                                color: cred.estado === 'ACTIVO' || cred.estado === 'NORMAL' ? '#00e676' : cred.estado === 'CANCELADO' ? '#aaa' : '#f59e0b'
+                                background: cred.estado === 'ACTIVO' || cred.estado === 'NORMAL'
+                                  ? 'rgba(0, 200, 83, 0.2)'
+                                  : cred.estado === 'CANCELADO'
+                                    ? 'rgba(255, 255, 255, 0.1)'
+                                    : cred.estado === 'RECHAZADO'
+                                      ? 'rgba(255, 146, 43, 0.2)'
+                                      : 'rgba(245, 158, 11, 0.2)',
+                                color: cred.estado === 'ACTIVO' || cred.estado === 'NORMAL'
+                                  ? '#00e676'
+                                  : cred.estado === 'CANCELADO'
+                                    ? '#aaa'
+                                    : cred.estado === 'RECHAZADO'
+                                      ? '#ff922b'
+                                      : '#f59e0b'
                               }}>
                                 {cred.estado}
                               </span>

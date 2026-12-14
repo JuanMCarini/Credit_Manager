@@ -391,6 +391,13 @@ def import_transfers_from_dataframe(df_transf: pd.DataFrame, df_crts: pd.DataFra
             if not credito:
                 errores.append(f"Fila {index}: Crédito con ID Externo '{credito_id_externo}' no encontrado en BD")
                 continue
+
+            estado_cred = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+            if estado_cred == EstadoCredito.RECHAZADO.value:
+                errores.append(
+                    f"Fila {index}: No se pueden agregar transferencias al crédito '{credito_id_externo}' porque está en estado RECHAZADO."
+                )
+                continue
                 
             # Parse fields
             cbu = str(int(row["CBU/CVU"])).zfill(22) if not pd.isna(row.get("CBU/CVU")) else ""
@@ -490,6 +497,14 @@ def process_quota_documents(file_paths: list, df_crts: pd.DataFrame, session: Se
 
             transferencia = None
             if transfer_match:
+                estado_cred = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+                if estado_cred == EstadoCredito.RECHAZADO.value:
+                    errores.append({
+                        "archivo": filename,
+                        "error": f"No se pueden subir comprobantes de transferencia para el crédito {credito.id} porque está en estado RECHAZADO.",
+                    })
+                    continue
+
                 # Buscar la transferencia correspondiente
                 transferencias = session.query(Transferencia).filter(Transferencia.credito_id == credito.id).order_by(Transferencia.id).all()
                 if 1 <= transf_index <= len(transferencias):

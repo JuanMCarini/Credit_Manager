@@ -59,7 +59,7 @@ def saldos(
 
     # 1. SQL Push-down filtering
     df_crts = pd.read_sql_query(
-        text("SELECT * FROM creditos WHERE fecha_emision <= :fecha"),
+        text("SELECT * FROM creditos WHERE fecha_emision <= :fecha AND estado != 'RECHAZADO'"),
         engine,
         params=sql_params,
         index_col="id",
@@ -69,6 +69,8 @@ def saldos(
         SELECT c.* FROM cuotas c 
         JOIN creditos cr ON c.credito_id = cr.id 
         WHERE cr.fecha_emision <= :fecha
+          AND cr.estado != 'RECHAZADO'
+          AND c.estado != 'ANULADA'
     """)
 
     df_ctas = pd.read_sql_query(ctas_query, engine, params=sql_params, index_col="id")
@@ -363,7 +365,14 @@ def cobranzas_recibidas(meses: int = 12, fecha: datetime | None = None):
     sql_params = {"fecha_inicio": fecha_inicio_str, "fecha_fin": fecha_fin_str}
 
     df_cobr = pd.read_sql_query(
-        text("SELECT * FROM cobranzas WHERE fecha >= :fecha_inicio AND fecha <= :fecha_fin"),
+        text("""
+            SELECT c.* FROM cobranzas c
+            JOIN cuotas ct ON c.cuota_id = ct.id
+            JOIN creditos cr ON ct.credito_id = cr.id
+            WHERE c.fecha >= :fecha_inicio AND c.fecha <= :fecha_fin
+              AND cr.estado != 'RECHAZADO'
+              AND ct.estado != 'ANULADA'
+        """),
         engine,
         params=sql_params,
         index_col="id",
@@ -376,8 +385,8 @@ def cobranzas_recibidas(meses: int = 12, fecha: datetime | None = None):
         if col in df_cobr.columns:
             df_cobr[col] = pd.to_numeric(df_cobr[col], errors="coerce").fillna(0.0)
 
-    df_ctas = pd.read_sql_query(text("SELECT * FROM cuotas"), engine, index_col="id")
-    df_crts = pd.read_sql_query(text("SELECT * FROM creditos"), engine, index_col="id")
+    df_ctas = pd.read_sql_query(text("SELECT * FROM cuotas WHERE estado != 'ANULADA'"), engine, index_col="id")
+    df_crts = pd.read_sql_query(text("SELECT * FROM creditos WHERE estado != 'RECHAZADO'"), engine, index_col="id")
     df_cart = pd.read_sql("carteras", engine, index_col="id")
     df_socios = pd.read_sql("socios_comerciales", engine, index_col="id")
     df_op_cart = pd.read_sql_query(text("SELECT * FROM operaciones_cartera"), engine, index_col="cuota_id")
@@ -442,9 +451,16 @@ def cuotas_teoricas(meses: int = 12, fecha: datetime | None = None):
     fecha_fin_str = fecha.strftime("%Y-%m-%d")
     sql_params = {"fecha_inicio": fecha_inicio_str, "fecha_fin": fecha_fin_str}
 
-    # Query only cuotas whose expiration falls in the window
+    # Query only cuotas whose expiration falls in the window (excluding RECHAZADO credits / ANULADA cuotas)
     df_ctas = pd.read_sql_query(
-        text("SELECT * FROM cuotas WHERE fecha_vencimiento >= :fecha_inicio AND fecha_vencimiento <= :fecha_fin"),
+        text("""
+            SELECT c.* FROM cuotas c
+            JOIN creditos cr ON c.credito_id = cr.id
+            WHERE c.fecha_vencimiento >= :fecha_inicio
+              AND c.fecha_vencimiento <= :fecha_fin
+              AND cr.estado != 'RECHAZADO'
+              AND c.estado != 'ANULADA'
+        """),
         engine,
         params=sql_params,
         index_col="id",
@@ -457,7 +473,7 @@ def cuotas_teoricas(meses: int = 12, fecha: datetime | None = None):
         if col in df_ctas.columns:
             df_ctas[col] = pd.to_numeric(df_ctas[col], errors="coerce").fillna(0.0)
 
-    df_crts = pd.read_sql_query(text("SELECT * FROM creditos"), engine, index_col="id")
+    df_crts = pd.read_sql_query(text("SELECT * FROM creditos WHERE estado != 'RECHAZADO'"), engine, index_col="id")
     df_cart = pd.read_sql("carteras", engine, index_col="id")
     df_socios = pd.read_sql("socios_comerciales", engine, index_col="id")
     df_op_cart = pd.read_sql_query(text("SELECT * FROM operaciones_cartera"), engine, index_col="cuota_id")

@@ -27,11 +27,15 @@ Podés ubicarte rápidamente usando los tres sectores marcados en la captura:
     \item \textbf{Caída de Cuotas:} proyección de vencimientos futuros mes a mes.
     \item \textbf{Colocaciones Cartera:} volumen originado en los últimos períodos por originador.
     \item \textbf{Cobranzas Cartera:} comparación entre lo cobrado efectivamente y el vencimiento teórico del período, más recupero de mora.
-    \item \textbf{Estados Cartera:} proporción de la cartera según estado (\texttt{ACTIVO}, \texttt{MOROSO}, \texttt{APROBADO}, \texttt{CANCELADO}, \texttt{JUDICIALIZADO}, \texttt{INCOBRABLE}).
+    \item \textbf{Estados Cartera:} proporción de la cartera según estado (\texttt{ACTIVO}, \texttt{MOROSO}, \texttt{APROBADO}, \texttt{FIRMADO}, \texttt{CANCELADO}, \texttt{JUDICIAL}, \texttt{INCOBRABLE}).
     \item \textbf{Morosidad Cartera:} apertura en tramos de atraso (\textit{Al día}, \textit{1 - 30 días}, \textit{31 - 60 días}, \textit{61 - 90 días}, \textit{91 - 180 días}, \textit{181 - 365 días} y \textit{> 365 días}), distinguiendo saldo vencido vs. saldo a vencer.
   \end{itemize}
   \item \textbf{(3) Gráficos y tarjetas interactivas:} Al pasar el cursor sobre barras o sectores circulares, ves el detalle exacto en pesos y porcentajes.
 \end{enumerate}
+
+\begin{consejo}[Exclusión de créditos \texttt{RECHAZADO} en el Dashboard de Cartera]
+Todos los cálculos de \textbf{Resumen}, \textbf{Evolución}, \textbf{ESP}, \textbf{Caída de Cuotas}, \textbf{Colocaciones}, \textbf{Estados} y \textbf{Morosidad} del Dashboard de Cartera excluyen automáticamente los créditos en estado \texttt{RECHAZADO} y sus cuotas \texttt{ANULADA}, para que las operaciones anuladas no distorsionen el saldo vivo ni los indicadores de atraso.
+\end{consejo}
 
 \section{Simulador de Cuotas (\texttt{/simulation})}
 
@@ -84,7 +88,7 @@ Los tres bloques numerados te guían dentro de la ficha:
   \item \textbf{(2) Las 3 pestañas de la ficha:}
   \begin{itemize}
     \item \textbf{Datos del Cliente:} muestra las tarjetas de \textbf{Información Personal}, \textbf{Contacto y Domicilio}, datos laborales/bancarios y los paneles de cumplimiento.
-    \item \textbf{Créditos y Estado:} permite filtrar por uno o varios créditos del cliente, muestra indicadores de capital adeudado, intereses, punitorios, máxima mora en días y un gráfico circular con la distribución de cuotas (\textit{Canceladas}, \textit{Pendientes}, \textit{Morosas}, \textit{Incobrables}).
+    \item \textbf{Créditos y Estado:} permite filtrar por uno o varios créditos del cliente, muestra indicadores de capital adeudado, intereses, punitorios, máxima mora en días y un gráfico circular con la distribución de cuotas (\textit{Canceladas}, \textit{Pendientes}, \textit{Morosas}, \textit{Incobrables}). Los créditos en estado \texttt{RECHAZADO} y sus cuotas \texttt{ANULADA} quedan excluidos de los KPIs de deuda activa, mora máxima y gráfico de cuotas; además, al pasar un crédito a \texttt{RECHAZADO} o revertirlo, el estado del cliente se recalcula de inmediato (pasando a \texttt{INACTIVO} si solo posee créditos \texttt{CANCELADO} o \texttt{RECHAZADO}).
     \item \textbf{Cuenta Corriente:} embebe la cuenta corriente interactiva completa del cliente para consultar cuotas, cobrar o revisar recibos sin abrir otra ventana.
   \end{itemize}
   \item \textbf{(3) Riesgo UIF y Situación BCRA:} Dentro de \textbf{Datos del Cliente}, visualizás el puntaje y nivel de \textbf{Riesgo UIF} (Bajo, Medio, Alto) y el detalle actualizado de su situación en la \textbf{Central de Deudores del BCRA} (entidades, situación 1 a 5, montos y días de atraso).

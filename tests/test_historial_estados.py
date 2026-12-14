@@ -536,5 +536,5 @@ def test_delete_credito_aprobado_y_firmado_con_historial(db_session, test_user, 
     with pytest.raises(HTTPException) as exc_info:
         delete_credito(credito_id=cred_activo.id, db=db_session)
     assert exc_info.value.status_code == 400
-    assert "APROBADO o FIRMADO" in exc_info.value.detail
+    assert "APROBADO, FIRMADO o RECHAZADO" in exc_info.value.detail
     assert db_session.query(Credito).filter_by(id=cred_activo.id).first() is not None
