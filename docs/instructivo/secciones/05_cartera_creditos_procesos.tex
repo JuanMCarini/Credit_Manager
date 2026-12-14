@@ -1,0 +1,178 @@
+\chapter{Cartera de Créditos, Cuenta Corriente y Procesos Masivos}
+
+Este capítulo cubre el circuito completo de préstamos: cómo otorgar un crédito paso a paso, qué estados atraviesa a lo largo de su vida, cómo administrar las cuotas desde el listado y la cuenta corriente, y cómo cargar archivos o lotes masivos de créditos.
+
+\section{Ciclo de vida del crédito y transiciones de estado}
+
+Cada crédito otorgado en \textbf{Credit Manager} inicia su recorrido en el asistente de 5 pasos y atraviesa estados bien definidos. Podés ver el estado actual en la columna \textbf{Estado} del listado de créditos, cambiarlo manualmente cuando corresponda (mediante \textbf{Editar Estado}) o dejar que se actualice automáticamente con las cobranzas y la sincronización de mora:
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=10mm and 5mm]
+    \node[cmNode, text width=2.4cm, minimum width=1.8cm] (alta) {Asistente Alta\\(5 Pasos)};
+    \node[cmNode, fill=cmBadgeApproved!18, draw=cmBadgeApproved, text width=2.0cm, minimum width=1.8cm, right=5mm of alta] (apr) {APROBADO};
+    \node[cmNode, fill=cmBadgeSigned!18, draw=cmBadgeSigned, text width=2.0cm, minimum width=1.8cm, right=5mm of apr] (fir) {FIRMADO};
+    \node[cmSuccessNode, text width=2.0cm, minimum width=1.8cm, right=5mm of fir] (act) {ACTIVO};
+
+    \node[cmErrNode, fill=cmBadgeRejected!16, draw=cmBadgeRejected, text width=2.1cm, minimum width=1.8cm, below=12mm of apr] (rec) {RECHAZADO};
+    \node[cmWarnNode, text width=2.0cm, minimum width=1.8cm, below=12mm of act] (mor) {MOROSO};
+    \node[cmSuccessNode, fill=cmEmerald!22, text width=2.2cm, minimum width=1.8cm, right=17mm of mor] (can) {CANCELADO};
+
+    \node[cmNode, fill=cmJudicial!18, draw=cmJudicial, text width=2.0cm, minimum width=1.8cm, below=12mm of mor, xshift=-1.6cm] (jud) {JUDICIAL};
+    \node[cmErrNode, text width=2.2cm, minimum width=1.8cm, below=12mm of mor, xshift=1.8cm] (inc) {INCOBRABLE};
+
+    \draw[cmArrow] (alta) -- (apr);
+    \draw[cmArrow] (apr) -- (fir);
+    \draw[cmArrow] (fir) -- (act);
+    \draw[cmArrow] (act.east) -| node[above, pos=0.25, font=\sffamily\scriptsize]{Pago total} (can.north);
+    \draw[cmArrow] ([xshift=-4mm]act.south) -- node[left, font=\sffamily\scriptsize, align=right]{Cuota\\vencida} ([xshift=-4mm]mor.north);
+    \draw[cmArrow] ([xshift=4mm]mor.north) -- node[right, font=\sffamily\scriptsize, align=left]{Cobro / Correr\\vencimientos} ([xshift=4mm]act.south);
+    \draw[cmArrow] (mor.east) -- node[above, font=\sffamily\scriptsize]{Pago total} (can.west);
+
+    \draw[cmDashedArrow] (apr.south) -- (rec.north);
+    \draw[cmDashedArrow] (fir.south) |- (rec.east);
+    \draw[cmDashedArrow] (mor.south) -- (jud.north);
+    \draw[cmDashedArrow] (mor.south) -- (inc.north);
+    \draw[cmDashedArrow] (jud.east) -- (inc.west);
+  \end{tikzpicture}
+  \caption{Ciclo de vida del crédito y transiciones de estado disponibles en Credit Manager.}
+\end{figure}
+
+\begin{consejo}[¿Cuándo podés eliminar un crédito por error de carga?]
+Por seguridad contable, el botón \textbf{Eliminar} de la grilla de créditos solo se habilita cuando el préstamo está en estado \texttt{APROBADO} o \texttt{FIRMADO}. Una vez que pasa a \texttt{ACTIVO} o tiene movimientos, ya no puede eliminarse; si necesitás anular una operación no desembolsada, cambiá su estado a \texttt{RECHAZADO}.
+\end{consejo}
+
+\section{Alta de Crédito: asistente guiado en 5 pasos (\texttt{/alta-credito})}
+
+Para otorgar un préstamo nuevo desde cero, entrá en \menupath{Cartera de Créditos > Créditos > Alta de Crédito}. El asistente valida automáticamente las reglas de negocio en cada etapa:
+
+\begin{enumerate}
+  \item \textbf{Paso 1: Buscar Cliente.} Ingresá el \textbf{CUIL o Documento} (DNI) del solicitante y presioná \botonui{Buscar}. Si ya existe en la base, pasa al Paso 2 con sus datos precargados; si no existe, abre el formulario en blanco para registrarlo en el momento.
+  \item \textbf{Paso 2: Alta de Nuevo Cliente / Actualización Obligatoria.} Revisá o completá los datos personales, laborales y bancarios y hacé clic en \botonui{Crear Cliente y Continuar} (o \botonui{Actualizar Datos y Continuar}). Antes de avanzar al Paso 3, el sistema verifica que no figure en \textbf{RePET} y que cumpla las \textbf{Políticas Crediticias} (edad mínima/máxima y antigüedad laboral).
+  \item \textbf{Paso 3: Perfil Transaccional.} Cargá o verificá los conceptos del recibo de sueldo y descuentos del cliente según las reglas del socio comercial para determinar su ingreso neto afectable.
+  \item \textbf{Paso 4: Condiciones del Crédito.} En esta pantalla evaluás la capacidad crediticia en vivo y elegís el plan del préstamo.
+\end{enumerate}
+
+\captura[width=0.94\textwidth]{img/13_alta_credito_paso4.png}{Alta de Crédito — Paso 4: paneles de evaluación en vivo y selección de condiciones financieras.}
+
+En la captura del \textbf{Paso 4} se destacan tres sectores numerados:
+
+\begin{itemize}
+  \item \textbf{(1) Encabezado de etapa y navegación:} Identifica en qué paso del asistente de 5 pasos estás parado y te permite volver al perfil transaccional si necesitás corregir un ingreso.
+  \item \textbf{(2) Los 4 paneles de evaluación en vivo:} Antes de simular, revisás en una sola mirada: \textbf{Situación BCRA (Central de Deudores)}, \textbf{Perfil de Riesgo UIF}, \textbf{Cuota Afectable} (sueldo base, cupo máximo y tabla de capital neto máximo por plazo) y \textbf{Situación Crediticia con la Empresa} (créditos previos, cuotas adeudadas y deuda total interna).
+  \item \textbf{(3) Formulario de condiciones del crédito:} Elegí el \textbf{Socio Originador} (si el empleador tiene uno asociado, se preselecciona solo), escribí el \textbf{Capital Neto (Mano)} que va a recibir el cliente, seleccioná las \textbf{Condiciones (Plazo y TNA)} activas (filtradas automáticamente para que no excedan el cupo máximo disponible), verificá \textbf{Tipo de Crédito} (\textit{Sistema Francés}), \textbf{Fecha de Emisión} e \textbf{ID Externo} opcional, y tocá \botonui{Simular Crédito}.
+\end{itemize}
+
+\begin{enumerate}
+  \setcounter{enumi}{4}
+  \item \textbf{Paso 5: Simulación y Transferencias.} Al presionar \botonui{Simular Crédito} en el paso anterior, pasás a la pantalla final de confirmación:
+\end{enumerate}
+
+\captura[width=0.94\textwidth]{img/14_alta_credito_paso5.png}{Alta de Crédito — Paso 5: tabla de cuotas definitiva, detalle de transferencias, borrador de legajo y confirmación.}
+
+En el \textbf{Paso 5} revisás la tabla completa de cuotas (\textbf{Cuota}, \textbf{Vencimiento}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total}) y el bloque de \textbf{Transferencias}, donde el sistema distribuye automáticamente el capital bruto entre el neto a transferir al cliente (a su CBU), los gastos a socios y el sellado. Tenés dos botones finales:
+\begin{itemize}
+  \item \botonui{Descargar Legajo (Borrador)}: genera y descarga el PDF combinado con tus plantillas Word ya completadas para que el cliente firme antes de confirmar.
+  \item \botonui{Confirmar y Originar}: guarda definitivamente el crédito en el sistema y abre su \textbf{Cuenta Corriente Unificada} para verificación inmediata.
+\end{itemize}
+
+\section{Listado de Créditos y herramientas de gestión (\texttt{/creditos})}
+
+En \menupath{Cartera de Créditos > Créditos > Listado de Créditos} consultás y operás sobre toda la cartera de préstamos.
+
+\captura[width=0.94\textwidth]{img/15_listado_creditos.png}{Listado de Créditos: control de Fecha Corte y las 8 acciones disponibles por crédito.}
+
+\begin{enumerate}
+  \item \textbf{(1) Fecha Corte y herramientas superiores:} Elegí la \textbf{Fecha Corte} arriba a la derecha para calcular en vivo el \textbf{Saldo Mora} y los \textbf{Días Mora} de cada crédito a esa fecha exacta. Además tenés los botones \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} y \botonui{Exportar a Excel}, junto con filtros tipo Excel en cada columna (\textbf{ID}, \textbf{ID Externo}, \textbf{Originador}, \textbf{Cliente CUIL}, \textbf{Capital Originado}, \textbf{Plazo}, \textbf{TNA}, \textbf{ID Tasa}, \textbf{Tipo Crédito}, \textbf{Estado}, \textbf{Saldo Mora}, \textbf{Días Mora}, \textbf{Fecha Emisión} y \textbf{1er Vencimiento}).
+  \item \textbf{(2) Las 8 acciones por fila:} Cada crédito ofrece hasta ocho botones en la columna \textbf{Acciones} (si ingresás con rol \rolbadge{Auditor / Solo Lectura}, los últimos tres botones mutadores permanecen ocultos):
+\end{enumerate}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{4.3cm}|p{10.9cm}|}
+    \hline
+    \textbf{Acción} & \textbf{Función operativa} \\
+    \hline
+    \textbf{1. Dashboard de Cliente} & Abre \texttt{/dashboard-clientes} posicionado en el cliente y en ese crédito puntual. \\
+    \hline
+    \textbf{2. Ver Cuenta Corriente} & Abre la ventana de cuenta corriente con todas las cuotas, punitorios y cobros del cliente. \\
+    \hline
+    \textbf{3. Ver Historial de Estados} & Muestra quién y cuándo cambió de estado el crédito y con qué motivo (también se abre haciendo clic sobre la insignia del estado). \\
+    \hline
+    \textbf{4. Ver Transferencias} & Muestra el detalle de transferencias al cliente y gastos, con subida/consulta de comprobantes bancarios. \\
+    \hline
+    \textbf{5. Ver Legajo} & Permite descargar los documentos Word/PDF armados desde Papelería, subir archivos escaneados (DNI, recibos, pagaré) y fusionar el legajo en PDF. \\
+    \hline
+    \textbf{6. Correr Vencimientos} & Desplaza hacia adelante o atrás las fechas de vencimiento de cuotas no canceladas (deshabilitado si el crédito está \texttt{CANCELADO}). \\
+    \hline
+    \textbf{7. Editar Estado} & Cambia el estado del crédito entre \texttt{APROBADO}, \texttt{FIRMADO}, \texttt{ACTIVO}, \texttt{CANCELADO}, \texttt{MOROSO}, \texttt{RECHAZADO}, \texttt{JUDICIAL} e \texttt{INCOBRABLE}, registrando un motivo. \\
+    \hline
+    \textbf{8. Eliminar} & Elimina el crédito únicamente cuando su estado es \texttt{APROBADO} o \texttt{FIRMADO}. \\
+    \hline
+  \end{tabular}
+  \caption{Las 8 acciones disponibles por fila en el Listado de Créditos.}
+\end{table}
+
+\subsection*{Correr vencimientos paso a paso}
+
+Cuando necesitás reprogramar las cuotas pendientes de un préstamo (por ejemplo, porque el primer descuento por recibo de sueldo se postergó un mes), hacé clic en el botón \textbf{Correr Vencimientos} de la fila:
+
+\captura[width=0.94\textwidth]{img/16_correr_vencimientos_modal.png}{Modal Correr Vencimientos con selector de sentido, atajos rápidos en meses y vista previa de fechas.}
+
+\begin{enumerate}
+  \item Elegí el \textbf{Sentido del desplazamiento} (\botonui{Hacia atrás (-)} o \botonui{Hacia adelante (+)}) y la \textbf{Cantidad de meses}, o usá los botones de \textbf{Selección rápida} (\texttt{-3}, \texttt{-2}, \texttt{-1}, \texttt{+1}, \texttt{+2}, \texttt{+3}, \texttt{+6} meses).
+  \item Revisá la tabla de vista previa: el sistema te muestra cuántas cuotas no canceladas se van a modificar, la fecha actual y la nueva fecha resultante de cada cuota (respetando el día de vencimiento original sin alterar cuotas ya \texttt{CANCELADAS}).
+  \item Opcionalmente escribí un \textbf{Motivo} para dejar constancia y confirmá la operación.
+\end{enumerate}
+
+\section{Cuenta Corriente Unificada (\texttt{ClientCCModal})}
+
+Desde la ficha del cliente, el listado de clientes o el listado de créditos podés abrir la \textbf{Cuenta Corriente Unificada}, que concentra todas las cuotas y cobranzas del cliente en una tabla interactiva.
+
+\captura[width=0.94\textwidth]{img/17_cuenta_corriente_modal.png}{Cuenta Corriente Unificada: detalle de cuotas, generación de punitorios PENALTY, cancelación anticipada y cobro directo.}
+
+Prestá atención a los dos sectores señalados en la captura:
+
+\begin{enumerate}
+  \item \textbf{(1) Cuotas, cobros y punitorios \texttt{PENALTY}:} Cada fila muestra crédito, número de cuota, vencimiento, dueño actual de la cuota, capital, interés, punitorios, IVA, total esperado, total cobrado, saldo pendiente y estado.
+  \begin{itemize}
+    \item Si una cuota tiene un cobro aplicado, podés desplegarlo para ver el recibo y, si fue un error, usar el botón de eliminar cobranza para revertir el pago y recalcular los saldos.
+    \item En cuotas con saldo pendiente, el botón de cobro directo te permite abrir la vista previa de cobranza por ese saldo exacto.
+    \item Cuando el crédito registra atrasos y activás \textbf{Cancelación Anticipada} (o consultás punitorios acumulados), puede mostrarse la fila especial \texttt{PENALTY} con el botón \botonui{Crear}: al presionarlo, el sistema asienta definitivamente el punitorio calculado como una cuota real a cobrar en el crédito.
+  \end{itemize}
+  \item \textbf{(2) Barra de controles superiores:}
+  \begin{itemize}
+    \item \textbf{Fecha Eval:} define la fecha a la que se evalúan saldos, dueños y punitorios.
+    \item \textbf{Cancelación Anticipada:} al activar este interruptor, el sistema recalcula en pantalla las cuotas futuras no vencidas dejando el interés y el IVA futuro en cero, para que veas el saldo neto exacto de cancelación total.
+    \item \textbf{Fecha Pago} y \textbf{Tipo} (\texttt{COMUN} o \texttt{AJUSTE}): determinan la fecha y modalidad con la que se imputará cualquier cobro directo disparado desde la grilla.
+  \end{itemize}
+\end{enumerate}
+
+\section{Procesos masivos de crédito (\texttt{/creditos-procesos})}
+
+Cuando trabajás con grandes volúmenes de legajos escaneados o importás lotes de créditos desde sistemas externos de originación, entrá en \menupath{Cartera de Créditos > Créditos > Procesos}.
+
+\captura[width=0.94\textwidth]{img/18_procesos_credito.png}{Procesos de Crédito: carga masiva de archivos e importación desde proveedores externos.}
+
+En el desplegable \textbf{Seleccione el tipo de proceso} elegís entre dos herramientas:
+
+\subsection*{1. Carga Masiva de Archivos (Clásico)}
+
+Sirve para vincular decenas de comprobantes o legajos PDF/JPG/PNG (sueltos o dentro de un archivo \texttt{.zip}) de una sola vez:
+
+\begin{itemize}
+  \item \textbf{Para legajos de créditos:} nombrá cada archivo incluyendo el \textbf{ID} o \textbf{ID Externo} del crédito (por ejemplo, \texttt{contrato-664.pdf}).
+  \item \textbf{Para comprobantes de transferencia:} respetá el formato \texttt{T-ID-N} (por ejemplo, \texttt{T-664-1.jpg} para la primera transferencia del crédito \texttt{664}).
+  \item Seleccioná los archivos o el \texttt{.zip} y hacé clic en \botonui{Subir y Procesar Archivos}. Al finalizar, verás el resumen de \textbf{Procesados con éxito} y una tabla filtrable con el detalle de los archivos que tuvieron algún error de nombre o coincidencia.
+\end{itemize}
+
+\subsection*{2. Importación Masiva de Créditos (Proveedores)}
+
+Permite importar lotes completos de clientes, préstamos, transferencias y documentación adjunta desde formatos predefinidos:
+
+\begin{enumerate}
+  \item En \textbf{Proveedor de Origen}, elegí \textbf{Quota de Estudio CFL} (requiere 3 archivos: \textit{Clientes Excel}, \textit{Créditos Excel} y \textit{Transferencias CSV}) o \textbf{Web Carga de Estudio CFL} (requiere el archivo \texttt{.txt} de Web Carga).
+  \item Opcionalmente adjuntá en \textbf{Archivos de Legajos y Comprobantes} los PDFs o un \texttt{.zip} con toda la documentación del lote.
+  \item Hacé clic en \botonui{Iniciar Importación Masiva}. En el panel derecho verás el resumen exacto (\textit{Nuevos Clientes}, \textit{Clientes Actualizados}, \textit{Nuevos Créditos}, \textit{Créditos Pre-existentes}, \textit{Transferencias Importadas}, \textit{Documentos Vinculados}, \textit{Pasados a FIRMADO} y \textit{Pasados a ACTIVO}). Si algún registro falló, podrás presionar \botonui{Descargar Reporte de Errores (Excel)} para corregirlo.
+\end{enumerate}

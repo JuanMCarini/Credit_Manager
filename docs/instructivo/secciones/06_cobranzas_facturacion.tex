@@ -1,0 +1,106 @@
+\chapter{Cobranzas y Facturación ARCA de Créditos}
+
+En este capítulo vas a aprender cómo registrar pagos individuales o planillas masivas de cobranza, cómo funciona la imputación automática en cascada, cómo revertir un lote si cargaste un archivo equivocado y cómo emitir las facturas electrónicas ante ARCA sobre los intereses cobrados.
+
+\section{Circuito de imputación en cascada y facturación ARCA}
+
+El siguiente diagrama resume el recorrido completo desde que entra un pago hasta que queda facturado con su CAE oficial y listo para el contador:
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=8mm and 8mm]
+    \node[cmNode, text width=3.9cm] (ing) {1. Ingreso de Cobranza\\{\footnotesize Individual / Lote Excel /\\Con Recurso}};
+    \node[cmNode, fill=cmCyan!14, draw=cmCyan, text width=3.8cm, right=7mm of ing] (prev) {2. Vista Previa\\{\footnotesize (CobranzaPreviewModal)\\Validar antes de guardar}};
+    \node[cmSuccessNode, text width=4.4cm, right=7mm of prev] (casc) {3. Imputación en Cascada\\{\footnotesize Cuota más vieja impaga:\\Punitorios/IVA $\rightarrow$ Interés $\rightarrow$ Capital}};
+
+    \node[cmWarnNode, text width=4.0cm, below=11mm of casc] (pend) {4. Cobranza Pendiente\\{\footnotesize (o Reversión en Procesos\\si hubo error)}};
+    \node[cmAdminNode, text width=4.0cm, left=8mm of pend] (arca) {5. Facturación ARCA\\{\footnotesize Factura B (006) / C (011)\\PV y Regla hasta 10 días}};
+    \node[cmSuccessNode, text width=3.9cm, left=8mm of arca] (out) {6. CAE Autorizado\\{\footnotesize Libro IVA Ventas (.xlsx)\\y Facturas PDF (.zip)}};
+
+    \draw[cmArrow] (ing) -- (prev);
+    \draw[cmArrow] (prev) -- (casc);
+    \draw[cmArrow] (casc) -- (pend);
+    \draw[cmArrow] (pend) -- (arca);
+    \draw[cmArrow] (arca) -- (out);
+  \end{tikzpicture}
+  \caption{Cascada de imputación de cobranzas y circuito de facturación electrónica ARCA para créditos.}
+\end{figure}
+
+\begin{consejo}[¿En qué orden imputa la plata Credit Manager?]
+Siempre prioriza la \textbf{cuota más antigua impaga} para frenar los punitorios. Dentro de cada cuota, aplica el dinero en cascada cubriendo primero impuestos/punitorios (\textbf{IVA}), luego \textbf{Interés} y finalmente \textbf{Capital}. Si sobra dinero después de cancelar cuotas vencidas, queda aplicado como anticipo sobre cuotas siguientes según la modalidad elegida.
+\end{consejo}
+
+\section{Ingreso de cobranzas (\texttt{/procesamiento-cobranzas})}
+
+Entrá en \menupath{Cartera de Créditos > Cobranzas > Ingreso de Cobranzas}. Arriba vas a ver el desplegable \textbf{Tipo de Ingreso} con las \textbf{3 modalidades de operación}:
+
+\captura[width=0.94\textwidth]{img/19_procesamiento_cobranzas.png}{Ingreso de Cobranzas: selector de Tipo de Ingreso, campos de Cobranza Individual y botón de vista previa.}
+
+En la captura anterior podés identificar los tres elementos principales de la pantalla inicial:
+
+\begin{enumerate}
+  \item \textbf{(1) Selector \texttt{Tipo de Ingreso}:} Desplegable superior para alternar entre las tres modalidades de carga (\textbf{Cobranza Individual}, \textbf{Cobranza Masiva por Lote} y \textbf{Cobranza con Recurso}).
+  \item \textbf{(2) Formulario de \texttt{Cobranza Individual}:} Campos para elegir identificador, valor, monto a cobrar, fechas y tipo de cobro.
+  \item \textbf{(3) Botón \botonui{Previsualizar Cobranza Individual}:} Dispara el cálculo de imputación en cascada y abre la vista previa antes de guardar cualquier dato.
+\end{enumerate}
+
+\subsection*{Detalle de las 3 modalidades disponibles}
+
+\begin{itemize}
+  \item \textbf{Cobranza Individual:} Usala para pagos en caja o transferencias puntuales. Elegí el \textbf{Tipo de Identificador} (\textit{Documento del Cliente (DNI)}, \textit{CUIL del Cliente}, \textit{ID del Crédito} o \textit{ID Externo}), escribí el \textbf{Valor}, completá \textbf{Monto a Cobrar (\$)}, \textbf{Fecha de Cobro}, \textbf{Fecha de Corte/Vto} (opcional) y elegí el \textbf{Tipo de Cobro}: \textbf{Común / Anticipo} (para cuotas normales o entregas a cuenta) o \textbf{Cancelación Anticipada (Con quita)} (cuando el cliente cancela todo el préstamo antes de tiempo y se bonifican intereses futuros). Luego presioná \botonui{Previsualizar Cobranza Individual}.
+  \item \textbf{Cobranza Masiva por Lote:} Usala cuando recibís un Excel de banco, ente de descuento o red de cobranzas con muchos pagos juntos. Seleccioná el \textbf{Tipo de Identificador} (\textit{DNI}, \textit{CUIL}, \textit{ID del Crédito}, \textit{ID Externo} o \textit{ID de Cartera}), indicá en qué letra de columna de tu planilla está el identificador (\textbf{Columna ID}, por ejemplo \texttt{A}) y en cuál el importe cobrado (\textbf{Columna Monto}, por ejemplo \texttt{B}), adjuntá el \textbf{Archivo Excel (.xlsx)}, definí \textbf{Fecha de Cobro}, \textbf{Fecha de Corte/Vto} (opcional) y \textbf{Tipo de Cobro} (\textit{Común / Anticipo} o \textit{Cancelación Anticipada}). Hacé clic en \botonui{Previsualizar Lote Masivo}.
+  \item \textbf{Cobranza con Recurso (\textit{Cobranza Masiva con Recurso}):} Usala para imputar pagos globales contra cuotas de carteras cedidas con recurso. Elegí \textbf{CUIT del Socio/Proveedor} o \textbf{ID de Cartera}, seleccioná la entidad, ingresá \textbf{Monto a Cobrar (\$)} y \textbf{Fecha de Cobro}, y presioná \botonui{Previsualizar Cobranza con Recurso}.
+\end{itemize}
+
+\subsection*{Revisar y confirmar en la Vista Previa}
+
+Ninguna de las tres modalidades guarda cambios de forma directa: todas abren primero la ventana \textbf{Vista Previa} (\texttt{CobranzaPreviewModal}) para que controles cada peso antes de confirmar.
+
+\captura[width=0.94\textwidth]{img/20_cobranza_preview_modal.png}{Modal de Vista Previa de Cobranza mostrando la imputación en cascada cuota por cuota antes de persistir.}
+
+En esa ventana podés:
+\begin{itemize}
+  \item Revisar el resumen superior con la cantidad de cuotas, clientes afectados y totales de \textbf{Capital}, \textbf{Interés} e \textbf{IVA}.
+  \item Consultar la solapa de \textbf{Errores} (en cargas masivas) o \textbf{Vencimientos Cubiertos} (en cobranzas con recurso), filtrar por buscador o tipo de cobranza, y descargar la vista previa a Excel si necesitás validarla con otro compañero.
+  \item Si todo está correcto, hacé clic en \botonui{Confirmar e Impactar Cobranza} para asentar definitivamente el cobro o lote. Si detectás algún error en la planilla, tocá \botonui{Volver a Modificar} (o \botonui{Cancelar}) para corregir sin haber tocado la base de datos.
+\end{itemize}
+
+\section{Listado de cobranzas y reversión de procesos (\texttt{/cobranzas})}
+
+En \menupath{Cartera de Créditos > Cobranzas > Ver Listado} encontrás dos pestañas:
+
+\begin{itemize}
+  \item \textbf{Cobranzas:} grilla histórica con totales globales y filtros en todas sus columnas (\textbf{ID}, \textbf{Proceso ID}, \textbf{CUIL}, \textbf{Crédito ID}, \textbf{Cuota Nro}, \textbf{Fecha Vto}, \textbf{Tipo}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total} y \textbf{Fecha Pago}). Si te equivocaste en un cobro puntual, podés eliminarlo desde su fila para revertir la imputación.
+  \item \textbf{Procesos de Ingesta:} listado de todos los lotes procesados (individuales, masivos o con recurso) con su estado (\texttt{COMPLETADO}, \texttt{REVERTIDO}, \texttt{PROCESANDO}, \texttt{FALLIDO}). Podés editar la descripción/observaciones de un proceso o ejecutar la \textbf{reversión completa del proceso} si subiste una planilla Excel errónea: el sistema anula todas las cobranzas del lote y deja las cuotas exactamente como estaban antes.
+\end{itemize}
+
+\section{Facturación ARCA de Créditos (\texttt{/facturacion})}
+
+Una vez imputadas las cobranzas, el módulo \menupath{Cartera de Créditos > Facturación} te permite emitir en lote las facturas electrónicas oficiales ante ARCA (ex AFIP).
+
+\begin{consejo}[¿Qué parte de la cuota se factura?]
+La devolución de \textbf{capital} no lleva IVA; lo que se factura electrónicamente son los \textbf{intereses y punitorios cobrados} junto con su IVA correspondiente. El sistema toma automáticamente esos importes de cada cobranza pendiente para armar el comprobante sin que tengas que calcular nada a mano.
+\end{consejo}
+
+\captura[width=0.94\textwidth]{img/21_facturacion_creditos.png}{Gestión de Facturación ARCA: parámetros de comprobante, regla de 10 días, emisión en lote y descargas de Libro IVA y PDFs.}
+
+En la cabecera derecha siempre ves una insignia con el entorno activo: \textbf{Entorno ARCA: MOCK} (simulación sin validez fiscal), \textbf{HOMOLOGACION} o \textbf{PRODUCCION}. Seguí los tres sectores marcados en la captura:
+
+\begin{enumerate}
+  \item \textbf{(1) Regla de los 10 días, PV y Tipo de Comprobante:}
+  \begin{itemize}
+    \item Primero podés acotar las \textbf{Cobranzas Pendientes} usando el panel \textbf{Filtros de Búsqueda} (\textbf{Socio Originador}, rango \textbf{Emisión Cobranza}, rango \textbf{Vencimiento Cuota}, \textbf{Proceso de Cobranza}) o los filtros tipo Excel de cada columna.
+    \item Verificá el \textbf{PV} (Punto de Venta configurado en ARCA) y el \textbf{Comprobante}: \textbf{Factura B (006)} si tu empresa es Responsable Inscripto o \textbf{Factura C (011)} si es Monotributista o Exento.
+    \item Elegí la \textbf{Fecha Factura}: el calendario restringe automáticamente las fechas respetando la normativa de ARCA (servicios hasta \textbf{10 días corridos hacia atrás} respecto de hoy y nunca anterior a la fecha de la última factura ya emitida).
+  \end{itemize}
+  \item \textbf{(2) Procesar Facturación:} Hacé clic en \botonui{Procesar Facturación}. En entornos reales (\textbf{Homologación} o \textbf{Producción}), aparecerá una ventana de confirmación detallando cantidad de cobranzas, punto de venta, tipo, fecha e importe total antes de solicitar el \textbf{CAE} en ARCA. Al finalizar, si alguna cobranza tuviera una observación puntual, se muestra arriba un listado claro con el ID de cobranza y el motivo.
+  \item \textbf{(3) Reportes y Descargas Generales:} En el panel inferior definí \textbf{Fecha Desde} y \textbf{Fecha Hasta} y usá los dos botones de exportación:
+  \begin{itemize}
+    \item \botonui{Descargar Libro IVA (Excel)}: descarga la planilla con todas las facturas emitidas, CUITs, importes gravados, IVA y números de CAE lista para el estudio contable.
+    \item \botonui{Descargar PDFs (ZIP)}: descarga un comprimido con todas las facturas oficiales en formato PDF (con el logo de la empresa, código QR de ARCA y CAE) del período elegido.
+  \end{itemize}
+\end{enumerate}
+
+\begin{alerta}[Facturación individual vs. facturación de créditos]
+Esta pantalla factura automáticamente las cobranzas pendientes de créditos en lote (Factura B o C). Si necesitás emitir una factura manual a un socio, proveedor o inversor (por ejemplo \textbf{Factura A}, \textbf{Nota de Crédito}, \textbf{Recibo} o \textbf{FCE MiPyME}), usá la pantalla \menupath{Finanzas > Facturación ARCA}, explicada en el Capítulo 10.
+\end{alerta}

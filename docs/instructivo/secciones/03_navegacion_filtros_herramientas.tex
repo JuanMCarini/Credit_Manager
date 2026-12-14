@@ -1,0 +1,51 @@
+\chapter{Navegación, Filtros Tipo Excel y Herramientas Comunes}
+
+Una vez que configuraste la plataforma, todas las pantallas operativas comparten el mismo lenguaje visual y las mismas herramientas de búsqueda, filtrado y exportación. Dominar estas herramientas te va a ahorrar mucho tiempo en el trabajo diario.
+
+\section{Barra superior, menú lateral y alertas preventivas}
+
+En cualquier pantalla que estés usando vas a encontrar siempre los mismos controles globales:
+
+\begin{itemize}
+  \item \textbf{Botón de menú (\texttt{Ocultar menú} / \texttt{Mostrar menú}):} Está arriba a la izquierda, junto al borde del menú lateral. Hacé clic para esconder la barra lateral cuando necesites ver tablas muy anchas con comodidad, y volvé a hacer clic para desplegarla.
+  \item \textbf{Menú lateral desplegable:} Al hacer clic en un grupo (\menupath{Cartera de Créditos}, \menupath{Cartera de Cheques}, \menupath{Inversores}, \menupath{Finanzas} o \menupath{Configuración}), se despliegan sus subsecciones. La pantalla activa queda resaltada en azul para que siempre sepas dónde estás parado.
+  \item \textbf{Identidad conectada:} Arriba a la derecha ves tu nombre, tu rol y los accesos directos a \botonui{Cambiar Contraseña} y \botonui{Cerrar Sesión}.
+\end{itemize}
+
+\subsection*{Alerta proactiva de vencimiento de certificado ARCA}
+
+Cada vez que iniciás sesión (una vez por sesión), Credit Manager revisa automáticamente la vigencia del certificado digital X.509 de facturación electrónica. Si el certificado está \textbf{próximo a vencer} (dentro de la cantidad de días de alerta configurada) o \textbf{vencido}, aparece una ventana emergente con la fecha exacta de expiración y dos opciones:
+
+\begin{itemize}
+  \item \botonui{Entendido}: cierra el aviso para seguir operando durante la sesión actual.
+  \item \botonui{Ir a Configuración ARCA}: te lleva en un clic a \menupath{Configuración > Facturación ARCA} para que el \rolbadge{Administrador} renueve el certificado sin demoras.
+\end{itemize}
+
+\section{Filtros avanzados tipo Excel y exportación}
+
+Casi todas las tablas del sistema (clientes, créditos, cobranzas, facturación, carteras, cheques, bancos, comprobantes, usuarios y tablas auxiliares) incorporan filtros en cada encabezado de columna, iguales a los de una planilla de cálculo.
+
+\captura[width=0.94\textwidth]{img/08_filtros_excel_detalle.png}{Detalle de cabecera de tabla con ordenamiento, indicador verde de filtro activo, selector tipo Excel y exportación.}
+
+En la imagen anterior podés distinguir los cuatro elementos principales de cualquier tabla:
+
+\begin{enumerate}
+  \item \textbf{(1) Ordenamiento rápido por columna:} Hacé clic sobre el título de cualquier columna para alternar en tres pasos entre orden \textbf{ascendente} ($\uparrow$), orden \textbf{descendente} ($\downarrow$) y \textbf{sin ordenamiento}.
+  \item \textbf{(2) Indicador verde de filtro activo:} Cada columna tiene su control de filtro debajo del título. Cuando aplicás un criterio sobre esa columna, el ícono del embudo se ilumina en \textbf{verde} para que detectes a simple vista qué columnas están filtrando la tabla.
+  \item \textbf{(3) Ventana emergente de filtro según tipo de dato:} Dependiendo de la columna, el sistema te ofrece uno de cuatro filtros especializados:
+  \begin{itemize}
+    \item \textbf{Filtro de Texto:} buscá por cualquier parte de la palabra o número (sin importar mayúsculas ni acentos) y tildá \textbf{(Vacíos)} si querés ubicar registros sin ese dato cargado.
+    \item \textbf{Filtro de Lista Múltiple:} abre un menú desplegable con buscador interno, casilla \textbf{(Seleccionar todos)}, opción \textbf{(Vacíos)} y tildes individuales para combinar varios valores a la vez (por ejemplo, filtrar estados \texttt{ACTIVO} y \texttt{MOROSO} juntos).
+    \item \textbf{Filtro Jerárquico de Fechas:} agrupa automáticamente las fechas en árbol por \textbf{Año $\rightarrow$ Mes $\rightarrow$ Día} para elegir meses completos o días puntuales sin escribir fechas a mano.
+    \item \textbf{Filtro de Rango Numérico:} te permite escribir un límite \textbf{Mín...} y/o \textbf{Máx...} para acotar importes, plazos o días de mora.
+  \end{itemize}
+  \item \textbf{(4) Limpiar filtros y Exportar a Excel:}
+  \begin{itemize}
+    \item El botón \botonui{Limpiar Filtros} (con el contador de filtros activos) borra de un solo clic todos los criterios aplicados en la tabla.
+    \item El botón \botonui{Exportar a Excel} descarga un archivo \texttt{.xlsx}. En la mayoría de las pantallas podés elegir si querés bajar únicamente las filas filtradas visibles o la tabla completa.
+  \end{itemize}
+\end{enumerate}
+
+\begin{consejo}[Combinar varios filtros para auditorías y control diario]
+Los filtros por columna son acumulativos: podés filtrar en simultáneo un \textbf{Originador} específico, un rango de \textbf{Capital Originado}, un estado \textbf{MOROSO} y un mes de \textbf{1er Vencimiento}, y luego exportar exactamente ese recorte a Excel en segundos.
+\end{consejo}

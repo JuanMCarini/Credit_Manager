@@ -1,0 +1,212 @@
+\chapter{Configuración Inicial y Administración}
+
+Antes de cargar el primer cliente u otorgar el primer crédito, es fundamental dejar configurados los datos de la empresa, las condiciones fiscales de facturación, las tablas de tasas/políticas y los usuarios que van a operar el sistema.
+
+A diferencia de otras herramientas técnicas, toda la puesta en marcha de \textbf{Credit Manager} se realiza directamente desde la interfaz web. Eso sí: algunas pantallas son \textbf{exclusivas del perfil \rolbadge{Administrador}}, mientras que las tablas operativas y la papelería pueden ser administradas también por el perfil \rolbadge{Gerente} y roles habilitados.
+
+\section{Ruta crítica de puesta en marcha}
+
+El siguiente diagrama resume el orden lógico recomendado para dejar la plataforma lista para operar por primera vez, diferenciando qué pasos corresponden exclusivamente al \rolbadge{Administrador} y cuáles pueden delegarse en otros perfiles:
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=8mm and 9mm]
+    \node[cmAdminNode, text width=3.8cm] (p1) {1. Login Admin y\\Cambio de Clave\\\footnotesize\color{cmPrimaryDark}(Administrador)};
+    \node[cmSuccessNode, text width=4.1cm, right=of p1] (p2) {2. Datos Empresa y\\Socios Comerciales\\\footnotesize\color{cmEmerald!70!black}(Admin / Gerente)};
+    \node[cmAdminNode, text width=4.0cm, right=of p2] (p3) {3. Módulos y Logo\\en Acciones\\\footnotesize\color{cmPrimaryDark}(Exclusivo Admin)};
+
+    \node[cmAdminNode, text width=4.0cm, below=12mm of p3] (p4) {4. Certificado ARCA\\.csr $\rightarrow$ .crt $\rightarrow$ Prueba\\\footnotesize\color{cmPrimaryDark}(Exclusivo Admin)};
+    \node[cmSuccessNode, text width=4.1cm, left=of p4] (p5) {5. 18 Tablas Auxiliares\\y Papelería Word\\\footnotesize\color{cmEmerald!70!black}(Admin / Gerente / Otros)};
+    \node[cmAdminNode, text width=3.8cm, left=of p5] (p6) {6. Alta de Usuarios\\y Asignación de Roles\\\footnotesize\color{cmPrimaryDark}(Exclusivo Admin)};
+
+    \draw[cmArrow] (p1) -- (p2);
+    \draw[cmArrow] (p2) -- (p3);
+    \draw[cmArrow] (p3) -- (p4);
+    \draw[cmArrow] (p4) -- (p5);
+    \draw[cmArrow] (p5) -- (p6);
+
+    \node[cmSuccessNode, text width=7.2cm, below=10mm of p5, xshift=-2.3cm] (ready) {Plataforma Lista para Operar (Clientes, Créditos y Cobranzas)};
+    \draw[cmArrow] (p6.south) |- (ready.west);
+  \end{tikzpicture}
+  \caption{Ruta crítica de puesta en marcha inicial desde la web, diferenciando acciones exclusivas de Administrador y tareas compartidas.}
+\end{figure}
+
+\section{Paso 1: Datos de la empresa principal y socios comerciales}
+
+Tanto el \rolbadge{Administrador} como el \rolbadge{Gerente} pueden configurar los datos comerciales y legales de \textbf{Empresa Ficticia S.A.} y de los socios con los que opera:
+
+\begin{enumerate}
+  \item En el menú lateral, entrá en \menupath{Configuración > Tablas Auxiliares}.
+  \item En el selector superior de tabla, verificá que esté elegida la opción \textbf{Socios Comerciales}.
+  \item Buscá la fila correspondiente a tu empresa titular (\textbf{Empresa Ficticia S.A.}) y hacé clic en el botón \botonui{Editar} de esa fila.
+  \item Completá o revisá la \textbf{Razón Social}, el \textbf{CUIT} (11 dígitos sin guiones), el \textbf{Domicilio Legal}, el \textbf{Mail}, el \textbf{Teléfono}, el \textbf{Día de Corte} habitual (por ejemplo, \texttt{28}) y los datos bancarios (\textbf{CBU}, \textbf{Nro. Cuenta Bancaria} y \textbf{Nombre Banco}).
+  \item Hacé clic en \botonui{Guardar}. Al actualizar la fila de la empresa titular, el sistema sincroniza automáticamente esos datos con los parámetros globales que se imprimen en contratos, legajos y comprobantes.
+\end{enumerate}
+
+\section{Paso 2: Módulos, logo, favicon y sincronización (\texttt{/acciones})}
+
+\begin{soloadmin}[Acceso exclusivo del Administrador en Acciones del Sistema]
+El panel \textbf{Habilitar / Deshabilitar Secciones del Sistema} solo se muestra si ingresaste con rol \rolbadge{Administrador}. Asimismo, la subida de logo o favicon y la ejecución de la sincronización global de estados están restringidas exclusivamente al \rolbadge{Administrador}.
+\end{soloadmin}
+
+Para personalizar la identidad visual y elegir qué módulos quedan activos:
+
+\begin{enumerate}
+  \item Andá a \menupath{Configuración > Acciones del Sistema}.
+  \item Revisá los cuatro bloques principales de la pantalla, señalados en la captura:
+\end{enumerate}
+
+\captura[width=0.94\textwidth]{img/03_acciones_sistema.png}{Pantalla de Acciones del Sistema para habilitar módulos, personalizar imagen y ejecutar mantenimiento.}
+
+\begin{itemize}
+  \item \textbf{(1) Habilitar / Deshabilitar Secciones del Sistema:} Cada tarjeta representa uno de los cuatro módulos (\textbf{CARTERA DE CRÉDITOS}, \textbf{CARTERA DE CHEQUES}, \textbf{INVERSORES} y \textbf{FINANZAS}). Tocá el interruptor inferior de cada tarjeta para dejarlo en estado \textbf{Habilitado} (\textit{Visible en la app}) o \textbf{Deshabilitado} (\textit{Oculto en la app}). El cambio impacta de inmediato en el menú lateral.
+  \item \textbf{(2) Logo y Favicon de la Aplicación:}
+  \begin{itemize}
+    \item En \textbf{Logo de la Aplicación}, seleccioná una imagen (PNG, JPG, SVG o WEBP) y hacé clic en \botonui{Subir Logo}. Ese logo aparecerá en la parte superior del menú lateral y en los PDFs de facturas electrónicas.
+    \item En \textbf{Favicon de la Aplicación}, seleccioná un ícono (\texttt{.ico}, \texttt{.png} o \texttt{.svg}) y tocá \botonui{Subir Favicon} para identificar la pestaña del navegador.
+  \end{itemize}
+  \item \textbf{(3) Sincronizar Estados:} El botón \botonui{Ejecutar Sincronización} recalcula en cascada los estados de todas las cuotas, créditos y clientes según la fecha del día y los cobros registrados. Usalo cuando necesites forzar una actualización global manual.
+  \item \textbf{(4) Facturación Electrónica ARCA:} El botón \botonui{Configurar ARCA / Certificados} te lleva directamente a la pantalla de configuración fiscal que detallamos en el siguiente paso.
+\end{itemize}
+
+\section{Paso 3: Configuración fiscal ARCA (\texttt{/configuracion/arca})}
+
+\begin{soloadmin}[Lectura compartida, escritura exclusiva Administrador]
+Cualquier usuario con acceso a \menupath{Configuración > Facturación ARCA} puede consultar la tarjeta superior con el estado y la vigencia del certificado digital. Sin embargo, los formularios de los \textbf{Pasos 1, 2 y 3} para generar claves, subir certificados o cambiar el entorno fiscal solo están visibles y habilitados para el rol \rolbadge{Administrador}.
+\end{soloadmin}
+
+Para dejar lista la facturación electrónica ante ARCA (ex AFIP), seguí en orden los bloques de esta pantalla:
+
+\captura[width=0.94\textwidth]{img/04_config_arca.png}{Configuración Fiscal ARCA: estado del certificado X.509 y circuito de 3 pasos.}
+
+\begin{enumerate}
+  \item \textbf{(1) Estado del Certificado Digital X.509:} Muestra de un vistazo si el sistema tiene certificado cargado (\textbf{Vigente}, \textbf{Próximo a vencer}, \textbf{Vencido} o \textbf{Sin certificado}), el titular (\textit{Subject}), el CUIT configurado, la fecha de emisión, la fecha de vencimiento y los días restantes. Si el CUIT de ARCA difiere del CUIT de la empresa o no coincide con el del certificado, verás una advertencia clara en este recuadro.
+  \item \textbf{(2) Paso 1 — Generar Pedido (.csr):}
+  \begin{itemize}
+    \item Completá el \textbf{CUIT del Emisor (11 dígitos)}, la \textbf{Razón Social (O)} (por ejemplo, \textbf{Empresa Ficticia S.A.}) y el \textbf{Alias del Computador Fiscal (CN)} (por ejemplo, \texttt{credit-manager-arca}).
+    \item Hacé clic en \botonui{Generar y Descargar .csr}. El sistema crea la clave privada RSA (\texttt{arca.key}) de forma segura en el servidor y descarga el archivo \texttt{arca.csr}. Desde los botones auxiliares también podés volver a bajar \botonui{Descargar arca.csr actual} o \botonui{Respaldar arca.key}.
+    \item Subí ese archivo \texttt{arca.csr} en el portal de ARCA con tu Clave Fiscal (en \textit{WSASS} para Homologación o \textit{Administración de Certificados Digitales} para Producción), descargá el certificado firmado (\texttt{.crt}) y vinculá el computador fiscal al servicio \textbf{Facturación Electrónica (\texttt{wsfe})} (y opcionalmente a \textbf{Consulta Constancia de Inscripción} para consultar el Padrón A5).
+  \end{itemize}
+  \item \textbf{(3) Paso 2 — Cargar Certificado (.crt):} Seleccioná el archivo \texttt{.crt} (o \texttt{.pem}/\texttt{.cer}) descargado desde ARCA (y solo si generaste la clave por fuera del sistema, adjuntá también la clave \texttt{.key}). Luego presioná \botonui{Validar y Guardar Certificado}. El sistema verifica matemáticamente que el certificado corresponda a la clave privada.
+  \item \textbf{(4) Paso 3 — Perfil Fiscal, Entorno y Conexión:}
+  \begin{itemize}
+    \item Elegí el \textbf{Entorno Operativo}: \textbf{Mock (Simulación Local sin Red)} para pruebas internas sin validez fiscal, \textbf{Homologación (Testing ARCA)} para validar contra el ambiente de pruebas oficial, o \textbf{Producción (Fiscal Real)} para emitir facturas reales.
+    \item Seleccioná la \textbf{Condición frente al IVA del Emisor}: \textit{IVA Responsable Inscripto} (emite A, B, M, FCE), \textit{Responsable Monotributo} (emite Clase C) o \textit{IVA Sujeto Exento} (emite Clase C).
+    \item Completá \textbf{CUIT Emisor}, \textbf{Nro. Ingresos Brutos (PDF)}, \textbf{Punto de Venta} por defecto, \textbf{Inicio Actividades} y \textbf{Alerta Vto. (días)} (días de anticipación para el aviso preventivo al iniciar sesión).
+    \item Si vas a emitir Factura de Crédito Electrónica MiPyME (códigos 201 a 213), desplegá \textbf{Opcional: Parámetros FCE MiPyME} e ingresá el \textbf{CBU Emisor (22 dígitos)} y el sistema de circulación (\textbf{ADC} o \textbf{SCA}).
+    \item Hacé clic en \botonui{Guardar Configuración} y luego en \botonui{Probar Conexión con ARCA}. Si todo está correcto, vas a ver el estado de los servidores de ARCA (\textit{AppServer}, \textit{DbServer}, \textit{AuthServer}), el estado del ticket WSAA y los puntos de venta habilitados.
+  \end{itemize}
+\end{enumerate}
+
+\section{Paso 4: Tablas auxiliares y reglas de negocio (\texttt{/auxiliares})}
+
+En \menupath{Configuración > Tablas Auxiliares} cargás los catálogos y reglas con los que opera toda la empresa. Esta pantalla es compartida entre el \rolbadge{Administrador}, el \rolbadge{Gerente} y los perfiles habilitados sobre tablas específicas (por ejemplo, \rolbadge{Responsable de Finanzas} en bancos, cuentas y conceptos, u \rolbadge{Operador de Inversiones} en comisiones de deuda).
+
+\captura[width=0.94\textwidth]{img/06_tablas_auxiliares.png}{Tablas Auxiliares: selector de las 18 tablas del sistema, filtros por columna y acciones de edición o duplicación.}
+
+En la captura podés identificar tres controles principales:
+\begin{enumerate}
+  \item \textbf{(1) Selector de las 18 tablas operativas:} Te permite cambiar de catálogo en un clic.
+  \item \textbf{(2) Filtros Excel por columna y exportación:} Cada grilla cuenta con filtros tipo Excel, limpieza rápida y descarga a planilla \texttt{.xlsx}.
+  \item \textbf{(3) Botones de acción por fila y alta:} Incluyen el botón de alta contextual \botonui{+ Nuevo \textless{}Tabla\textgreater{}} (por ejemplo, \botonui{+ Nuevo Tasas} cuando estás en \textbf{Tasas y Comisiones}), además de \botonui{Editar}, \botonui{Eliminar} y, en tablas de esquemas como \textbf{Tasas y Comisiones}, el botón \botonui{Duplicar} para crear una nueva vigencia copiando un esquema anterior sin modificar los créditos ya otorgados.
+\end{enumerate}
+
+La siguiente tabla detalla para qué sirve cada una de las \textbf{18 tablas auxiliares}:
+
+\begin{longtable}{|>{\RaggedRight\arraybackslash}p{4.3cm}|>{\RaggedRight\arraybackslash}p{10.9cm}|}
+  \hline
+  \textbf{Tabla Auxiliar} & \textbf{Qué cargás y para qué se usa} \\
+  \hline
+  \endfirsthead
+  \hline
+  \textbf{Tabla Auxiliar} & \textbf{Qué cargás y para qué se usa} \\
+  \hline
+  \endhead
+  \textbf{1. Nacionalidades} & Países de origen de los clientes y marca de pertenencia a lista GAFI para el cálculo de riesgo UIF. \\
+  \hline
+  \textbf{2. Provincias} & Jurisdicciones utilizadas en domicilios de clientes, empleadores y liquidación de IIBB. \\
+  \hline
+  \textbf{3. Operadores de Cheques} & Libradores, endosantes y compradores habituales de cheques (CUIT, razón social, calificación, teléfono y email). \\
+  \hline
+  \textbf{4. Empleadores} & Entes de descuento o empresas donde trabajan los clientes, domicilio, si es pasivo y el socio comercial asociado. \\
+  \hline
+  \textbf{5. Socios Comerciales} & Tu empresa titular y los socios originadores, compradores o vendedores de cartera (CUIT, día de corte, CBU, código de descuento, capital neto máximo y anticipo vigente). \\
+  \hline
+  \textbf{6. Tasas y Comisiones} & Planes de préstamo por socio: plazo, meses de gracia, TNA c/IVA, multiplicador punitorio, comisiones de colocación/cobranza, gastos 1 y 2, y porcentaje de sellado. \\
+  \hline
+  \textbf{7. Relaciones Mapeadas} & Equivalencias entre identificadores internos y códigos externos por socio comercial (útil en importaciones). \\
+  \hline
+  \textbf{8. Comercializadores} & Nombres de comercializadores o canales de venta asociados a la originación. \\
+  \hline
+  \textbf{9. Bancos} & Entidades bancarias y el formato de lectura (\texttt{parser\_type}) usado al importar extractos en Finanzas. \\
+  \hline
+  \textbf{10. Cuentas Bancarias} & Cuentas corrientes o cajas de ahorro de la empresa (banco, número, CBU, alias, tipo de cuenta y moneda). \\
+  \hline
+  \textbf{11. Conceptos} & Rubros contables/tesorería (Ingreso o Egreso), clasificación y rol de sistema (retenciones, VEP, planes de pago, venta de cartera). \\
+  \hline
+  \textbf{12. Clasificaciones de Conceptos} & Agrupadores superiores para ordenar los conceptos bancarios y de tesorería. \\
+  \hline
+  \textbf{13. Comisiones Deuda} & Porcentajes de comisión por socio comercial aplicables sobre series de deuda de inversores. \\
+  \hline
+  \textbf{14. Factores de Riesgo} & Variables de la matriz UIF (código, detalle y peso porcentual; permite edición masiva de pesos). \\
+  \hline
+  \textbf{15. Multiplicadores de Riesgo} & Reglas de ponderación asociadas a cada factor de riesgo UIF. \\
+  \hline
+  \textbf{16. Perfiles Transaccionales} & Reglas por socio comercial para calcular la cuota afectable según el sueldo (cupo porcentual, inclusión de conceptos del recibo y topes mínimo/máximo). \\
+  \hline
+  \textbf{17. Punitorios (Penalties)} & Esquemas de interés punitorio por socio originador (TNA c/IVA, plazo hasta y tipo de cálculo). \\
+  \hline
+  \textbf{18. Políticas Crediticias} & Requisitos mínimos de edad por género/jubilados y antigüedad laboral mínima en meses por socio originador. \\
+  \hline
+  \caption{Catálogo completo de las 18 tablas disponibles en Configuración > Tablas Auxiliares.}
+\end{longtable}
+
+\section{Paso 5: Plantillas Word de papelería (\texttt{/papeleria})}
+
+Si querés que el sistema arme automáticamente solicitudes, pagarés, contratos o cesiones listos para firmar, configurá tus archivos Word (\texttt{.doc} o \texttt{.docx}) en \menupath{Configuración > Papelería}. Esta sección está disponible para \rolbadge{Administrador}, \rolbadge{Gerente} y \rolbadge{Oficial de Crédito}, dividida en dos pantallas con rutas dedicadas:
+
+\begin{itemize}
+  \item \menupath{Papelería > Créditos} (\texttt{/papeleria/creditos}): documentos que se completan al originar o consultar un crédito individual.
+  \item \menupath{Papelería > Ventas de Cartera} (\texttt{/papeleria/ventas}): modelos de contrato utilizados al ceder o vender un lote de créditos.
+\end{itemize}
+
+\captura[width=0.94\textwidth]{img/07_papeleria_variables.png}{Pantalla de Papelería: carga de plantillas Word, ordenamiento del legajo y mapeo de variables del sistema.}
+
+\subsection*{Cómo subir una plantilla y vincular sus variables paso a paso}
+
+\begin{enumerate}
+  \item En tu documento Word, escribí palabras clave simples sin llaves como marcadores donde querés que aparezca cada dato (por ejemplo: \texttt{NOMBRE\_CLIENTE}, \texttt{DNI\_TITULAR}, \texttt{MONTO\_CREDITO}).
+  \item En Credit Manager, elegí el \textbf{Socio Comercial} al que aplica la plantilla (o la empresa titular para uso general), seleccioná el archivo \texttt{.doc}/\texttt{.docx} y hacé clic en \botonui{Subir Documento}.
+  \item En la tabla \textbf{Documentos Cargados}, usá las flechas \textbf{Subir ($\uparrow$)} y \textbf{Bajar ($\downarrow$)} de la columna \textbf{Orden} para definir en qué secuencia se unirán los documentos al descargar un legajo completo (acordate de limpiar filtros antes de reordenar).
+  \item Hacé clic en el botón azul \botonui{Mapear Variables} de la fila del documento. Se abrirá una ventana con todos los marcadores detectados: para cada marcador, elegí en el desplegable el campo real del sistema que lo va a reemplazar. Credit Manager cuenta con \textbf{105 campos del sistema} organizados en 6 grupos:
+  \begin{itemize}
+    \item \texttt{cliente.*} (datos personales, CUIL, domicilio, CBU, datos laborales).
+    \item \texttt{referido\_1.*} y \texttt{referido\_2.*} (referencias personales cargadas en la ficha).
+    \item \texttt{empleador.*} (razón social, CUIT y domicilio del ente/empleador).
+    \item \texttt{credito.*} (monto, cuotas, vencimientos, TNA, gastos, transferencias).
+    \item \texttt{empresa.*} y \texttt{socio.*} (datos legales del emisor o socio originador).
+    \item \texttt{cartera.*} (totales, tasas de descuento y fechas para contratos de venta de cartera).
+  \end{itemize}
+  \item Presioná \botonui{Guardar}. Desde las acciones de cada fila también podés cambiar el socio asociado, descargar la plantilla, reemplazar el Word por una versión corregida o eliminarla.
+\end{enumerate}
+
+\section{Paso 6: Alta de usuarios, roles y auditoría (\texttt{/usuarios})}
+
+\begin{soloadmin}[Pantalla exclusiva del Administrador]
+En el menú lateral izquierdo, la opción \menupath{Configuración > Usuarios} solo aparece para el rol \rolbadge{Administrador}. Ningún otro rol puede crear usuarios, resetear contraseñas ajenas ni consultar el historial de auditoría.
+\end{soloadmin}
+
+\captura[width=0.94\textwidth]{img/05_usuarios_roles.png}{Gestión de Usuarios: alta de cuentas, asignación de los 7 roles, cambio de clave y auditoría de acciones.}
+
+Para dar de alta y administrar cuentas de acceso:
+
+\begin{enumerate}
+  \item \textbf{(1) Crear un nuevo usuario:} Hacé clic en el botón \botonui{Nuevo Usuario} arriba a la derecha. Completá \textbf{Nombre Completo}, \textbf{Email}, elegí uno de los \textbf{7 Roles} disponibles, ingresá una \textbf{Contraseña} (mínimo 6 caracteres) y verificá que quede marcado como \textbf{Activo}. Luego confirmá.
+  \item \textbf{(2) Acciones sobre usuarios existentes:} En la columna derecha de cada fila tenés cuatro botones:
+  \begin{itemize}
+    \item \textbf{Editar Usuario (\texttt{Editar}):} Modifica nombre, email, rol o permite pasar el usuario a \textbf{Inactivo} sin borrar su historial operativo.
+    \item \textbf{Cambiar Contraseña:} Permite al Administrador asignar una nueva clave a un usuario que la haya olvidado.
+    \item \textbf{Ver Auditoría:} Abre el registro cronológico de acciones realizadas por esa persona en el sistema, indicando fecha/hora, acción, método HTTP, ruta utilizada e IP de origen.
+    \item \textbf{Borrar Usuario:} Elimina la cuenta del listado (para bajas de personal se recomienda desactivar el usuario en lugar de borrarlo).
+  \end{itemize}
+\end{enumerate}

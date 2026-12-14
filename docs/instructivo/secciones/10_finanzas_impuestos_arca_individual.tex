@@ -1,0 +1,156 @@
+\chapter{Finanzas, Tesorería, Impuestos y Facturación ARCA Individual}
+
+El módulo \textbf{Finanzas} reúne seis pantallas destinadas a la tesorería, control de egresos, liquidación de comisiones, emisión individual de comprobantes electrónicos ante ARCA e impuestos mensuales. Su acceso operativo corresponde principalmente a los perfiles \textbf{Responsable de Finanzas}, \textbf{Gerente} y \textbf{Administrador} (los auditores pueden consultar sin modificar datos).
+
+\section{Flujo Integrado de Tesorería e Impuestos}
+
+En el siguiente esquema podés ver cómo conversan los movimientos bancarios, las facturas recibidas, los cheques, las comisiones y la facturación electrónica emitida para terminar calculando automáticamente tus posiciones mensuales de IVA e IIBB:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=6mm,
+  fuente/.style={
+    rectangle, rounded corners=4pt, draw=cmPrimary, fill=cmSurface,
+    text=white, font=\small\sffamily, align=center,
+    text width=5.2cm, minimum height=10mm, inner sep=5pt, line width=0.8pt
+  },
+  proceso/.style={fuente, draw=cmPurple, text width=3.8cm},
+  impuesto/.style={fuente, draw=cmEmerald, text width=4.2cm},
+  flecha/.style={-{Stealth[length=2.3mm]}, thick, color=cmSlate}
+]
+  % Columna izquierda: orígenes operativos
+  \node[fuente] (bancos) at (0,  3.3) {\textbf{Bancos y Cuentas}\\Extractos XLS, conceptos,\\FCI y Plazo Fijo};
+  \node[fuente] (comp)   at (0,  1.4) {\textbf{Comprobantes y Planes}\\Facturas de proveedores,\\pagos y cuotas};
+  \node[fuente] (arca)   at (0, -0.5) {\textbf{Facturación ARCA Individual}\\Facturas A/B/C/M/E, NC/ND,\\FCE + Padrón A5};
+  \node[fuente] (cheq)   at (0, -2.4) {\textbf{Cheques y Comisiones}\\Valores vinculados +\\Colocación / Cobranza / Inv.};
+
+  % Columna centro: consolidación
+  \node[proceso] (motor) at (5.8, 0.45) {\textbf{Cruce Automático Mensual}\\Débitos, créditos fiscales,\\retenciones y percepciones};
+
+  % Columna derecha: impuestos
+  \node[impuesto] (iva)  at (11.0,  1.6) {\textbf{Posición de IVA}\\IVA Ventas $-$ Compras\\$-$ Ret./Perc. $\rightarrow$ Definitiva};
+  \node[impuesto] (iibb) at (11.0, -0.7) {\textbf{Posición de IIBB}\\Alícuotas por provincia $-$\\SIRCREB $-$ VEP $\rightarrow$ AGIP/ARBA};
+
+  \draw[flecha] (bancos.east) -- ++(0.4,0) |- ([yshift=3mm]motor.west);
+  \draw[flecha] (comp.east)   -- ++(0.3,0) |- ([yshift=1mm]motor.west);
+  \draw[flecha] (arca.east)   -- ++(0.3,0) |- ([yshift=-1mm]motor.west);
+  \draw[flecha] (cheq.east)   -- ++(0.4,0) |- ([yshift=-3mm]motor.west);
+
+  \draw[flecha, color=cmEmerald] (motor.east) -- ++(0.4,0) |- (iva.west);
+  \draw[flecha, color=cmEmerald] (motor.east) -- ++(0.4,0) |- (iibb.west);
+\end{tikzpicture}
+\caption{Flujo integrado de tesorería, bancos, comprobantes, ARCA individual y liquidación de IVA e IIBB.}
+\end{figure}
+
+\section{Liquidación de Comisiones (\texttt{/finanzas})}
+
+Ingresá a \textbf{Finanzas $>$ Liquidación de Comisiones}. Esta pantalla calcula por mes lo que corresponde liquidar a socios originadores, intermediarios y comisionistas de inversores:
+
+\begin{enumerate}
+  \item Elegí el \textbf{Mes de Liquidación} en el selector superior.
+  \item Usá las pestañas disponibles:
+        \begin{itemize}
+          \item \textbf{Colocación:} al presionar \textbf{Calcular Comisiones}, muestra el \textbf{Total Colocación} y la tabla por socio y plazo (\textit{Saldo de Capital}, \textit{Comisión Originador}, \textit{Comisión Intermediario} y \textit{Total}).
+          \item \textbf{Cobranza:} muestra el \textbf{Total Cobranza} y el detalle por fecha y proceso de cobro (\textit{Monto Cobrado Total}, \textit{Comisión Originador}, \textit{Comisión Intermediario} y \textit{Total}).
+          \item \textbf{Inversores:} \textit{(visible cuando el módulo Inversores está activo)} hacé clic en \textbf{Calcular Com. Inversores} para ver \textit{Capital Suscripto}, \textit{Total Comisión Inversores} y el detalle por socio y serie (con botón de exportación a Excel).
+        \end{itemize}
+\end{enumerate}
+
+\section{Bancos y Cuentas (\texttt{/bancos})}
+
+Entrá a \textbf{Finanzas $>$ Bancos y Cuentas}. Tenés dos pestañas:
+
+\begin{itemize}
+  \item \textbf{Dashboard Consolidado:} muestra el estado acumulado entre todas las cuentas (\textbf{Saldo Total en Bancos}, \textbf{Inversiones FCI}, \textbf{Inversiones Plazo Fijo}), el flujo de caja del rango de fechas elegido (\textbf{Total Ingresos}, \textbf{Total Egresos}, \textbf{Flujo Neto}) y gráficos de \textbf{Distribución de Ingresos} y \textbf{Distribución de Egresos} por clasificación.
+  \item \textbf{Movimientos por Cuenta:} administración diaria cuenta por cuenta.
+\end{itemize}
+
+\captura[width=0.94\textwidth]{img/27_bancos_movimientos.png}{Pestaña Movimientos por Cuenta con KPIs, importación de extractos y asignación masiva de conceptos.}
+
+En la captura podés identificar los tres sectores principales de \textbf{Movimientos por Cuenta}:
+\begin{enumerate}
+  \item \textbf{(1) Selector de Cuenta Bancaria y KPIs:} elegí la cuenta (o creá/editá una con los botones \textbf{+} y configuración) para ver su \textbf{Saldo Disponible (Cuenta)}, \textbf{Inversiones (FCI)} e \textbf{Inversiones (Plazo Fijo)}.
+  \item \textbf{(2) Botones \botonui{Importar} y \botonui{Nuevo Movimiento}:} permiten importar extractos \texttt{.xls} / \texttt{.xlsx} del home banking o cargar movimientos manuales.
+  \item \textbf{(3) Selección y Asignación Masiva de Conceptos:} tildando varias filas aparece la barra superior para asignarles un concepto a todas juntas.
+\end{enumerate}
+
+\subsection{Paso a paso: Importar extractos y clasificar movimientos}
+
+\begin{enumerate}
+  \item Seleccioná la \textbf{Cuenta Bancaria} arriba a la izquierda y, si querés acotar el período, completá las fechas \textbf{Desde} y \textbf{Hasta}.
+  \item Hacé clic en \textbf{Importar} y elegí el archivo \texttt{.xls} o \texttt{.xlsx} descargado de tu banco. (Si operás con Banco Santander, debajo del botón aparece la aclaración de usar el reporte \textit{``Online Banking Empresas Formato Excel''}.)
+  \item Los movimientos que el sistema no reconoce quedan resaltados como \textit{Sin Clasificar}. Para ordenarlos rápido:
+        \begin{itemize}
+          \item Tildá las casillas de la primera columna en los movimientos que comparten el mismo concepto.
+          \item En la barra azul que aparece arriba de la tabla, elegí el concepto en el desplegable \textbf{Seleccione concepto a asignar...}.
+          \item Tildá \textbf{Guardar relación para futuras importaciones} si querés que el sistema aprenda esa descripción para el mes siguiente, y presioná \textbf{Aplicar Concepto}.
+        \end{itemize}
+  \item En la columna \textbf{Acciones} de cada movimiento podés \textbf{Imputar Pago} (cuando tiene saldo disponible), \textbf{Asignar Cheque} (o ver la insignia \textbf{Cheque} ya vinculado), \textbf{Editar} o \textbf{Eliminar}.
+\end{enumerate}
+
+\section{Comprobantes, Proveedores y Planes de Pago (\texttt{/comprobantes})}
+
+Desde \textbf{Finanzas $>$ Comprobantes} administrás las facturas recibidas de tus proveedores y los planes de pago en cuotas a través de cuatro pestañas:
+
+\captura[width=0.94\textwidth]{img/28_comprobantes_proveedores.png}{Gestión de Comprobantes con pestañas Resumen, Comprobantes, Proveedores y Planes de Pago.}
+
+\begin{itemize}
+  \item \textbf{Resumen:} tablero visual con totales de facturas pendientes, vencidas y pagadas.
+  \item \textbf{Comprobantes:} presioná \textbf{+ Nuevo Comprobante} para registrar una factura de proveedor y adjuntar su PDF. La grilla calcula el saldo pendiente y muestra el estado en color (\texttt{PAGADO}, \texttt{PARCIAL}, \texttt{VENCIDO} o \texttt{PENDIENTE}). En cada fila podés abrir el PDF adjunto (\textbf{Ver PDF}), consultar el \textbf{Historial de Pagos}, \textbf{Registrar Pago}, \textbf{Editar} o \textbf{Eliminar}.
+  \item \textbf{Proveedores:} presioná \textbf{+ Nuevo Proveedor} para cargar \textit{Razón Social}, \textit{CUIT/Doc}, \textit{Categoría} impositiva y \textit{Concepto Predeterminado}.
+  \item \textbf{Planes de Pago:} presioná \textbf{+ Nuevo Plan} para registrar moratorias o financiaciones comerciales; desde la fila podés desplegar \textbf{Ver Cuotas} (ícono de ojo) para controlar qué cuotas faltan cancelar.
+\end{itemize}
+
+\section{Facturación ARCA Individual (\texttt{/finanzas/facturacion-arca})}
+
+A diferencia de la pantalla de \textbf{Facturación} del módulo de Créditos (que emite en lote Facturas B o C por intereses cobrados), en \textbf{Finanzas $>$ Facturación ARCA} podés emitir \textbf{comprobantes electrónicos individuales} de todo tipo: \textbf{Facturas A, B, C, M, E}, \textbf{Notas de Crédito y Débito}, \textbf{Recibos} y \textbf{Facturas de Crédito Electrónicas (FCE MiPyME)}. Todo lo emitido impacta automáticamente en el \textbf{Libro IVA Ventas}, en la \textbf{Posición de IVA} y en la \textbf{Posición de IIBB}.
+
+\captura[width=0.94\textwidth]{img/29_facturacion_arca_finanzas.png}{Panel de Facturación Electrónica ARCA con KPIs, filtros y acciones de PDF o Nota de Crédito.}
+
+En la pantalla principal vas a distinguir tres zonas marcadas en la captura:
+\begin{enumerate}
+  \item \textbf{(1) Botonera Superior:} muestra el entorno activo (\texttt{MODO MOCK}, \texttt{HOMOLOGACIÓN ARCA} o \texttt{PRODUCCIÓN ARCA}) y los botones \textbf{Libro IVA Ventas}, \textbf{Descargar PDFs (ZIP)} y \textbf{+ Emitir Comprobante ARCA}.
+  \item \textbf{(2) KPIs y Filtros:} cuatro tarjetas resumen (\textbf{Total Neto Facturado}, \textbf{IVA Débito Fiscal Neto}, \textbf{Total Notas de Crédito}, \textbf{Comprobantes Emitidos}) y filtros por rango de fechas, \textbf{Origen} (\textit{Finanzas (Individuales)}, \textit{Todos} o \textit{Cobranzas (Lotes Masivos)}), \textbf{Tipo de Comprobante} y buscador de receptor/CUIT/número/CAE.
+  \item \textbf{(3) Acciones por Fila:} botón para descargar el PDF oficial con código QR de ARCA y botón rápido \textbf{NC} para emitir una Nota de Crédito pre-vinculada por el saldo pendiente de esa factura.
+\end{enumerate}
+
+\subsection{Paso a paso: Cómo emitir un comprobante individual en ARCA}
+
+Al hacer clic en \textbf{+ Emitir Comprobante ARCA} se abre la ventana modal \textbf{Emitir Comprobante Individual en ARCA}:
+
+\captura[width=0.94\textwidth]{img/30_facturacion_arca_modal.png}{Modal de emisión individual ARCA con consulta a Padrón A5, ítems y cálculo fiscal en vivo.}
+
+\begin{enumerate}
+  \item \textbf{(1) Datos del Comprobante:} elegí el \textbf{Tipo de Comprobante ARCA *} (si tu empresa es Monotributista o Exenta, filtra automáticamente a clase \texttt{C}), verificá el \textbf{Punto de Venta *}, la \textbf{Fecha Emisión *} y el \textbf{Concepto ARCA *} (\texttt{1 - Productos}, \texttt{2 - Servicios} o \texttt{3 - Productos y Servicios}). Para Servicios o Mixto, completá \textbf{Período Facturado Desde / Hasta} y \textbf{Vencimiento para el Pago}.
+        \begin{itemize}
+          \item Si emitís una \textbf{Nota de Crédito o Débito}, seleccioná la factura en \textbf{Seleccionar Factura Emitida Asociada} (o cargá manualmente tipo, punto de venta, número y fecha).
+          \item Si emitís una \textbf{FCE MiPyME}, completá \textbf{CBU del Emisor (22 dígitos)} y \textbf{Sistema Circulación FCE} (\texttt{ADC} o \texttt{SCA}); en NC/ND de FCE indicá si corresponde a \textbf{Anulación de FCE Rechazada} (\texttt{S/N}).
+        \end{itemize}
+  \item \textbf{(2) Datos del Receptor y Consulta a Padrón ARCA:} podés elegir una entidad ya cargada (Socio, Proveedor, Inversor o Cliente) en \textbf{Autocompletar desde entidad del sistema}, o escribir el número de documento (11 dígitos) y presionar el botón \textbf{ARCA} (lupa) para consultar en vivo el \textbf{Padrón ARCA (A5)} y traer automáticamente Razón Social, Domicilio Comercial y Condición frente al IVA. Elegí también la \textbf{Jurisdicción / Provincia (IIBB)} para que impute correctamente en Ingresos Brutos.
+  \item \textbf{(3) Conceptos / Ítems y Tributos:} cargá cada renglón con \textbf{Descripción}, \textbf{Cant.}, precio unitario (neto sin IVA en comprobantes \texttt{A/M}; final en \texttt{B/C/E}) y alícuota (\texttt{21\%}, \texttt{10.5\%}, \texttt{27\%}, \texttt{0\%}, \texttt{Exento} o \texttt{No Gravado}). Podés sumar filas con \textbf{+ Agregar Ítem}, cargar \textbf{Percepción IVA}, \textbf{Percepción IIBB}, \textbf{Otros Tributos} y \textbf{Observaciones}. Revisá el resumen inferior (\textbf{TOTAL A AUTORIZAR}) y tocá \textbf{Emitir ... en ARCA}.
+  \item Al autorizarse, el modal te muestra el \textbf{CAE} y su vencimiento junto con el botón \textbf{Descargar PDF Ahora}.
+\end{enumerate}
+
+\section{Posición de IVA (\texttt{/posicion-iva})}
+
+Entrá a \textbf{Finanzas $>$ Posición de IVA} al cierre de cada mes:
+
+\captura[width=0.94\textwidth]{img/31_posicion_iva_iibb.png}{Pantalla de Posición de IVA mensual con cálculo automático, campos editables e historial de períodos cerrados.}
+
+\begin{enumerate}
+  \item Elegí el \textbf{Mes de Posición} y hacé clic en \textbf{Calcular / Cargar}.
+  \item El sistema completa automáticamente los cinco bloques (todos editables si necesitás un ajuste manual): \textbf{IVA Ventas (Débito Fiscal) (+)}, \textbf{IVA Compras (Crédito Fiscal) (-)}, \textbf{Retenciones Bancarias (SIRCREB/IVA) (-)}, \textbf{Percepciones Sufridas (-)} y \textbf{Saldo Anterior (+/-)}.
+  \item Abajo ves el resultado calculado: \textbf{Saldo a Pagar a AFIP} o \textbf{Saldo a Favor Técnico}.
+  \item Podés guardar un avance con \textbf{Guardar Borrador} o cerrar el mes con \textbf{Posición Definitiva}. En el panel derecho \textbf{Historial de Posiciones} podés reabrir cualquier mes anterior haciendo clic sobre su tarjeta.
+\end{enumerate}
+
+\section{Posición de IIBB (\texttt{/posicion-iibb})}
+
+Ingresá a \textbf{Finanzas $>$ Posición de IIBB} para liquidar Ingresos Brutos provincia por provincia:
+\begin{enumerate}
+  \item Seleccioná el \textbf{Mes de Posición} y presioná \textbf{Cargar Posición} (si ya estaba guardada y querés traer movimientos nuevos, usá el botón \textbf{Recalcular}).
+  \item El sistema trae automáticamente las \textbf{Retenciones Bancarias (SIRCREB/IIBB) (-)}, \textbf{Percepciones Sufridas (-)}, \textbf{Saldo Anterior (+/-)} y \textbf{Pagos VEP (-)}, y agrupa el neto facturado por provincia en la tabla \textbf{Alícuotas por Provincia}.
+  \item Escribí la \textbf{Alícuota (\%)} correspondiente en cada fila provincial: el sistema calcula al instante el impuesto de cada jurisdicción y actualiza \textbf{IIBB Ventas (+)}.
+  \item Verificá el \textbf{Saldo a Pagar a AGIP/ARBA} (o \textbf{Saldo a Favor Técnico}) y guardá con \textbf{Guardar Borrador} o \textbf{Posición Definitiva} (una vez marcada como definitiva, las alícuotas quedan bloqueadas contra cambios accidentales).
+\end{enumerate}

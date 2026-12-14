@@ -1,0 +1,71 @@
+\chapter{Reportes de Saldos, BCRA y UIF}
+
+El submódulo \textbf{Cartera de Créditos $>$ Reportes} concentra los informes analíticos de saldos vivos y las presentaciones mensuales exigidas por el Banco Central (BCRA) y la Unidad de Información Financiera (UIF).
+
+\section{Reportes de Saldos (\texttt{/balances})}
+
+Desde \textbf{Reportes $>$ Reportes de Saldos} podés consultar cuánta deuda existe en cartera a cualquier fecha de corte, filtrando por propiedad, estado de mora y hasta \textbf{11 niveles de agrupación dinámica}.
+
+\captura[width=0.94\textwidth]{img/24_reportes_saldos_bcra.png}{Pantalla Reportes de Saldos con filtros de mora, agrupadores jerárquicos y tabla de resultados.}
+
+\subsection{Paso a paso: Cómo consultar y agrupar saldos}
+
+\begin{enumerate}
+  \item \textbf{Definí la Fecha de Corte:} por defecto aparece la fecha de hoy, pero podés elegir el cierre del mes pasado para reconstruir la foto exacta a esa fecha.
+  \item \textbf{Configurá los filtros de cartera:}
+        \begin{itemize}
+          \item \textbf{Con Saldo Deudor:} tildado muestra únicamente cuotas o créditos con saldo pendiente; destildado incluye saldos cancelados.
+          \item \textbf{Propiedad:} elegí entre \textbf{Todas}, \textbf{Propias} o \textbf{Terceros} (incluyendo operaciones cedidas/compradas).
+          \item \textbf{Estado Mora:} filtrá por \textbf{Todos}, \textbf{Morosos} o \textbf{No Morosos (Al día)}.
+          \item \textbf{Morosidad:} cuando no elegís \textit{No Morosos}, podés seleccionar un tramo puntual (\texttt{1 a 30 días}, \texttt{31 a 60}, \texttt{61 a 90}, \texttt{91 a 180}, \texttt{181 a 365}, \texttt{Más de 365 días}), un tramo acumulado (\texttt{1 a 60}, \texttt{1 a 90}, \texttt{1 a 180}, \texttt{1 a 365}, \texttt{Más de 30/60/90/180 días}) o \textbf{Rango personalizado...} para escribir manualmente \textbf{Desde (días)} y \textbf{Hasta (días)}.
+        \end{itemize}
+  \item \textbf{Elegí cómo agrupar (opcional):} en el bloque \textbf{Agrupar por}, tildá una o varias de las \textbf{11 dimensiones disponibles}:
+        \textit{ID Crédito}, \textit{Cliente}, \textit{Cartera}, \textit{Proveedor/Socio}, \textit{Originador}, \textit{Vencimiento}, \textit{Dueño}, \textit{Recurso}, \textit{Tasa IVA}, \textit{Estado Crédito} y \textit{Tramo de Mora}.
+        El orden en que hacés clic define la jerarquía del reporte (vas a ver las etiquetas numeradas \texttt{1.}, \texttt{2.}, \texttt{3.} arriba). Si no marcás ninguna casilla, el sistema lista cuota por cuota.
+  \item Hacé clic en \textbf{Consultar Reporte} para ver la grilla en pantalla (con filtros tipo Excel por columna, resaltado en rojo de vencimientos anteriores al corte y fila final \textbf{TOTALES VISIBLES} de Capital, Interés, IVA y Total Saldo), o presioná \textbf{Descargar Excel} para bajar directamente el archivo \texttt{reporte\_saldos.xlsx}.
+\end{enumerate}
+
+\section{Reportes Regulados: BCRA y UIF (\texttt{/reportes/bcra})}
+
+Entrá a \textbf{Cartera de Créditos $>$ Reportes $>$ Reportes Regulados}. La pantalla se divide en dos pestañas: \textbf{Reporte BCRA} y \textbf{Reporte UIF}.
+
+\subsection{Pestaña Reporte BCRA (Régimen Informativo PNFC)}
+
+\begin{enumerate}
+  \item Completá los dos campos obligatorios:
+        \begin{itemize}
+          \item \textbf{Fecha de Información / Corte (Requerida):} fecha de cierre del período informado.
+          \item \textbf{Fecha de Vto. Hasta (Requerida):} por defecto sugiere el último día del mes anterior.
+        \end{itemize}
+  \item Ajustá el alcance de la presentación:
+        \begin{itemize}
+          \item \textbf{Propiedad del Crédito:} \textit{Ambas (Propias y Terceros)}, \textit{Solo Propias} o \textit{Solo Terceros (Vendidas)}.
+          \item \textbf{Origen del Crédito:} \textit{Ambos}, \textit{Comprados a Terceros} u \textit{Originados por Nosotros}.
+          \item \textbf{Socio Originador} y \textbf{Nro. de Orden (Interno)}.
+          \item \textbf{Situación de Mora (BCRA):} podés traer \textit{Todas} o filtrar una situación específica:
+                \texttt{01 - Normal (0 a 31 días)}, \texttt{21 - Riesgo Bajo (32 a 90 días)}, \texttt{03 - Riesgo Medio (91 a 180 días)}, \texttt{04 - Riesgo Alto (181 a 365 días)} o \texttt{05 - Irrecuperable (> 365 días)}.
+          \item \textbf{Monto mínimo de mora (\$):} umbral mínimo en pesos (por defecto \texttt{2500}).
+        \end{itemize}
+  \item Elegí el \textbf{Tipo de Reporte} mediante el interruptor:
+        \begin{itemize}
+          \item \textbf{Normal:} presentación mensual completa.
+          \item \textbf{Rectificatorio:} al activarlo aparece el campo \textbf{Cliente (ID, CUIL o DNI) - Separados por coma} para generar únicamente las correcciones de los deudores indicados.
+        \end{itemize}
+  \item Elegí qué descargar:
+        \begin{itemize}
+          \item \textbf{Descargar Reporte Normal (Excel):} planilla \texttt{.xlsx} de control interno antes de presentar.
+          \item \textbf{Descargar Archivos BCRA (ZIP):} paquete comprimido con los archivos de texto oficiales (\texttt{PROVEEDORES.TXT}, \texttt{IMPORTES.TXT} y \texttt{TASA.TXT}) listos para subir al validador del BCRA.
+        \end{itemize}
+\end{enumerate}
+
+\subsection{Pestaña Reporte UIF (Prevención de Lavado)}
+
+\begin{enumerate}
+  \item Cambiá a la pestaña \textbf{Reporte UIF}.
+  \item Indicá el \textbf{Año (Requerido)} y el \textbf{Mes (Opcional)}. Si dejás el mes en blanco, el sistema genera el consolidado anual.
+  \item Hacé clic en \textbf{Descargar Reporte UIF (Excel)} para obtener la planilla con el padrón de clientes, montos operados, matriz de riesgo y marcas de control RePET/PEP.
+\end{enumerate}
+
+\begin{consejo}[Registro automático de auditoría en descargas sensibles]
+Cada vez que exportás los archivos de \textbf{Reportes de Saldos}, \textbf{Reporte BCRA} o \textbf{Reporte UIF}, Credit Manager guarda automáticamente un registro en la bitácora de auditoría con tu usuario, fecha, hora y parámetros utilizados.
+\end{consejo}

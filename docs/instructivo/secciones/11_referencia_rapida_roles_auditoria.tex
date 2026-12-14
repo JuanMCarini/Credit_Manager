@@ -1,0 +1,130 @@
+\chapter{Referencia Rápida: Roles, Auditoría y Checklist Operativo}
+
+Este último capítulo funciona como guía de consulta rápida para el día a día: resume exactamente qué puede ver y hacer cada uno de los \textbf{7 roles} del sistema, cómo funciona la auditoría automática de seguridad, cuál es la rutina recomendada de operación diaria y mensual, y qué significa cada término operativo de la plataforma.
+
+\section{Matriz Completa de Permisos por Rol (RBAC)}
+
+Credit Manager aplica los permisos en dos niveles combinados: tanto en la visibilidad del menú lateral y botones ocultos por perfil, como en los controles de seguridad del servidor (que bloquean con error de acceso denegado cualquier operación fuera de tu rol). Además, si el Administrador desactiva un módulo entero en \textbf{Acciones del Sistema} (\texttt{creditos}, \texttt{cheques}, \texttt{inversores} o \texttt{finanzas}), ese bloque deja de mostrarse y se bloquea para todos los usuarios.
+
+\begin{itemize}
+  \item \textbf{L/E:} Lectura y Escritura (puede consultar, crear, editar, procesar o eliminar según la pantalla).
+  \item \textbf{L:} Solo Lectura (puede consultar pantallas y reportes habilitados, sin modificar datos).
+  \item \textbf{---:} Sin acceso (la pantalla está oculta o el servidor rechaza la operación).
+\end{itemize}
+
+\textbf{Abreviaturas de los 7 roles:} \textbf{Adm.} = Administrador; \textbf{Gte.} = Gerente; \textbf{Aud.} = Auditor / Solo Lectura; \textbf{Créd.} = Oficial de Crédito; \textbf{Cobr.} = Operador de Cobranzas; \textbf{Inv.} = Operador de Inversiones; \textbf{Fin.} = Responsable de Finanzas.
+
+{\small
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{longtable}{|>{\RaggedRight\arraybackslash}p{4.6cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|}
+\hline
+\textbf{Módulo / Pantalla} & \textbf{Adm.} & \textbf{Gte.} & \textbf{Aud.} & \textbf{Créd.} & \textbf{Cobr.} & \textbf{Inv.} & \textbf{Fin.} \\
+\hline
+\endfirsthead
+\hline
+\textbf{Módulo / Pantalla} & \textbf{Adm.} & \textbf{Gte.} & \textbf{Aud.} & \textbf{Créd.} & \textbf{Cobr.} & \textbf{Inv.} & \textbf{Fin.} \\
+\hline
+\endhead
+\hline
+\endfoot
+
+\textbf{Sesión propia} (Cambiar clave, Cerrar sesión, Estado ARCA) & L/E & L/E & L/E & L/E & L/E & L/E & L/E \\
+\hline
+\textbf{Clientes} (Dashboard, Listado, Alta, Cuenta Corriente) & L/E & L/E & L & L/E & L & --- & L \\
+\hline
+\textbf{Créditos} (Listado, Alta 5 pasos, Correr Vtos., Estados) & L/E & L/E & L & L/E & L & --- & L \\
+\hline
+\textbf{Créditos $>$ Procesos} (Carga masiva archivos / QUOTA\_CFL) & L/E & L/E & L & L/E & L/E & --- & L \\
+\hline
+\textbf{Cobranzas} (Ver Listado, Procesos, Ingreso Individual/Lote/Recurso) & L/E & L/E & L & L & L/E & --- & L \\
+\hline
+\textbf{Facturación Créditos} (\texttt{/facturacion}, CAE por lotes) & L/E & L/E & L & --- & --- & --- & L/E \\
+\hline
+\textbf{Carteras} (Gestión de Operaciones, Nueva Venta/Compra) & L/E & L/E & L & L & L & --- & L/E \\
+\hline
+\textbf{Carteras $>$ Liquidaciones} (Ver Listado y Procesar Nuevas) & L/E & L/E & L & --- & L & --- & L/E \\
+\hline
+\textbf{Reportes $>$ Saldos} (\texttt{/balances}) & L/E & L/E & L & L & L & L/E* & L/E \\
+\hline
+\textbf{Reportes $>$ Regulados} (BCRA y UIF) & L/E & L/E & L & --- & --- & UIF* & UIF* \\
+\hline
+\textbf{Cartera de Cheques} (Operar, Comprar, Vender, Conciliar) & L/E & L/E & L & --- & --- & --- & L/E \\
+\hline
+\textbf{Inversores} (Padrón, Cuentas Comitentes, Series, Movimientos) & L/E & L/E & L & --- & --- & L/E & L \\
+\hline
+\textbf{Finanzas $>$ Bancos y Cuentas} (Dashboard, Extractos, Movs.) & L/E & L/E & L & --- & --- & L** & L/E \\
+\hline
+\textbf{Finanzas} (Comisiones, Comprobantes, Planes, IVA, IIBB) & L/E & L/E & L & --- & --- & --- & L/E \\
+\hline
+\textbf{Finanzas $>$ Facturación ARCA Individual} & L/E & L/E & L & --- & --- & --- & L/E \\
+\hline
+\textbf{Configuración $>$ Papelería} (Créditos y Ventas de Cartera) & L/E & L/E & L & L/E & --- & --- & L \\
+\hline
+\textbf{Configuración $>$ Tablas Auxiliares} (18 tablas) & L/E & L/E & L & L & L & L/E*** & L/E*** \\
+\hline
+\textbf{Configuración $>$ Acciones del Sistema} (Módulos, Logo, Sync) & L/E & L & L & --- & --- & --- & --- \\
+\hline
+\textbf{Configuración $>$ Facturación ARCA} (CSR, CRT, Entorno) & L/E & L & L & --- & --- & --- & --- \\
+\hline
+\textbf{Configuración $>$ Usuarios} (Alta, Claves, Auditoría) & L/E & --- & --- & --- & --- & --- & --- \\
+\hline
+\end{longtable}
+}
+
+\noindent\textit{Notas sobre alcances puntuales de la matriz:}
+\begin{itemize}
+  \item \textbf{(*)} En \textbf{Reportes $>$ Regulados}, los roles \textbf{Operador de Inversiones} y \textbf{Responsable de Finanzas} tienen habilitado únicamente el \textbf{Reporte UIF} (sin acceso al \textbf{Reporte BCRA}), además del acceso de lectura/descarga en \textbf{Reportes $>$ Saldos}. Por su parte, \textbf{Oficial de Crédito} y \textbf{Operador de Cobranzas} consultan únicamente Reportes de Saldos y Cobranzas (sin acceso a BCRA ni UIF).
+  \item \textbf{(**)} \textbf{Operador de Inversiones} puede consultar \textbf{Bancos} y \textbf{Cuentas} (\texttt{L}), sin acceso a movimientos, comprobantes, comisiones, ARCA individual ni posiciones fiscales.
+  \item \textbf{(***)} En \textbf{Tablas Auxiliares}, el \textbf{Responsable de Finanzas} puede crear, editar y eliminar en \textbf{5 tablas} (\textit{Operadores de Cheques}, \textit{Bancos}, \textit{Cuentas Bancarias}, \textit{Conceptos} y \textit{Clasificaciones de Conceptos}) y tiene solo lectura en el resto; mientras que el \textbf{Operador de Inversiones} puede editar \textit{Comisiones Deuda} y consultar el resto en solo lectura.
+\end{itemize}
+
+\begin{soloadmin}[Controles exclusivos del perfil Administrador]
+En la barra lateral, la opción \textbf{Configuración $>$ Usuarios} (\texttt{/usuarios}) aparece únicamente cuando iniciás sesión como \textbf{Administrador}. Asimismo, solo el Administrador puede encender o apagar secciones del sistema, subir el logo o favicon, sincronizar estados globales, generar pedidos \texttt{.csr}, cargar certificados \texttt{.crt}, cambiar el entorno ARCA (Mock / Homologación / Producción) y consultar el historial de auditoría de cada usuario.
+\end{soloadmin}
+
+\section{Seguridad de Sesión y Auditoría Automática}
+
+Para proteger la información comercial y fiscal de \textbf{Empresa Ficticia S.A.}, Credit Manager incluye controles automáticos que conviene conocer:
+\begin{itemize}
+  \item \textbf{Expiración por inactividad:} si dejás la sesión abierta sin actividad durante \textbf{30 minutos}, el sistema cierra la sesión automáticamente y te solicita volver a ingresar. Mientras trabajás activo, el token se renueva de forma silenciosa cada 14 minutos.
+  \item \textbf{Bloqueo ante intentos fallidos:} luego de \textbf{5 intentos fallidos} seguidos de inicio de sesión, el acceso queda bloqueado preventivamente por \textbf{15 minutos}.
+  \item \textbf{Qué queda registrado en Auditoría:} toda creación, edición, eliminación o cambio de estado (\texttt{POST}, \texttt{PUT}, \texttt{PATCH}, \texttt{DELETE}) guarda usuario, fecha/hora exacta, acción legible, dirección IP y detalle resumido (enmascarando siempre contraseñas o claves). Además, las \textbf{descargas sensibles} --- Reporte BCRA, Reporte UIF, Reporte de Saldos, descarga de legajos/documentos y descarga de archivos \texttt{arca.key} / \texttt{arca.csr} --- también dejan traza obligatoria.
+  \item \textbf{Cómo consultar la auditoría:} con perfil \textbf{Administrador}, entrá a \textbf{Configuración $>$ Usuarios} y hacé clic en el botón de historial (ícono de documento) de cualquier usuario.
+\end{itemize}
+
+\section{Checklist Operativo Diario y Mensual}
+
+\subsection{Rutina diaria recomendada}
+\begin{enumerate}
+  \item \textbf{Al iniciar el día:} verificá en el pie del menú lateral que el indicador de API esté en verde (\textit{Conectado}) y prestá atención a cualquier alerta emergente sobre el vencimiento del certificado ARCA.
+  \item \textbf{Evaluación y originación:} consultá al cliente en \textbf{Clientes $>$ Dashboard} (BCRA + Riesgo UIF) y otorgá los préstamos nuevos desde \textbf{Créditos $>$ Alta de Crédito} descargando el legajo para firma.
+  \item \textbf{Ingresos del día:} imputá las cobranzas individuales o planillas recibidas en \textbf{Cobranzas $>$ Ingreso de Cobranzas}, revisando siempre la vista previa en cascada antes de confirmar.
+  \item \textbf{Tesorería y valores:} importá el extracto del día en \textbf{Finanzas $>$ Bancos y Cuentas}, clasificá los movimientos pendientes y vinculá los cheques acreditados o debitados en \textbf{Cartera de Cheques}.
+\end{enumerate}
+
+\subsection{Rutina de cierre mensual}
+\begin{enumerate}
+  \item \textbf{Facturación de créditos:} entrá a \textbf{Cartera de Créditos $>$ Facturación}, facturá las cobranzas pendientes (cuidando el plazo legal de hasta 10 días corridos hacia atrás de ARCA) y descargá el \textbf{Libro IVA Ventas} y el \textbf{ZIP de PDFs}.
+  \item \textbf{Liquidación a compradores:} procesá las rendiciones del mes en \textbf{Carteras $>$ Liquidaciones $>$ Procesar Nuevas} e informá los pagos en \textbf{Ver Listado}.
+  \item \textbf{Comisiones e inversores:} calculá las comisiones mensuales en \textbf{Finanzas $>$ Liquidación de Comisiones} y revisá los devengamientos a fin de mes en \textbf{Inversores $>$ Series de Deuda} con la \textbf{Fecha de Corte} del último día del mes.
+  \item \textbf{Impuestos mensuales:} generá y cerrá como \textbf{Posición Definitiva} la \textbf{Posición de IVA} y la \textbf{Posición de IIBB}.
+  \item \textbf{Regulados y control:} descargá el \textbf{Reporte de Saldos} al cierre, los archivos \textbf{.TXT (ZIP)} del \textbf{Reporte BCRA} y el \textbf{Reporte UIF (Excel)}.
+\end{enumerate}
+
+\section{Glosario Práctico del Usuario}
+
+\begin{itemize}
+  \item \textbf{TNA (Tasa Nominal Anual):} porcentaje anual de interés pactado en créditos, descuentos de cartera, cheques o series de inversores. En préstamos suele expresarse con IVA incluido (\textit{TNA c/IVA}).
+  \item \textbf{Sistema Francés:} esquema de cuotas fijas mensuales donde al principio pagás mayor proporción de interés y menor de capital, y con el paso de los meses esa proporción se invierte manteniendo el valor de la cuota.
+  \item \textbf{Cascada de Imputación:} orden automático con el que el sistema aplica cada pago recibido: primero cancela las cuotas más viejas y, dentro de cada cuota, cubre \textit{Punitorios / IVA $\rightarrow$ Interés $\rightarrow$ Capital} (dejando el excedente como anticipo).
+  \item \textbf{Punitorio (\texttt{PENALTY}):} recargo por mora calculado al día de corte sobre cuotas vencidas impagas; desde \textbf{Cuenta Corriente} podés asentarlo como cuota real con el botón \textbf{Crear}.
+  \item \textbf{Cancelación Anticipada:} modalidad de cobro que descuenta los intereses futuros no devengados para saldar de una sola vez el capital pendiente real del crédito.
+  \item \textbf{Con Recurso / Sin Recurso:} define quién absorbe el riesgo si un deudor de una cartera vendida deja de pagar (\textit{Con Recurso} responde tu empresa; \textit{Sin Recurso} asume el riesgo el comprador).
+  \item \textbf{Valor Actual (VA):} precio en efectivo hoy de un conjunto de cuotas futuras descontadas a la TNA acordada en una compra o venta de cartera.
+  \item \textbf{CAE (Código de Autorización Electrónico):} número único que devuelve ARCA al aprobar una factura, nota de crédito, nota de débito o FCE; sin CAE el comprobante no tiene validez fiscal.
+  \item \textbf{FCE MiPyME:} Factura de Crédito Electrónica para grandes empresas que exige informar el \textbf{CBU Emisor} y el sistema de circulación (\texttt{ADC} o \texttt{SCA}).
+  \item \textbf{Cuenta Comitente (Indistinta vs. Conjunta):} cuenta donde se asocian los fondos de uno o más inversores; \textit{Indistinta} permite operar a cualquier titular por separado, mientras que \textit{Conjunta} exige conformidad conjunta.
+  \item \textbf{PEP / RePET:} marcas regulatorias de prevención de lavado: \textit{Persona Expuesta Políticamente} (PEP) y \textit{Registro Público de Personas y Entidades vinculadas a actos de Terrorismo} (RePET).
+  \item \textbf{SIRCREB / VEP:} retenciones bancarias de Ingresos Brutos (\textit{SIRCREB}) y pagos efectuados mediante Volante Electrónico de Pago (\textit{VEP}), descontados automáticamente en las posiciones de IVA e IIBB.
+\end{itemize}

@@ -1,0 +1,107 @@
+\chapter{Introducción y Primer Ingreso}
+
+Bienvenido a \textbf{Credit Manager}, la plataforma web diseñada para administrar de punta a punta la operatoria financiera de \textbf{Empresa Ficticia S.A.} (préstamos personales, cobranzas, facturación electrónica ante ARCA, cesión y compra de carteras, cheques, inversores y tesorería).
+
+Este manual está pensado para vos, aunque nunca hayas abierto el sistema. Vas a encontrar explicaciones directas, paso a paso, enfocadas en qué pantalla abrir, qué campos completar, qué botones tocar y qué resultado vas a ver en cada operación, sin teoría financiera innecesaria.
+
+\section{Qué podés hacer según los módulos del sistema}
+
+\textbf{Credit Manager} organiza sus funciones en cuatro grandes módulos operativos más un módulo transversal de \menupath{Configuración}. Cuando iniciás sesión, el menú lateral izquierdo muestra únicamente los módulos que estén habilitados en tu empresa:
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{3.6cm}|p{5.5cm}|p{6.1cm}|}
+    \hline
+    \textbf{Módulo} & \textbf{Pantalla inicial automática} & \textbf{Operaciones principales} \\
+    \hline
+    \textbf{Cartera de Créditos} & \menupath{Dashboard} (\texttt{/dashboard-cartera}) & Dashboard analítico de 9 solapas, simulador de cuotas, padrón y ficha integral de clientes (BCRA y UIF), alta de créditos en 5 pasos, cuenta corriente, cobranzas, facturación ARCA en lote, compra/venta de carteras y reportes BCRA/UIF. \\
+    \hline
+    \textbf{Cartera de Cheques} & \menupath{Operar Cheques} (\texttt{/cheques}) & Carga de cheques físicos y E-Cheqs (propios o de terceros), compra/descuento, venta a terceros y conciliación directa contra movimientos bancarios. \\
+    \hline
+    \textbf{Inversores} & \menupath{Inversores} (\texttt{/inversores}) & Padrón de inversores, cuentas comitentes (indistintas o conjuntas), series de deuda con devengamiento diario, suscripciones, rescates y renovaciones. \\
+    \hline
+    \textbf{Finanzas} & \menupath{Liquidación de Comisiones} (\texttt{/finanzas}) & Liquidación de comisiones, bancos y extractos XLS, comprobantes de proveedores y planes de pago, facturación individual ARCA y posiciones mensuales de IVA e IIBB. \\
+    \hline
+    \textbf{Configuración} & \menupath{Tablas Auxiliares} (\texttt{/auxiliares}) & Datos de la empresa y socios, reglas de negocio (18 tablas), plantillas Word de papelería, certificados ARCA, secciones habilitadas y gestión de usuarios. \\
+    \hline
+  \end{tabular}
+  \caption{Mapa general de módulos de Credit Manager y orden de acceso inicial.}
+\end{table}
+
+\begin{consejo}[¿Por qué no ves todos los módulos al entrar?]
+Si tu empresa utiliza solo una parte de la plataforma (por ejemplo, únicamente \textbf{Cartera de Créditos}), el usuario \rolbadge{Administrador} puede ocultar los demás módulos desde \menupath{Configuración > Acciones del Sistema}. En ese caso, al iniciar sesión vas a ingresar directamente a la primera pantalla del primer módulo activo siguiendo el orden de la tabla anterior.
+\end{consejo}
+
+\section{Perfiles de usuario y permisos}
+
+Cada persona que ingresa a \textbf{Credit Manager} tiene asignado un \textbf{rol} que define qué pantallas puede ver y qué acciones puede ejecutar. Si intentás realizar una acción reservada para otro perfil, el sistema protege los datos y bloquea la modificación.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{4.1cm}|p{11.1cm}|}
+    \hline
+    \textbf{Rol} & \textbf{Qué puede hacer en la plataforma} \\
+    \hline
+    \rolbadge{Administrador} & Acceso total. Es el único perfil que puede crear/editar usuarios, ver su auditoría, activar o desactivar módulos en \menupath{Acciones del Sistema}, subir logo/favicon, sincronizar estados globales y modificar la configuración o certificados en \menupath{Facturación ARCA}. \\
+    \hline
+    \rolbadge{Gerente} & Acceso operativo completo a Créditos, Cheques, Inversores, Finanzas, Reportes, Tablas Auxiliares y Papelería. No gestiona usuarios ni modifica certificados ARCA o acciones del sistema. \\
+    \hline
+    \rolbadge{Oficial de Crédito} & Consulta clientes, créditos, cobranzas, carteras, reportes y auxiliares; tiene permiso de carga y edición en Clientes, Alta/Gestión de Créditos y Papelería. \\
+    \hline
+    \rolbadge{Operador de Cobranzas} & Registra y revierte cobranzas individuales y masivas, opera sobre cuenta corriente y procesos de cobranza; consulta clientes, créditos y reportes. \\
+    \hline
+    \rolbadge{Operador de Inversiones} & Administra el módulo de Inversores (inversores, cuentas comitentes, series de deuda y movimientos) y la tabla auxiliar de comisiones de deuda. \\
+    \hline
+    \rolbadge{Responsable de Finanzas} & Opera todo el módulo de Finanzas (comisiones, bancos, comprobantes, facturación ARCA individual, IVA e IIBB), Cheques y Liquidaciones de Cartera. \\
+    \hline
+    \rolbadge{Auditor / Solo Lectura} & Puede consultar todas las pantallas habilitadas y descargar reportes o Excel, pero tiene bloqueo total de escritura (los botones de creación, edición y borrado se ocultan o restringen). \\
+    \hline
+  \end{tabular}
+  \caption{Resumen de los 7 roles disponibles en Credit Manager.}
+\end{table}
+
+\section{Primer ingreso desde el navegador web}
+
+No necesitás instalar ningún programa en tu computadora. Solo abrí un navegador actualizado (Google Chrome, Microsoft Edge o Firefox) e ingresá a la dirección web interna que te entregó el responsable de sistemas de tu empresa.
+
+\begin{enumerate}
+  \item Al abrir la aplicación, vas a ver la pantalla de inicio de sesión (\texttt{/login}).
+  \item En el campo \textbf{Correo Electrónico}, escribí el mail con el que te dieron de alta (por ejemplo, \texttt{admin@creditmanager.com} si sos el administrador inicial).
+  \item En el campo \textbf{Contraseña}, ingresá tu clave inicial.
+  \item Hacé clic en el botón \botonui{Iniciar Sesión}. Si los datos son correctos, el sistema te llevará automáticamente a tu pantalla principal.
+\end{enumerate}
+
+\captura[width=0.94\textwidth]{img/01_login.png}{Pantalla de inicio de sesión web de Credit Manager.}
+
+\section{Reconocer la pantalla inicial y cambiar tu contraseña}
+
+Apenas ingresás por primera vez, conviene identificar las zonas principales de la ventana y cambiar tu clave provisoria por una contraseña personal segura.
+
+\captura[width=0.94\textwidth]{img/02_shell_primer_ingreso.png}{Vista general tras el primer ingreso: menú lateral, barra superior de usuario y estado de conexión.}
+
+En la captura anterior podés ubicar tres puntos clave marcados con números:
+
+\begin{enumerate}
+  \item \textbf{(1) Menú lateral izquierdo:} Muestra el logo de la empresa en la parte superior y los grupos de navegación según los módulos habilitados. Hacé clic sobre el título de cada grupo (por ejemplo, \menupath{Cartera de Créditos} o \menupath{Configuración}) para desplegar u ocultar sus pantallas.
+  \item \textbf{(2) Barra superior derecha (tu usuario, rol y clave):} Muestra tu nombre completo, el rol asignado y dos botones siempre disponibles: \botonui{Cambiar Contraseña} y \botonui{Cerrar Sesión}.
+  \item \textbf{(3) Indicador de estado de API (abajo a la izquierda):} Un punto verde junto al texto \textbf{Conectado (API Local)} confirma que la pantalla web está comunicándose correctamente con el servidor de datos. Si alguna vez apareciera en rojo, esperá unos segundos o avisá al administrador.
+\end{enumerate}
+
+\subsection*{Paso a paso: cómo cambiar tu contraseña personal}
+
+\begin{enumerate}
+  \item En la esquina superior derecha, hacé clic en el botón \botonui{Cambiar Contraseña}.
+  \item Se abrirá una ventana emergente con tres campos:
+  \begin{itemize}
+    \item \textbf{Contraseña Actual:} escribí la clave con la que acabás de ingresar.
+    \item \textbf{Nueva Contraseña:} ingresá tu nueva clave personal (debe tener \textbf{al menos 6 caracteres}).
+    \item \textbf{Confirmar Nueva Contraseña:} volvé a escribir exactamente la misma clave nueva.
+  \end{itemize}
+  \item Hacé clic en \botonui{Cambiar Contraseña} para confirmar el cambio. A partir del próximo acceso vas a ingresar con tu nueva contraseña.
+\end{enumerate}
+
+\begin{alerta}[Seguridad y cierre automático por inactividad]
+Mientras trabajás en Credit Manager, tu sesión se renueva automáticamente cada 14 minutos para que no pierdas ningún formulario cargado. Sin embargo, si dejás la computadora sin actividad durante \textbf{30 minutos seguidos} (sin mover el mouse ni presionar teclas), el sistema cerrará tu sesión automáticamente y te pedirá volver a ingresar en \texttt{/login}. Cuando te levantes de tu puesto, usá siempre \botonui{Cerrar Sesión}.
+\end{alerta}

@@ -1,0 +1,178 @@
+\chapter{Compra, Venta y Liquidación de Carteras}
+
+En este capítulo vas a aprender a administrar paquetes completos de préstamos mediante cesiones a terceros (\textbf{Venta de Cartera}), adquisiciones de préstamos originados por otro socio (\textbf{Compra de Cartera}) y la rendición mensual de lo cobrado (\textbf{Liquidaciones de Cartera}). Todo este circuito vive dentro de \textbf{Cartera de Créditos $>$ Carteras} en el menú lateral.
+
+\begin{consejo}[Modalidades disponibles en pantalla vs. reportes]
+Al ingresar en \textbf{Carteras $>$ Nueva Operación}, el selector de pantalla te ofrece dos operaciones para originar: \textbf{Venta de Cartera} (\texttt{VENTA}) y \textbf{Compra de Cartera} (\texttt{COMPRA}). Tené en cuenta que en la base de datos, en el listado de \textbf{Gestión de Operaciones} y en los filtros de \textbf{Reportes de Saldos} también existe la categoría histórica o contable \texttt{RECOMPRA} para identificar préstamos recomprados.
+\end{consejo}
+
+\section{Circuitos de Operación de Carteras}
+
+Antes de cargar una operación, mirá el recorrido completo que siguen tanto las ventas como las compras desde su simulación inicial hasta su confirmación y cobranza:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=7mm,
+  box/.style={
+    rectangle, rounded corners=4pt, draw=cmPrimary, fill=cmSurface,
+    text=white, font=\small\sffamily, align=center,
+    text width=5.8cm, minimum height=9mm, inner sep=5pt, line width=0.8pt
+  },
+  boxVerde/.style={box, draw=cmEmerald},
+  boxWarn/.style={box, draw=cmWarning},
+  boxPurple/.style={box, draw=cmPurple},
+  flecha/.style={-{Stealth[length=2.5mm]}, thick, color=cmSlate}
+]
+  % Rama VENTA (izquierda)
+  \node[font=\bfseries\sffamily\small, text=cmPrimary] (tVenta) at (0, 0) {RAMA VENTA (Cesión a Tercero)};
+  \node[box, below=4mm of tVenta] (v1) {\textbf{1. Selección y Filtros}\\Fechas de emisión/vto., mora, IVA y régimen};
+  \node[box, below=of v1] (v2) {\textbf{2. Previsualización (VA)}\\Pestañas \textit{Vencimientos},\\\textit{Créditos} y \textit{Cuotas}};
+  \node[boxWarn, below=of v2] (v3) {\textbf{3. Guardado como PENDIENTE}\\Permite editar, excluir créditos o borrar};
+  \node[boxVerde, below=of v3] (v4) {\textbf{4. Confirmar Operación}\\Pasa a \textbf{VENDIDA}\\+ descarga CSV/Contrato};
+  \node[boxPurple, below=of v4] (v5) {\textbf{5. Cobranza y Liquidaciones}\\Rendición periódica al socio comprador};
+
+  % Rama COMPRA (derecha)
+  \node[font=\bfseries\sffamily\small, text=cmEmerald] (tCompra) at (7.4, 0) {RAMA COMPRA (Adquisición)};
+  \node[boxVerde, below=4mm of tCompra] (c1) {\textbf{1. Carga de 3 Archivos CSV}\\ \texttt{personas.csv}, \texttt{prestamos.csv}, \texttt{cuotas.csv}};
+  \node[boxVerde, below=of c1] (c2) {\textbf{2. Validación y Previsualización}\\Control de consistencia\\(Excel si hay errores)};
+  \node[boxWarn, below=of c2] (c3) {\textbf{3. Guardado como PENDIENTE}\\Permite ajustar metadatos o re-simular};
+  \node[boxVerde, below=of c3] (c4) {\textbf{4. Confirmar Operación}\\Pasa a \textbf{COMPRADA} e incorpora los créditos};
+  \node[boxPurple, below=of c4] (c5) {\textbf{5. Cobranza en Cartera Propia}\\Ingreso de pagos\\y seguimiento habitual};
+
+  \draw[flecha] (v1) -- (v2);
+  \draw[flecha] (v2) -- (v3);
+  \draw[flecha] (v3) -- (v4);
+  \draw[flecha] (v4) -- (v5);
+
+  \draw[flecha] (c1) -- (c2);
+  \draw[flecha] (c2) -- (c3);
+  \draw[flecha] (c3) -- (c4);
+  \draw[flecha] (c4) -- (c5);
+
+  \begin{scope}[on background layer]
+    \node[draw=cmSlate!40, fill=cmDarkBg!4, rounded corners=6pt, fit=(tVenta)(v5), inner sep=8pt] {};
+    \node[draw=cmSlate!40, fill=cmDarkBg!4, rounded corners=6pt, fit=(tCompra)(c5), inner sep=8pt] {};
+  \end{scope}
+\end{tikzpicture}
+\caption{Circuitos comparados de operación de carteras: Venta (cesión) y Compra (adquisición).}
+\end{figure}
+
+\subsection*{¿Qué significa operar ``Con Recurso'' o ``Sin Recurso''?}
+En términos prácticos para tu operatoria diaria:
+\begin{itemize}
+  \item \textbf{Con Recurso:} Si cedés una cartera y un cliente deja de pagar su cuota, tu empresa sigue siendo responsable ante el comprador y debe compensar el pago.
+  \item \textbf{Sin Recurso:} El socio comprador asume el riesgo de incobrabilidad; si el cliente no paga, tu empresa no tiene obligación de cubrir esa cuota.
+\end{itemize}
+
+\section{Nueva Operación de Cartera (\texttt{/nueva-operacion-cartera})}
+
+Entrá desde el menú lateral a \textbf{Cartera de Créditos $>$ Carteras $>$ Nueva Operación}. En el desplegable superior \textbf{Seleccione el Tipo de Operación}, elegí entre \textbf{Venta de Cartera} o \textbf{Compra de Cartera}.
+
+\captura[width=0.94\textwidth]{img/23_nueva_operacion_cartera.png}{Pantalla Nueva Operación de Cartera con selector Venta/Compra, filtros y simulación.}
+
+En la captura anterior podés ubicar los tres bloques principales:
+\begin{enumerate}
+  \item \textbf{(1) Selector de Tipo de Operación:} alterna entre \textbf{Venta de Cartera} y \textbf{Compra de Cartera} (si venís de editar una compra pendiente, aparece indicado como edición).
+  \item \textbf{(2) Parámetros y Filtros de Selección:} carga de nombre, fecha, TNA de descuento, socio comercial, rangos de fechas y los interruptores comerciales.
+  \item \textbf{(3) Botón \botonui{Simular Venta} (o \botonui{Simular Compra}):} ejecuta la vista previa para auditar el lote antes de guardarlo.
+\end{enumerate}
+
+\subsection{Paso a paso: Cómo armar una Venta de Cartera}
+
+\begin{enumerate}
+  \item Elegí \textbf{Venta de Cartera} en el selector superior.
+  \item Completá los datos generales de la cesión:
+        \begin{itemize}
+          \item \textbf{Nombre de Cartera:} un identificador claro (por ejemplo, \textit{Cesión Marzo 2026 - Horizonte}).
+          \item \textbf{Fecha de Venta:} fecha de corte a la que se descuentan las cuotas futuras.
+          \item \textbf{TNA Descuento (\%):} tasa acordada con el comprador.
+          \item \textbf{Socio Comercial (Comprador):} elegí el socio de la lista. Si todavía no está cargado, tocá el botón \textbf{+ Nuevo} al lado del desplegable para crearlo en el momento.
+        \end{itemize}
+  \item Definí el universo de créditos y cuotas a ceder mediante los cuatro filtros de fecha obligatorios: \textbf{Emisión Crédito Desde / Hasta} y \textbf{Vencimiento Cuota Desde / Hasta}.
+  \item Ajustá los cuatro interruptores de condiciones:
+        \begin{itemize}
+          \item \textbf{Incluir Mora:} activalo si querés incorporar cuotas ya vencidas o créditos con atrasos.
+          \item \textbf{Con Recurso:} marcá si la cesión incluye garantía de tu empresa.
+          \item \textbf{Incluir IVA:} define si el cálculo contempla el IVA de las cuotas.
+          \item \textbf{Cuotas Completas:} si está activo, incluye únicamente cuotas íntegras sin pagos parciales previos.
+        \end{itemize}
+  \item Hacé clic en \textbf{Simular Venta}. Se abrirá la ventana modal \textbf{Simulación de Venta de Cartera} con tres tarjetas resumen arriba (\textbf{Créditos Involucrados}, \textbf{Cuotas a Ceder} y \textbf{Valor Actual (Precio)}) y tres pestañas:
+        \begin{itemize}
+          \item \textbf{Créditos:} lista cada préstamo incluido con su valor actual y un botón \textbf{Excluir} / \textbf{Incluir} por fila para sacar operaciones puntuales del lote.
+          \item \textbf{Cuotas:} detalle cuota por cuota con indicador \textit{Incluida en Operación}.
+          \item \textbf{Vencimientos:} resumen mensual agrupado por mes de vencimiento.
+        \end{itemize}
+  \item Si cambiás filtros o excluís créditos dentro del modal, usá \textbf{Recalcular} (o \textbf{Filtros Avanzados} $>$ \textbf{Aplicar y Re-generar}). Cuando el precio y el detalle estén correctos, confirmá el guardado. La operación quedará registrada inicialmente en estado \texttt{PENDIENTE}.
+\end{enumerate}
+
+\subsection{Paso a paso: Cómo cargar una Compra de Cartera}
+
+\begin{enumerate}
+  \item En \textbf{Nueva Operación}, seleccioná \textbf{Compra de Cartera}.
+  \item Completá \textbf{Nombre de Cartera}, \textbf{Fecha de Compra}, \textbf{TNA Descuento (\%)} y elegí el \textbf{Socio Comercial (Vendedor)} (o crealo con \textbf{+ Nuevo}).
+  \item Configurá los interruptores \textbf{Con Recurso} e \textbf{Incluir IVA}.
+  \item En el bloque \textbf{Archivos a Importar (CSV)}, subí los tres archivos requeridos:
+        \begin{itemize}
+          \item \textbf{Personas (\texttt{personas.csv})}
+          \item \textbf{Préstamos (\texttt{prestamos.csv})}
+          \item \textbf{Cuotas (\texttt{cuotas.csv})}
+        \end{itemize}
+  \item Hacé clic en \textbf{Simular Compra}. Si los CSV tienen errores de formato, CUILs inválidos o inconsistencias entre préstamos y cuotas, el sistema detiene la carga y te muestra el botón rojo \textbf{Descargar Reporte de Errores} para bajar un Excel con el detalle exacto de cada fila a corregir.
+  \item Si la validación pasa, revisá las pestañas \textbf{Vencimientos}, \textbf{Créditos} y \textbf{Cuotas} en la ventana de previsualización y confirmá la operación.
+\end{enumerate}
+
+\section{Gestión de Operaciones de Cartera (\texttt{/operaciones-cartera})}
+
+Desde \textbf{Cartera de Créditos $>$ Carteras $>$ Gestión de Operaciones} consultás todas las carteras registradas (de tipo \texttt{VENTA}, \texttt{COMPRA} o \texttt{RECOMPRA}) junto con su estado actual: \texttt{PENDIENTE}, \texttt{VENDIDA} o \texttt{COMPRADA}.
+
+\captura[width=0.94\textwidth]{img/22_operaciones_cartera.png}{Listado de Operaciones de Cartera con filtros Excel por columna y grilla de 10 acciones.}
+
+En la columna \textbf{Acciones} de cada fila tenés hasta \textbf{10 botones operativos} (algunos se muestran solo según el tipo o el estado de la cartera):
+
+\begin{enumerate}
+  \item \textbf{Descargar Excel de la Operación:} genera un libro \texttt{.xlsx} con tres hojas listas para compartir (\textit{Créditos}, \textit{Cuotas} y \textit{Vencimientos}).
+  \item \textbf{Descargar Legajos (PDF):} descarga un archivo \texttt{.zip} con los legajos digitales de todos los clientes incluidos en la cartera.
+  \item \textbf{Descargar CSVs Generados:} \textit{(exclusivo de operaciones \texttt{VENTA})} descarga un \texttt{.zip} con los archivos CSV para entregar al comprador.
+  \item \textbf{Descargar Modelo Contrato (PDF):} \textit{(visible solo si todavía no se subió un contrato firmado)} genera el contrato en PDF a partir de la plantilla configurada en \textbf{Papelería $>$ Ventas de Cartera}.
+  \item \textbf{Descargar Modelo Contrato (DOCX):} \textit{(visible solo si todavía no se subió un contrato firmado)} descarga el contrato editable en Word.
+  \item \textbf{Contratos Firmados:} abre la ventana \textbf{Contratos Firmados} para adjuntar el documento suscripto (PDF, Word o imagen), marcar la casilla \textbf{Marcar como Contrato Firmado} y presionar \textbf{Subir Contrato}. Además permite bajar todos los PDFs unificados con \textbf{Descargar Contrato Completo (PDF)}.
+  \item \textbf{Ver Detalles:} abre el modal de previsualización en modo solo lectura.
+  \item \textbf{Editar:} \textit{(solo en estado \texttt{PENDIENTE})} permite ajustar parámetros, filtros avanzados o créditos excluidos.
+  \item \textbf{Eliminar:} \textit{(solo en estado \texttt{PENDIENTE})} borra la operación preliminar de forma permanente.
+  \item \textbf{Confirmar:} \textit{(solo en estado \texttt{PENDIENTE})} pasa la cartera a estado definitivo \texttt{VENDIDA} o \texttt{COMPRADA}.
+\end{enumerate}
+
+\begin{alerta}[Control automático de contratos firmados]
+En cuanto subís al menos un documento marcado como \textbf{Contrato Firmado}, el ícono de firma se ilumina en verde y el sistema oculta automáticamente los botones de descarga de borradores (PDF y DOCX) para evitar que alguien use un borrador desactualizado. Si necesitás volver a descargar el modelo, primero eliminá el contrato adjunto.
+\end{alerta}
+
+\section{Liquidaciones de Carteras Cedidas}
+
+Cuando vendés una cartera pero tu empresa continúa cobrando las cuotas de los clientes, tenés que rendirle esos cobros al socio comprador desde \textbf{Cartera de Créditos $>$ Carteras $>$ Liquidaciones}.
+
+\subsection{Procesar Nuevas Liquidaciones (\texttt{/procesar-liquidaciones})}
+
+\begin{enumerate}
+  \item Ingresá a \textbf{Liquidaciones $>$ Procesar Nuevas}.
+  \item Seleccioná el \textbf{Socio Comprador} al que le vas a rendir fondos.
+  \item Opcionalmente indicá una \textbf{Fecha de Corte} y un rango \textbf{Vencimiento Desde / Hasta}.
+  \item Usá el interruptor \textbf{Tipo de Operación} para elegir entre \textbf{Operaciones Con Recurso} u \textbf{Operaciones Sin Recurso}.
+  \item En \textbf{Procesos de Cobranza (Opcional)}, podés dejar \textit{Todos los procesos} o seleccionar lotes puntuales de cobranzas ya ingresadas.
+  \item Hacé clic en \textbf{Previsualizar Liquidaciones}. El sistema listará cada cuota cobrada con su desglose de \textbf{Capital}, \textbf{Interés}, \textbf{IVA} y \textbf{Total}, junto con filtros Excel por columna y exportación a Excel.
+  \item Verificá la fila de \textbf{Totales} al pie y tocá el botón verde \textbf{Confirmar y Ejecutar Transacciones} para generar el proceso de liquidación.
+\end{enumerate}
+
+\subsection{Ver Listado y Registrar Pagos (\texttt{/liquidaciones-cartera})}
+
+En \textbf{Liquidaciones $>$ Ver Listado} contás con dos pestañas:
+\begin{itemize}
+  \item \textbf{Liquidaciones:} detalle renglón por renglón de cada cuota rendida (con estado \texttt{Pendiente} o \texttt{Cancelada} y totales filtrados al pie).
+  \item \textbf{Procesos de Liquidaciones:} agrupa cada corrida generada con cuatro acciones:
+        \begin{itemize}
+          \item \textbf{Ver Liquidaciones:} salta a la primera pestaña filtrada por ese ID de proceso.
+          \item \textbf{Ingresar Pago:} \textit{(si el proceso no está completado)} abre el modal para registrar la transferencia al comprador indicando la \textbf{Fecha de Pago} (en operaciones \textit{Con Recurso} permite ingresar un monto o \texttt{0} para aplicar anticipos; en \textit{Sin Recurso} confirma el pago total del lote).
+          \item \textbf{Eliminar Proceso:} \textit{(si aún está pendiente)} anula el proceso de liquidación generado.
+          \item \textbf{Revertir Pago:} \textit{(si está \texttt{COMPLETADO})} revierte el pago asentado y devuelve las liquidaciones y cuotas a su estado previo.
+        \end{itemize}
+\end{itemize}

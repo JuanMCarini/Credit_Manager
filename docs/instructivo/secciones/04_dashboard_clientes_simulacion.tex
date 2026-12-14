@@ -1,0 +1,122 @@
+\chapter{Dashboard de Cartera, Simulador y Clientes}
+
+En este capítulo vas a recorrer las primeras pantallas operativas del módulo \menupath{Cartera de Créditos}: el tablero ejecutivo general, la calculadora independiente de cuotas y todo el circuito de gestión de clientes.
+
+\section{Dashboard de Cartera (\texttt{/dashboard-cartera})}
+
+El \menupath{Dashboard} principal te muestra el estado financiero completo de tu cartera de créditos a la fecha que necesites analizar.
+
+\captura[width=0.94\textwidth]{img/09_dashboard_cartera.png}{Dashboard de Cartera: filtros superiores, selector de 9 pestañas analíticas y gráficos interactivos.}
+
+Podés ubicarte rápidamente usando los tres sectores marcados en la captura:
+
+\begin{enumerate}
+  \item \textbf{(1) Filtros superiores y exportación a PDF:}
+  \begin{itemize}
+    \item \textbf{TNA Descuento:} tasa de referencia utilizada para calcular el valor actual de la cartera.
+    \item \textbf{Fecha de Corte:} por defecto toma el cierre del mes anterior, pero podés elegir cualquier fecha y tocar \botonui{Aplicar Filtros} para recalcular todo el tablero a ese día exacto.
+    \item \textbf{Dueño} y \textbf{Originador}: listas desplegables con selección múltiple para ver toda la empresa (\textit{Todos}) o aislar un socio específico.
+    \item \textbf{Exportación PDF:} contás con dos botones en la parte superior derecha: \botonui{Reporte Detallado} (formato vertical) y \botonui{Reporte Gráfico} (formato apaisado), que generan un documento PDF listo para presentar con portada institucional y todas las solapas.
+  \end{itemize}
+  \item \textbf{(2) Las 9 pestañas analíticas (y flechas $\leftarrow$ / $\rightarrow$):}
+  \begin{itemize}
+    \item \textbf{Estado de Situación Patrimonial:} compara activos, pasivos y patrimonio por períodos configurables.
+    \item \textbf{Resumen Cartera:} tarjetas KPI principales (capital activo, intereses, IVA, total a cobrar y valor actual).
+    \item \textbf{Evolución Cartera:} gráfico de evolución mensual de saldos.
+    \item \textbf{Composición Cartera:} distribución por dueño de cartera, originador y período.
+    \item \textbf{Caída de Cuotas:} proyección de vencimientos futuros mes a mes.
+    \item \textbf{Colocaciones Cartera:} volumen originado en los últimos períodos por originador.
+    \item \textbf{Cobranzas Cartera:} comparación entre lo cobrado efectivamente y el vencimiento teórico del período, más recupero de mora.
+    \item \textbf{Estados Cartera:} proporción de la cartera según estado (\texttt{ACTIVO}, \texttt{MOROSO}, \texttt{APROBADO}, \texttt{CANCELADO}, \texttt{JUDICIALIZADO}, \texttt{INCOBRABLE}).
+    \item \textbf{Morosidad Cartera:} apertura en tramos de atraso (\textit{Al día}, \textit{1 - 30 días}, \textit{31 - 60 días}, \textit{61 - 90 días}, \textit{91 - 180 días}, \textit{181 - 365 días} y \textit{> 365 días}), distinguiendo saldo vencido vs. saldo a vencer.
+  \end{itemize}
+  \item \textbf{(3) Gráficos y tarjetas interactivas:} Al pasar el cursor sobre barras o sectores circulares, ves el detalle exacto en pesos y porcentajes.
+\end{enumerate}
+
+\section{Simulador de Cuotas (\texttt{/simulation})}
+
+Si un interesado consulta cuánto pagaría por mes antes de iniciar una solicitud formal, usá \menupath{Cartera de Créditos > Simular Cuotas}. Funciona bajo el \textbf{Sistema Francés} sin guardar nada en la base de datos.
+
+\captura[width=0.94\textwidth]{img/10_simulador_cuotas.png}{Simulador de Amortización (Sistema Francés) con el cronograma calculado y exportación a Excel.}
+
+\subsection*{Paso a paso: cómo simular un plan de pagos}
+
+\begin{enumerate}
+  \item Completá los parámetros del panel izquierdo:
+  \begin{itemize}
+    \item \textbf{Capital a financiar (\$):} monto base del préstamo.
+    \item \textbf{Plazo (Cuotas):} cantidad total de cuotas mensuales.
+    \item \textbf{TNA c/IVA (\%):} tasa nominal anual con IVA incluido.
+    \item \textbf{Fecha Emisión} y \textbf{Día Vencimiento:} fecha de entrega estimada y día del mes en que vencerán las cuotas (por ejemplo, \texttt{28}).
+    \item \textbf{Meses Gracia} y \textbf{Alícuota IVA:} meses hasta el primer vencimiento (por defecto \texttt{2}) y alícuota de IVA (por defecto \texttt{0.21}).
+  \end{itemize}
+  \item Hacé clic en \botonui{Generar Cronograma}.
+  \item En el panel derecho vas a ver las píldoras de resumen (\textbf{Cuotas} y \textbf{Total a Pagar}) y la tabla cuota por cuota (\textbf{Nro}, \textbf{Vencimiento}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total Cuota}) con la fila de \textbf{TOTALES}.
+  \item Si querés entregarle el detalle al cliente, presioná el botón de descarga de Excel en la cabecera de \textbf{Cronograma Resultante}.
+\end{enumerate}
+
+\section{Gestión de Clientes}
+
+El submenú \menupath{Cartera de Créditos > Clientes} agrupa tres pantallas complementarias: el alta de personas nuevas, el listado general y la ficha integral de cada cliente.
+
+\subsection{Alta de Cliente (\texttt{/alta-cliente})}
+
+Para registrar a una persona nueva antes o fuera de una originación, entrá en \menupath{Clientes > Alta de Cliente}:
+
+\begin{enumerate}
+  \item \textbf{Datos Personales:} Ingresá el \textbf{CUIL/CUIT} (11 dígitos sin guiones) y el \textbf{DNI}. El sistema valida automáticamente que el DNI coincida con los dígitos centrales del CUIL. Completá \textbf{Nombre}, \textbf{Apellido}, \textbf{Fecha de Nacimiento}, \textbf{Sexo}, \textbf{Estado Civil} y \textbf{Nacionalidad}.
+  \item \textbf{Contacto y Domicilio:} Cargá teléfono celular, teléfono alternativo, correo electrónico y el domicilio completo (calle, número, piso/depto, código postal, localidad y provincia).
+  \item \textbf{Datos Laborales y Bancarios:} Seleccioná el \textbf{Empleador}, ingresá la \textbf{Remuneración} mensual, fecha de ingreso, legajo y cargo; luego completá \textbf{CBU}, número de cuenta y banco.
+  \item \textbf{Banderas PLA/FT y Referidos:} Indicá si es \textbf{PEP} (Persona Expuesta Políticamente) o \textbf{Sujeto Obligado}, y cargá los datos de los \textbf{Referidos Personales} (que luego pueden usarse en la papelería).
+  \item Hacé clic en \botonui{Guardar Cliente}. Al guardar, el sistema verifica el cruce contra el \textbf{RePET}: si detecta coincidencia, muestra una alerta inmediata para impedir o revisar operaciones con esa persona.
+\end{enumerate}
+
+\subsection{Dashboard / Ficha del Cliente (\texttt{/dashboard-clientes})}
+
+Esta pantalla reúne en un solo lugar toda la historia crediticia, personal y regulatoria de un cliente.
+
+\captura[width=0.94\textwidth]{img/11_dashboard_clientes.png}{Ficha del Cliente: buscador predictivo, tres pestañas de análisis y bloques de Riesgo UIF y BCRA.}
+
+Los tres bloques numerados te guían dentro de la ficha:
+
+\begin{enumerate}
+  \item \textbf{(1) Buscador predictivo superior:} Escribí parte del DNI, CUIL, Apellido o Nombre en el campo \textit{Buscar por DNI, CUIL, Nombre...} y hacé clic sobre el cliente en la lista desplegable.
+  \item \textbf{(2) Las 3 pestañas de la ficha:}
+  \begin{itemize}
+    \item \textbf{Datos del Cliente:} muestra las tarjetas de \textbf{Información Personal}, \textbf{Contacto y Domicilio}, datos laborales/bancarios y los paneles de cumplimiento.
+    \item \textbf{Créditos y Estado:} permite filtrar por uno o varios créditos del cliente, muestra indicadores de capital adeudado, intereses, punitorios, máxima mora en días y un gráfico circular con la distribución de cuotas (\textit{Canceladas}, \textit{Pendientes}, \textit{Morosas}, \textit{Incobrables}).
+    \item \textbf{Cuenta Corriente:} embebe la cuenta corriente interactiva completa del cliente para consultar cuotas, cobrar o revisar recibos sin abrir otra ventana.
+  \end{itemize}
+  \item \textbf{(3) Riesgo UIF y Situación BCRA:} Dentro de \textbf{Datos del Cliente}, visualizás el puntaje y nivel de \textbf{Riesgo UIF} (Bajo, Medio, Alto) y el detalle actualizado de su situación en la \textbf{Central de Deudores del BCRA} (entidades, situación 1 a 5, montos y días de atraso).
+\end{enumerate}
+
+\subsection{Listado de Clientes (\texttt{/clientes})}
+
+Desde \menupath{Clientes > Listado de Clientes} consultás el padrón completo en una tabla con filtros tipo Excel en todas sus columnas (\textbf{CUIL}, \textbf{Documento}, \textbf{Apellido}, \textbf{Nombre}, \textbf{Estado}, \textbf{Email} y \textbf{Teléfono}), botones superiores \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} y \botonui{Exportar a Excel}.
+
+\captura[width=0.94\textwidth]{img/12_listado_clientes.png}{Listado de Clientes con filtros Excel y barra de acciones por fila.}
+
+En la columna \textbf{Acciones} de cada cliente tenés hasta seis accesos directos:
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{4.4cm}|p{10.8cm}|}
+    \hline
+    \textbf{Botón de Acción} & \textbf{Qué hace al hacer clic} \\
+    \hline
+    \textbf{Dashboard de Cliente} & Abre la ficha integral del cliente (\texttt{/dashboard-clientes}) ya posicionada en su CUIL. \\
+    \hline
+    \textbf{Ver Detalles} & Abre una ventana de solo lectura con todos sus datos personales, laborales, referidos, RePET y BCRA/UIF. \\
+    \hline
+    \textbf{Créditos} & Salta al \menupath{Listado de Créditos} filtrado automáticamente por ese cliente. \\
+    \hline
+    \textbf{Ver Cuenta Corriente} & Abre la ventana emergente de cuenta corriente unificada del cliente. \\
+    \hline
+    \textbf{Editar} & Permite modificar cualquier dato del cliente (oculto para el rol \rolbadge{Auditor / Solo Lectura}). \\
+    \hline
+    \textbf{Eliminar} & Borra al cliente únicamente si \textbf{no posee créditos asociados} (oculto para \rolbadge{Auditor / Solo Lectura}). \\
+    \hline
+  \end{tabular}
+  \caption{Acciones disponibles por fila en el Listado de Clientes.}
+\end{table}

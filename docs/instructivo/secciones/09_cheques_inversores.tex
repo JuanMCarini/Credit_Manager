@@ -1,0 +1,136 @@
+\chapter{Cartera de Cheques e Inversores}
+
+En este capítulo vas a recorrer dos módulos independientes del menú lateral: \textbf{Cartera de Cheques} (para administrar valores físicos y E-Cheqs propios o de terceros) e \textbf{Inversores} (para llevar el control de fondos tomados de inversores privados, sus cuentas comitentes, series de deuda y renovaciones). Si alguno de estos módulos fue desactivado por el Administrador en \textbf{Acciones del Sistema}, no aparecerá en tu menú lateral.
+
+\section{Cartera de Cheques (\texttt{/cheques})}
+
+Ingresá a \textbf{Cartera de Cheques $>$ Operar Cheques}. Desde esta única pantalla cargás cheques propios o de terceros, adjuntás sus imágenes o comprobantes PDF, calculás descuentos financieros en tiempo real y conciliás cada valor contra el extracto bancario.
+
+\captura[width=0.94\textwidth]{img/25_cartera_cheques.png}{Pantalla Cartera de Cheques con alta de valores, operaciones de descuento y conciliación bancaria.}
+
+Los indicadores numerados de la captura señalan los tres puntos clave de operación:
+\begin{enumerate}
+  \item \textbf{(1) Botón \botonui{Nuevo Cheque}:} abre el formulario para ingresar un cheque físico o E-Cheq a la cartera.
+  \item \textbf{(2) Botón Operar (Comprar / Vender):} permite comprar un cheque de terceros en estado \texttt{PENDIENTE} o vender un cheque propio (\texttt{PENDIENTE}) o de terceros ya \texttt{COMPRADO}.
+  \item \textbf{(3) Conciliación Bancaria (Acreditar / Debitar / Vinculado):} enlaza el cheque con un movimiento real importado en \textbf{Finanzas $>$ Bancos y Cuentas} (o muestra la insignia verde \textbf{Vinculado} con botón \textbf{X} para desvincularlo).
+\end{enumerate}
+
+\subsection{Paso a paso: Cómo cargar un cheque en cartera}
+
+\begin{enumerate}
+  \item Hacé clic en \textbf{Nuevo Cheque} en la esquina superior derecha.
+  \item Elegí el \textbf{Emisor (Quién firmó el cheque)}. Si el librador no existe todavía, tocá \textbf{+ Nuevo} para abrir \textbf{Nuevo Emisor/Operador} (cargás CUIT de 11 dígitos sin guiones, Razón Social, Calificación entre \texttt{EXCELENTE}, \texttt{BUENO}, \texttt{REGULAR}, \texttt{MALO} o \texttt{RECHAZADO}, Teléfono y Email). Si seleccionás a tu propia empresa, el cheque queda identificado en la tabla con la etiqueta \texttt{PROPIO}.
+  \item Completá \textbf{Banco}, \textbf{Número de Cheque}, \textbf{Monto}, \textbf{Fecha Emisión} y \textbf{Fecha Pago}.
+  \item Opcionalmente adjuntá la \textbf{Imagen del Cheque} (JPG, PNG o PDF).
+  \item Hacé clic en \textbf{Crear Cheque}. El valor queda guardado en estado \texttt{PENDIENTE}.
+\end{enumerate}
+
+\subsection{Estados y acciones sobre cada cheque}
+
+A lo largo de su circuito, un cheque puede pasar por cinco estados: \texttt{PENDIENTE}, \texttt{COMPRADO}, \texttt{VENDIDO}, \texttt{ACREDITADO} y \texttt{DEBITADO}. En la columna \textbf{Acciones} de la grilla disponés de:
+
+\begin{itemize}
+  \item \textbf{Comprar o Vender (ícono de intercambio):}
+        \begin{itemize}
+          \item Elegí el \textbf{Operador (Con quién se opera)} (o crealo con \textbf{+ Nuevo}), indicá \textbf{TNA (Descuento) \%}, \textbf{\% Gastos} (sugiere \texttt{2,80\%} por defecto), \textbf{Fecha Operación} y \textbf{Días Castigo} (para cheques de terceros).
+          \item A la derecha, el panel \textbf{Vista Previa de Liquidación} calcula automáticamente el \textbf{Plazo Calculado}, \textbf{Valor Nominal}, \textbf{Intereses}, \textbf{Gastos}, \textbf{IVA (21\%)} y el \textbf{Neto a Pagar} (en compras) o \textbf{Neto a Recibir} (en ventas).
+          \item Tocá \textbf{Registrar Operación} para confirmar.
+        \end{itemize}
+  \item \textbf{Ver Operaciones (ícono de planilla):} \textit{(visible cuando el cheque ya dejó el estado \texttt{PENDIENTE})} abre el historial de compras/ventas del cheque con opción de editar o eliminar una operación.
+  \item \textbf{Ver/Subir Imagen (ícono de imagen):} visualiza la foto o PDF adjunto, o permite subir/reemplazar el comprobante en cualquier momento.
+  \item \textbf{Acreditar Cheque / Debitar Cheque:}
+        \begin{itemize}
+          \item Para cheques de terceros donde tu empresa es beneficiaria y aún no están acreditados, aparece el botón \textbf{Acreditar Cheque}.
+          \item Para cheques \texttt{PROPIO} aún no debitados, aparece el botón \textbf{Debitar Cheque}.
+          \item Al tocar cualquiera de los dos se abre \textbf{Asignar Movimiento Bancario}: buscá el movimiento por descripción, monto, concepto o comprobante y tocá \textbf{Seleccionar}. El cheque queda \textbf{Vinculado} y actualiza su estado a \texttt{ACREDITADO} o \texttt{DEBITADO}. Si te equivocaste, la cruz roja junto a la insignia te permite desvincularlo.
+        \end{itemize}
+  \item \textbf{Editar / Eliminar:} disponibles únicamente mientras el cheque está \texttt{PENDIENTE} (y ocultos para el rol \textbf{Auditor / Solo Lectura}).
+\end{itemize}
+
+\section{Módulo Inversores y Series de Deuda}
+
+El módulo \textbf{Inversores} se divide en cuatro pantallas ordenadas en el menú lateral: \textbf{Inversores}, \textbf{Cuentas Comitentes}, \textbf{Series de Deuda} y \textbf{Movimientos}. El siguiente diagrama resume el circuito completo de fondeo:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=10mm and 11mm,
+  paso/.style={
+    rectangle, rounded corners=4pt, draw=cmPrimary, fill=cmSurface,
+    text=white, font=\small\sffamily, align=center,
+    text width=3.8cm, minimum height=11mm, inner sep=5pt, line width=0.8pt
+  },
+  pasoVerde/.style={paso, draw=cmEmerald},
+  pasoWarn/.style={paso, draw=cmWarning},
+  pasoPurple/.style={paso, draw=cmPurple},
+  flecha/.style={-{Stealth[length=2.5mm]}, thick, color=cmSlate}
+]
+  \node[paso] (p1) {\textbf{1. Inversores}\\CUIT, Razón Social, contacto y CBU};
+  \node[paso, right=of p1] (p2) {\textbf{2. Cuentas Comitentes}\\Titulares y orden Indistinta o Conjunta};
+  \node[pasoVerde, right=of p2] (p3) {\textbf{3. Series de Deuda}\\Nombre, fecha, TNA \%, plazo y comisiones};
+
+  \node[pasoVerde, below=12mm of p3] (p4) {\textbf{4. Movimientos}\\Suscripción, Rescate, Retiro de intereses};
+  \node[pasoWarn, left=of p4] (p5) {\textbf{5. Corte y Resumen}\\Devengamiento diario según Fecha de Corte};
+  \node[pasoPurple, left=of p5] (p6) {\textbf{6. Renovar Serie}\\Liquidación Excel/CSV + fusión opcional};
+
+  \draw[flecha] (p1) -- (p2);
+  \draw[flecha] (p2) -- (p3);
+  \draw[flecha] (p3) -- (p4);
+  \draw[flecha] (p4) -- (p5);
+  \draw[flecha] (p5) -- (p6);
+  \draw[flecha, dashed, color=cmEmerald] (p6.north) -- node[left, font=\scriptsize\sffamily, text=cmEmerald, align=right]{Nueva\\Serie} (p1.south);
+\end{tikzpicture}
+\caption{Circuito de fondeo con inversores: alta de titulares, series de deuda, movimientos y renovación.}
+\end{figure}
+
+\subsection{Padrón de Inversores (\texttt{/inversores})}
+
+\begin{enumerate}
+  \item Ingresá a \textbf{Inversores $>$ Inversores} y tocá \textbf{+ Nuevo Inversor}.
+  \item Cargá \textbf{CUIT *} (11 dígitos), \textbf{Razón Social *}, \textbf{Domicilio Legal}, \textbf{Email} y \textbf{Teléfono}.
+  \item En \textbf{Datos Bancarios}, completá \textbf{CBU}, \textbf{Nombre del Banco} y \textbf{Nro. Cuenta Bancaria}, verificá la casilla \textbf{Inversor Activo} y tocá \textbf{Guardar Inversor}.
+  \item Desde la tabla podés filtrar estilo Excel, exportar a Excel, editar o eliminar (salvo perfil Auditor).
+\end{enumerate}
+
+\subsection{Cuentas Comitentes (\texttt{/cuentas-comitentes})}
+
+Cada inversión se radica en una cuenta comitente, que puede tener uno o varios titulares:
+\begin{enumerate}
+  \item Andá a \textbf{Inversores $>$ Cuentas Comitentes} y hacé clic en \textbf{+ Nueva Cuenta}.
+  \item Ingresá el \textbf{ID Externo *} de la cuenta.
+  \item Marcá o dejá destildada la casilla \textbf{Cuenta Conjunta (Múltiples titulares)}:
+        \begin{itemize}
+          \item \textbf{Indistinta (destildada):} cualquiera de los titulares puede operar o retirar fondos por separado.
+          \item \textbf{Conjunta (tildada):} la cuenta es mancomunada y requiere conformidad conjunta de los titulares.
+        \end{itemize}
+  \item En \textbf{Titulares (Inversores asignados)}, presioná \textbf{Añadir Titular} tantas veces como titulares tenga la cuenta, elegilos del listado y guardá con \textbf{Crear Cuenta Comitente}.
+  \item En la columna \textbf{Acciones}, el botón \textbf{Ver Estado de Cuenta} (ícono de ojo) abre la ficha de la cuenta con la tabla de inversores ordenados y todos sus movimientos con subtotales de Capital, Interés y Total.
+\end{enumerate}
+
+\subsection{Series de Deuda (\texttt{/series})}
+
+Entrá a \textbf{Inversores $>$ Series de Deuda}. Arriba encontrás el selector global \textbf{Fecha de Corte}: cada vez que lo cambiás, la grilla recalcula al instante el \textbf{Capital}, \textbf{Interés}, \textbf{Total}, \textbf{Int. Mensual}, \textbf{Int. Devengado}, \textbf{Int. a Devengar} y \textbf{Cap. + Int. Dev.} de cada serie.
+
+\captura[width=0.94\textwidth]{img/26_inversores_series.png}{Listado de Series de Deuda con Fecha de Corte, devengamientos y acciones de resumen y renovación.}
+
+\begin{enumerate}
+  \item \textbf{Crear una Nueva Serie:} hacé clic en \textbf{+ Nueva Serie}, completá \textbf{Nombre de la Serie *}, \textbf{Fecha de Suscripción *}, \textbf{Tasa Nominal Anual (TNA \%) *}, \textbf{Plazo (días) *} y marcá \textbf{¿Lleva Comisión?} si corresponde. Opcionalmente podés adjuntar un \textbf{Archivo de Suscripciones (Excel/CSV)} para importar todas las cuentas juntas; al hacerlo, el botón cambia a \textbf{Previsualizar Carga} y te abre una vista previa (\textit{Todas}, \textit{Nuevas}, \textit{Existentes}) antes de confirmar.
+  \item \textbf{Asociar Comisiones:} una vez creada la serie con la marca de comisión activa, hacé clic en \textbf{Editar Serie} (lápiz) para agregar o quitar comisiones configuradas previamente en \textbf{Tablas Auxiliares $>$ Comisiones Deuda}.
+  \item \textbf{Ver Resumen:} el primer botón de acción por fila abre \textbf{Resumen de Serie} con el detalle por cuenta comitente, filtros Excel y descarga a Excel.
+  \item \textbf{Renovar Serie (y fusionar series compatibles):}
+        \begin{itemize}
+          \item Tocá el botón \textbf{Renovar Serie} (ícono de renovación) sobre la serie que vence.
+          \item Completá \textbf{Nombre de la Nueva Serie *}, \textbf{Fecha de Suscripción *}, \textbf{TNA \% *} y \textbf{Plazo (días) *}.
+          \item Si existen otras series que vencen exactamente en la misma fecha, el modal te muestra el bloque \textbf{Fusionar con otra(s) serie(s)} para consolidarlas en la nueva emisión.
+          \item Adjuntá el \textbf{Archivo de Liquidación (Excel/CSV) *} obligatorio y hacé clic en \textbf{Previsualizar Renovación}.
+          \item En la ventana de vista previa podés revisar las pestañas \textbf{Todas}, \textbf{Con Rescates}, \textbf{Con Nuevos Aportes} y \textbf{Solo Renovación}, exportar a Excel y presionar \textbf{Aprobar y Confirmar Renovación}. Si hubo rescates o aportes adicionales, el sistema te mostrará la tabla final de resultados.
+        \end{itemize}
+\end{enumerate}
+
+\subsection{Movimientos de Deuda (\texttt{/movimientos-deuda})}
+
+En \textbf{Inversores $>$ Movimientos} consultás y cargás manualmente operaciones sobre cuentas comitentes y series:
+\begin{itemize}
+  \item Hacé clic en \textbf{+ Registrar Movimiento} y elegí \textbf{Cuenta Comitente *}, \textbf{Serie *}, \textbf{Tipo de Movimiento *} (\texttt{Suscripción}, \texttt{Rescate}, \texttt{Vencimiento}, \texttt{Retiro de intereses}, \texttt{Renovación suscripción} o \texttt{Renovación rescate} --- estos dos últimos habilitan el selector de \textbf{Serie de Entrada}), \textbf{Fecha *}, \textbf{Monto *} y \textbf{Observaciones}.
+  \item En la grilla podés usar los filtros Excel, consultar las observaciones (\textbf{Ver Observación}), listar los titulares de la cuenta (\textbf{Ver Inversores}), editar o eliminar registros.
+\end{itemize}
