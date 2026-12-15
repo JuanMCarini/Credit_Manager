@@ -490,6 +490,34 @@ ROLE_READ_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
         "/api/v1/uploads/legajos",
         "/api/v1/system/uploads/legajos",
     ),
+    TipoRolEnum.COMERCIALIZADOR: (
+        "/api/v1/creditos",
+        "/api/v1/clientes",
+        "/api/v1/auxiliares",
+        "/api/v1/papeleria",
+        "/api/v1/uploads/legajos",
+        "/api/v1/system/uploads/legajos",
+        "/api/v1/system/modules",
+    ),
+    TipoRolEnum.ANALISTA_EXTERNO: (
+        "/api/v1/creditos",
+        "/api/v1/clientes",
+        "/api/v1/auxiliares",
+        "/api/v1/papeleria",
+        "/api/v1/uploads/legajos",
+        "/api/v1/system/uploads/legajos",
+        "/api/v1/system/modules",
+    ),
+    TipoRolEnum.GERENTE_EXTERNO: (
+        "/api/v1/creditos",
+        "/api/v1/clientes",
+        "/api/v1/auxiliares",
+        "/api/v1/papeleria",
+        "/api/v1/uploads/legajos",
+        "/api/v1/system/uploads/legajos",
+        "/api/v1/system/modules",
+        "/api/usuarios",
+    ),
 }
 
 ROLE_WRITE_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
@@ -518,6 +546,22 @@ ROLE_WRITE_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
         "/api/v1/clientes",
         "/api/v1/creditos",
         "/api/v1/papeleria",
+    ),
+    TipoRolEnum.COMERCIALIZADOR: (
+        "/api/v1/clientes",
+        "/api/v1/creditos",
+        "/api/v1/papeleria/generar_por_credito/",
+    ),
+    TipoRolEnum.ANALISTA_EXTERNO: (
+        "/api/v1/clientes",
+        "/api/v1/creditos",
+        "/api/v1/papeleria/generar_por_credito/",
+    ),
+    TipoRolEnum.GERENTE_EXTERNO: (
+        "/api/v1/clientes",
+        "/api/v1/creditos",
+        "/api/v1/papeleria/generar_por_credito/",
+        "/api/usuarios",
     ),
 }
 
@@ -575,11 +619,16 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
 
     rol = current_user.rol.nombre
 
-    # Gestión de usuarios exclusiva de ADMINISTRADOR
-    if path.startswith("/api/usuarios") and rol != TipoRolEnum.ADMINISTRADOR:
+    # Gestión de usuarios permitida para ADMINISTRADOR, GERENTE interno y GERENTE_EXTERNO
+    # (el alcance específico por rol se valida en src/api/routes/usuarios.py)
+    if path.startswith("/api/usuarios") and rol not in (
+        TipoRolEnum.ADMINISTRADOR,
+        TipoRolEnum.GERENTE,
+        TipoRolEnum.GERENTE_EXTERNO,
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Operación no permitida: Solo los administradores pueden gestionar usuarios.",
+            detail="Operación no permitida: No tiene permisos para gestionar usuarios.",
         )
 
     is_aux_data_query = (
@@ -638,6 +687,15 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Acción no permitida para el rol '{rol.value if hasattr(rol, 'value') else rol}'.",
+            )
+        if rol in (
+            TipoRolEnum.COMERCIALIZADOR,
+            TipoRolEnum.ANALISTA_EXTERNO,
+            TipoRolEnum.GERENTE_EXTERNO,
+        ) and path.startswith(("/api/v1/creditos/procesos", "/api/v1/creditos/importacion-masiva")):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acción no permitida para roles externos.",
             )
     else:
         raise HTTPException(

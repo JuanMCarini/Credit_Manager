@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 from src.database.models.auth import Usuario, RegistroAuditoria
 from src.api.dependencies.auth import (
@@ -16,6 +16,33 @@ from src.api.dependencies.auth import (
 from src.api.schemas.auth import Token
 from src.database.connection import get_db
 from src.config import API_SETTINGS
+from src.services.external_scope import is_external_user
+
+
+def _serialize_auth_user(user: Usuario) -> dict:
+    rol_val = (
+        user.rol.nombre.value
+        if user.rol and hasattr(user.rol.nombre, "value")
+        else (user.rol.nombre if user.rol else None)
+    )
+    modo_val = (
+        user.modo_alcance.value
+        if hasattr(user.modo_alcance, "value")
+        else user.modo_alcance
+    )
+    return {
+        "id": user.id,
+        "email": user.email,
+        "nombre": user.nombre_completo,
+        "rol": rol_val,
+        "es_externo": is_external_user(user),
+        "modo_alcance": modo_val,
+        "comercializador_id": user.comercializador_id,
+        "socios_asignados": [
+            {"id": s.id, "razon_social": s.razon_social}
+            for s in (user.socios_asignados or [])
+        ],
+    }
 
 router = APIRouter(prefix="/api/auth", tags=["Autenticacion"])
 
@@ -36,7 +63,12 @@ def login(
 
     login_rate_limiter.check_rate_limit(client_ip, username)
 
-    user = db.query(Usuario).filter(func.lower(Usuario.email) == func.lower(username)).first()
+    user = (
+        db.query(Usuario)
+        .options(joinedload(Usuario.rol), joinedload(Usuario.socios_asignados))
+        .filter(func.lower(Usuario.email) == func.lower(username))
+        .first()
+    )
     if not user or not verify_password(form_data.password, user.hashed_password):
         login_rate_limiter.record_failure(client_ip, username)
         db.add(
@@ -101,11 +133,7 @@ def login(
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "user": {
-            "email": user.email,
-            "nombre": user.nombre_completo,
-            "rol": user.rol.nombre,
-        },
+        "user": _serialize_auth_user(user),
     }
 
 
@@ -131,13 +159,20 @@ def refresh_token(
     request: Request = None,
     response: Response = None,
     current_user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """
     Renueva el token JWT activo sin revocar inmediatamente el anterior para evitar
     falsos 401 en peticiones concurrentes o pestañas abiertas (la revocación explícita ocurre en /logout).
     """
+    user_loaded = (
+        db.query(Usuario)
+        .options(joinedload(Usuario.rol), joinedload(Usuario.socios_asignados))
+        .filter(Usuario.id == current_user.id)
+        .first()
+    ) or current_user
     access_token = create_access_token(
-        data={"sub": current_user.email, "rol": current_user.rol.nombre}
+        data={"sub": user_loaded.email, "rol": user_loaded.rol.nombre}
     )
     if response is not None:
         response.set_cookie(
@@ -152,9 +187,5 @@ def refresh_token(
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "user": {
-            "email": current_user.email,
-            "nombre": current_user.nombre_completo,
-            "rol": current_user.rol.nombre,
-        },
+        "user": _serialize_auth_user(user_loaded),
     }
