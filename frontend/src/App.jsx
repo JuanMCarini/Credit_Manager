@@ -64,7 +64,7 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
 
           {/* Rutas protegidas genéricas (cualquier rol) */}
-          <Route element={<ProtectedRoute allowedRoles={['Auditor / Solo Lectura', 'Operador de Cobranzas', 'Oficial de Crédito', 'Gerente', 'Operador de Inversiones', 'Responsable de Finanzas']} />}>
+          <Route element={<ProtectedRoute allowedRoles={['Auditor / Solo Lectura', 'Operador de Cobranzas', 'Oficial de Crédito', 'Gerente', 'Operador de Inversiones', 'Responsable de Finanzas', 'Gerente Externo']} />}>
             <Route path="/" element={<MainLayout />}>
               <Route index element={<IndexRedirect />} />
 
@@ -119,8 +119,8 @@ function App() {
               <Route path="acciones" element={<SystemActionsPage />} />
               <Route path="configuracion/arca" element={<ArcaConfigPage />} />
 
-              {/* Rutas exclusivas Administrador */}
-              <Route element={<ProtectedRoute allowedRoles={[]} />}>
+              {/* Rutas de gestión de usuarios y organigrama (Administrador, Gerente y Gerente Externo) */}
+              <Route element={<ProtectedRoute allowedRoles={['Gerente', 'Gerente Externo']} />}>
                 <Route path="usuarios" element={<UsersListPage />} />
               </Route>
             </Route>
