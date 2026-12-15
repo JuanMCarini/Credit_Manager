@@ -1,0 +1,537 @@
+from datetime import date
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.dependencies.auth import create_access_token, get_password_hash
+from src.api.main import app
+from src.database.connection import get_db
+from src.database.models.auth import (
+    ModoAlcanceExternoEnum,
+    Rol,
+    TipoRolEnum,
+    Usuario,
+)
+from src.database.models.creditos.clientes import Cliente
+from src.database.models.creditos.creditos import Credito, EstadoCredito
+from src.database.models.socios import Comercializador, SocioComercial
+
+
+def _seed_roles(db_session) -> dict[TipoRolEnum, Rol]:
+    roles: dict[TipoRolEnum, Rol] = {}
+    for rol_enum in TipoRolEnum:
+        rol = db_session.query(Rol).filter(Rol.nombre == rol_enum).first()
+        if not rol:
+            rol = Rol(nombre=rol_enum)
+            db_session.add(rol)
+            db_session.flush()
+        roles[rol_enum] = rol
+    db_session.commit()
+    return roles
+
+
+def _create_user(
+    db_session,
+    roles: dict[TipoRolEnum, Rol],
+    email: str,
+    rol_enum: TipoRolEnum,
+    *,
+    nombre_completo: str | None = None,
+    supervisor_id: int | None = None,
+    modo_alcance: ModoAlcanceExternoEnum | None = None,
+    comercializador_id: int | None = None,
+    socios: list[SocioComercial] | None = None,
+) -> Usuario:
+    user = Usuario(
+        email=email,
+        hashed_password=get_password_hash("ValidPass#2026"),
+        nombre_completo=nombre_completo or f"User {email.split('@')[0]}",
+        rol_id=roles[rol_enum].id,
+        is_active=True,
+        supervisor_id=supervisor_id,
+        modo_alcance=modo_alcance,
+        comercializador_id=comercializador_id,
+    )
+    if socios:
+        user.socios_asignados = list(socios)
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def _auth_headers(user: Usuario) -> dict[str, str]:
+    token = create_access_token({"sub": user.email})
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def api_client(db_session):
+    def _override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_gerente_interno_manages_internal_and_external_except_admin(db_session, api_client):
+    roles = _seed_roles(db_session)
+    amuf = SocioComercial(razon_social="Mutual AMUF", cuit="30500000001", dia_corte=28)
+    db_session.add(amuf)
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm@test.com", TipoRolEnum.ADMINISTRADOR)
+    gerente = _create_user(db_session, roles, "ger@test.com", TipoRolEnum.GERENTE)
+    oficial = _create_user(db_session, roles, "ofi@test.com", TipoRolEnum.OFICIAL_CREDITO)
+
+    headers_ger = _auth_headers(gerente)
+
+    # Roles visibles para Gerente interno: todos menos Administrador
+    res_roles = api_client.get("/api/usuarios/roles", headers=headers_ger)
+    assert res_roles.status_code == 200
+    role_names = {r["nombre"] for r in res_roles.json()}
+    assert TipoRolEnum.ADMINISTRADOR.value not in role_names
+    assert TipoRolEnum.OFICIAL_CREDITO.value in role_names
+    assert TipoRolEnum.COMERCIALIZADOR.value in role_names
+
+    # Gerente puede listar usuarios
+    res_list = api_client.get("/api/usuarios", headers=headers_ger)
+    assert res_list.status_code == 200
+    assert {u["email"] for u in res_list.json()} >= {admin.email, gerente.email, oficial.email}
+
+    # Gerente puede crear usuario interno operativo (Oficial de Crédito)
+    res_create_int = api_client.post(
+        "/api/usuarios",
+        headers=headers_ger,
+        json={
+            "email": "nuevo_oficial@test.com",
+            "nombre_completo": "Nuevo Oficial",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.OFICIAL_CREDITO].id,
+        },
+    )
+    assert res_create_int.status_code == 201
+    assert res_create_int.json()["es_externo"] is False
+
+    # Gerente puede crear usuario externo
+    res_create_ext = api_client.post(
+        "/api/usuarios",
+        headers=headers_ger,
+        json={
+            "email": "vend_ger@test.com",
+            "nombre_completo": "Vendedor Creado Por Gerente",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.COMERCIALIZADOR].id,
+            "socio_ids": [amuf.id],
+        },
+    )
+    assert res_create_ext.status_code == 201
+    assert res_create_ext.json()["es_externo"] is True
+    assert res_create_ext.json()["modo_alcance"] == "PROPIO"
+    assert res_create_ext.json()["comercializador_id"] is not None
+
+    # Gerente puede editar usuario interno
+    res_upd_ofi = api_client.put(
+        f"/api/usuarios/{oficial.id}",
+        headers=headers_ger,
+        json={"nombre_completo": "Oficial Editado"},
+    )
+    assert res_upd_ofi.status_code == 200
+    assert res_upd_ofi.json()["nombre_completo"] == "Oficial Editado"
+
+    # Gerente recibe 403 al intentar crear, modificar, cambiar password o ver auditoría de Administrador
+    res_create_adm = api_client.post(
+        "/api/usuarios",
+        headers=headers_ger,
+        json={
+            "email": "hack_adm@test.com",
+            "nombre_completo": "Hack Admin",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.ADMINISTRADOR].id,
+        },
+    )
+    assert res_create_adm.status_code == 403
+
+    assert (
+        api_client.put(
+            f"/api/usuarios/{admin.id}",
+            headers=headers_ger,
+            json={"nombre_completo": "Hack"},
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.put(
+            f"/api/usuarios/{admin.id}/password",
+            headers=headers_ger,
+            json={"password": "NewValidPass#2026"},
+        ).status_code
+        == 403
+    )
+    assert api_client.get(f"/api/usuarios/{admin.id}/auditoria", headers=headers_ger).status_code == 403
+    assert api_client.delete(f"/api/usuarios/{admin.id}", headers=headers_ger).status_code == 403
+
+    # Gerente recibe 403 al intentar promover un usuario a Administrador
+    assert (
+        api_client.put(
+            f"/api/usuarios/{oficial.id}",
+            headers=headers_ger,
+            json={"rol_id": roles[TipoRolEnum.ADMINISTRADOR].id},
+        ).status_code
+        == 403
+    )
+
+
+def test_gerente_externo_delegated_management_and_boundaries(db_session, api_client):
+    roles = _seed_roles(db_session)
+    amuf = SocioComercial(razon_social="Mutual AMUF", cuit="30500000002", dia_corte=28)
+    otro_socio = SocioComercial(razon_social="Otro Socio", cuit="30500000003", dia_corte=28)
+    db_session.add_all([amuf, otro_socio])
+    db_session.commit()
+
+    gext_sub = _create_user(
+        db_session,
+        roles,
+        "gext_sub@test.com",
+        TipoRolEnum.GERENTE_EXTERNO,
+        modo_alcance=ModoAlcanceExternoEnum.SUBGRUPO,
+        socios=[amuf],
+    )
+    gext_otro = _create_user(
+        db_session,
+        roles,
+        "gext_otro@test.com",
+        TipoRolEnum.GERENTE_EXTERNO,
+        modo_alcance=ModoAlcanceExternoEnum.TODO_SOCIO,
+        socios=[otro_socio],
+    )
+    vend_ajeno = _create_user(
+        db_session,
+        roles,
+        "vend_ajeno@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        supervisor_id=gext_otro.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[otro_socio],
+    )
+
+    h_gext = _auth_headers(gext_sub)
+
+    # Roles visibles para Gerente Externo: solo Analista Externo y Comercializador
+    res_roles = api_client.get("/api/usuarios/roles", headers=h_gext)
+    assert res_roles.status_code == 200
+    assert {r["nombre"] for r in res_roles.json()} == {
+        TipoRolEnum.ANALISTA_EXTERNO.value,
+        TipoRolEnum.COMERCIALIZADOR.value,
+    }
+
+    # Crea Analista Externo omitiendo supervisor_id -> asigna por defecto gext_sub.id
+    res_an = api_client.post(
+        "/api/usuarios",
+        headers=h_gext,
+        json={
+            "email": "an_sub@test.com",
+            "nombre_completo": "Analista Sub",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.ANALISTA_EXTERNO].id,
+            "socio_ids": [amuf.id],
+            "modo_alcance": "SUBGRUPO",
+        },
+    )
+    assert res_an.status_code == 201
+    an_id = res_an.json()["id"]
+    assert res_an.json()["supervisor_id"] == gext_sub.id
+
+    # Crea Comercializador debajo del Analista recién creado
+    res_vend = api_client.post(
+        "/api/usuarios",
+        headers=h_gext,
+        json={
+            "email": "vend_sub@test.com",
+            "nombre_completo": "Vendedor Sub",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.COMERCIALIZADOR].id,
+            "supervisor_id": an_id,
+            "socio_ids": [amuf.id],
+        },
+    )
+    assert res_vend.status_code == 201
+    vend_id = res_vend.json()["id"]
+
+    # Lista solo su equipo gestionable
+    res_list = api_client.get("/api/usuarios", headers=h_gext)
+    assert res_list.status_code == 200
+    assert {u["id"] for u in res_list.json()} == {an_id, vend_id}
+
+    # No puede crear otro Gerente Externo ni rol interno -> 403
+    assert (
+        api_client.post(
+            "/api/usuarios",
+            headers=h_gext,
+            json={
+                "email": "otro_gext@test.com",
+                "nombre_completo": "Otro Gext",
+                "password": "ValidPass#2026",
+                "rol_id": roles[TipoRolEnum.GERENTE_EXTERNO].id,
+                "socio_ids": [amuf.id],
+            },
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.post(
+            "/api/usuarios",
+            headers=h_gext,
+            json={
+                "email": "ofi_hack@test.com",
+                "nombre_completo": "Ofi Hack",
+                "password": "ValidPass#2026",
+                "rol_id": roles[TipoRolEnum.OFICIAL_CREDITO].id,
+            },
+        ).status_code
+        == 403
+    )
+
+    # No puede asignar Socio ajeno -> 403
+    assert (
+        api_client.post(
+            "/api/usuarios",
+            headers=h_gext,
+            json={
+                "email": "vend_sociomal@test.com",
+                "nombre_completo": "Vend Mal",
+                "password": "ValidPass#2026",
+                "rol_id": roles[TipoRolEnum.COMERCIALIZADOR].id,
+                "socio_ids": [otro_socio.id],
+            },
+        ).status_code
+        == 403
+    )
+
+    # Gerente Externo SUBGRUPO no puede asignar TODO_SOCIO -> 403
+    assert (
+        api_client.post(
+            "/api/usuarios",
+            headers=h_gext,
+            json={
+                "email": "an_esc@test.com",
+                "nombre_completo": "Analista Esc",
+                "password": "ValidPass#2026",
+                "rol_id": roles[TipoRolEnum.ANALISTA_EXTERNO].id,
+                "socio_ids": [amuf.id],
+                "modo_alcance": "TODO_SOCIO",
+            },
+        ).status_code
+        == 403
+    )
+
+    # No puede editar usuario de otra rama/socio ni a sí mismo -> 403
+    assert (
+        api_client.put(
+            f"/api/usuarios/{vend_ajeno.id}",
+            headers=h_gext,
+            json={"nombre_completo": "Editado"},
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.put(
+            f"/api/usuarios/{gext_sub.id}",
+            headers=h_gext,
+            json={"nombre_completo": "AutoEdit"},
+        ).status_code
+        == 403
+    )
+
+
+def test_admin_hierarchy_shared_nm_comercializador_collision_cycles_and_organigrama(db_session, api_client):
+    roles = _seed_roles(db_session)
+    amuf = SocioComercial(razon_social="Mutual AMUF Org", cuit="30600000001", dia_corte=28)
+    s2 = SocioComercial(razon_social="Socio Dos Org", cuit="30600000002", dia_corte=28)
+    db_session.add_all([amuf, s2])
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm_org@test.com", TipoRolEnum.ADMINISTRADOR)
+    h_adm = _auth_headers(admin)
+
+    # Rechaza externo sin socio_ids o con socio inexistente
+    assert (
+        api_client.post(
+            "/api/usuarios",
+            headers=h_adm,
+            json={
+                "email": "nosocio@test.com",
+                "nombre_completo": "Sin Socio",
+                "password": "ValidPass#2026",
+                "rol_id": roles[TipoRolEnum.COMERCIALIZADOR].id,
+                "socio_ids": [],
+            },
+        ).status_code
+        == 400
+    )
+    assert (
+        api_client.post(
+            "/api/usuarios",
+            headers=h_adm,
+            json={
+                "email": "badsocio@test.com",
+                "nombre_completo": "Mal Socio",
+                "password": "ValidPass#2026",
+                "rol_id": roles[TipoRolEnum.COMERCIALIZADOR].id,
+                "socio_ids": [999999],
+            },
+        ).status_code
+        == 400
+    )
+
+    # Cadena completa: Gerente Externo (TODO_SOCIO) -> Analista 1 & 2 (SUBGRUPO) -> Vend 1 & 2
+    r_gext = api_client.post(
+        "/api/usuarios",
+        headers=h_adm,
+        json={
+            "email": "gext@org.com",
+            "nombre_completo": "Gerente AMUF",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.GERENTE_EXTERNO].id,
+            "socio_ids": [amuf.id],
+            "modo_alcance": "TODO_SOCIO",
+        },
+    )
+    assert r_gext.status_code == 201
+    gext_id = r_gext.json()["id"]
+
+    r_an1 = api_client.post(
+        "/api/usuarios",
+        headers=h_adm,
+        json={
+            "email": "an1@org.com",
+            "nombre_completo": "Analista Uno",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.ANALISTA_EXTERNO].id,
+            "supervisor_id": gext_id,
+            "socio_ids": [amuf.id],
+            "modo_alcance": "SUBGRUPO",
+        },
+    )
+    assert r_an1.status_code == 201
+    an1_id = r_an1.json()["id"]
+
+    # Dos vendedores con el mismo nombre_completo -> auto-creación determinística sin error unique
+    r_v1 = api_client.post(
+        "/api/usuarios",
+        headers=h_adm,
+        json={
+            "email": "v1@org.com",
+            "nombre_completo": "Juan Perez",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.COMERCIALIZADOR].id,
+            "supervisor_id": an1_id,
+            "socio_ids": [amuf.id],
+        },
+    )
+    assert r_v1.status_code == 201
+    v1_id = r_v1.json()["id"]
+
+    r_v2 = api_client.post(
+        "/api/usuarios",
+        headers=h_adm,
+        json={
+            "email": "v2@org.com",
+            "nombre_completo": "Juan Perez",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.COMERCIALIZADOR].id,
+            "supervisor_id": an1_id,
+            "socio_ids": [amuf.id, s2.id],
+        },
+    )
+    assert r_v2.status_code == 201
+    v2_id = r_v2.json()["id"]
+    assert r_v1.json()["comercializador_id"] != r_v2.json()["comercializador_id"]
+    assert db_session.query(Comercializador).count() >= 4
+
+    # Compartición N:M: Analista 2 comparte a Vend 1 aunque su supervisor sea Analista 1
+    r_an2 = api_client.post(
+        "/api/usuarios",
+        headers=h_adm,
+        json={
+            "email": "an2@org.com",
+            "nombre_completo": "Analista Dos",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.ANALISTA_EXTERNO].id,
+            "supervisor_id": gext_id,
+            "socio_ids": [amuf.id],
+            "modo_alcance": "SUBGRUPO",
+            "comercializadores_asignados_ids": [v1_id],
+        },
+    )
+    assert r_an2.status_code == 201
+    assert [u["id"] for u in r_an2.json()["comercializadores_asignados"]] == [v1_id]
+
+    # Rechazo de ciclo supervisor_id en PUT
+    assert (
+        api_client.put(
+            f"/api/usuarios/{gext_id}",
+            headers=h_adm,
+            json={"supervisor_id": v1_id},
+        ).status_code
+        == 400
+    )
+
+    # Organigrama completo y filtrado por socio_id
+    res_org = api_client.get(f"/api/usuarios/organigrama?socio_id={amuf.id}", headers=h_adm)
+    assert res_org.status_code == 200
+    org = res_org.json()
+    assert len(org["roots"]) == 1
+    assert org["roots"][0]["id"] == gext_id
+    root_children = {h["id"]: h for h in org["roots"][0]["hijos"]}
+    assert set(root_children.keys()) == {an1_id, r_an2.json()["id"]}
+    assert {h["id"] for h in root_children[an1_id]["hijos"]} == {v1_id, v2_id}
+
+    res_org_s2 = api_client.get(f"/api/usuarios/organigrama?socio_id={s2.id}", headers=h_adm)
+    assert res_org_s2.status_code == 200
+    assert [n["id"] for n in res_org_s2.json()["nodes"]] == [v2_id]
+
+    # Organigrama desde Gerente Externo
+    gext_user = db_session.query(Usuario).filter(Usuario.id == gext_id).first()
+    res_org_gext = api_client.get("/api/usuarios/organigrama", headers=_auth_headers(gext_user))
+    assert res_org_gext.status_code == 200
+    assert res_org_gext.json()["roots"][0]["id"] == gext_id
+
+    # Limpiar supervisor_id a null vía PUT (model_fields_set)
+    res_clear_sup = api_client.put(
+        f"/api/usuarios/{v2_id}",
+        headers=h_adm,
+        json={"supervisor_id": None},
+    )
+    assert res_clear_sup.status_code == 200
+    assert res_clear_sup.json()["supervisor_id"] is None
+
+    # DELETE rechazado (400) si tiene subordinados o créditos asociados
+    assert api_client.delete(f"/api/usuarios/{gext_id}", headers=h_adm).status_code == 400
+
+    cli = Cliente(
+        cuil="20777777777",
+        documento="77777777",
+        apellido="Cli",
+        nombre="Test",
+        fecha_nacimiento=date(1990, 1, 1),
+    )
+    db_session.add(cli)
+    db_session.flush()
+    db_session.add(
+        Credito(
+            cliente_cuil=cli.cuil,
+            socio_originador_id=amuf.id,
+            creado_por_usuario_id=v2_id,
+            capital=5000.0,
+            tna_c_iva=0.5,
+            plazo=6,
+            fecha_emision=date(2026, 5, 1),
+            estado=EstadoCredito.CARGANDO,
+            dia_vencimiento=28,
+        )
+    )
+    db_session.commit()
+    assert api_client.delete(f"/api/usuarios/{v2_id}", headers=h_adm).status_code == 400
