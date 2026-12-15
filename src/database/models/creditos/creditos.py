@@ -3,6 +3,7 @@ import logging
 from datetime import date, datetime
 
 from sqlalchemy import (
+    Boolean,
     Column,
     Date,
     Enum,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     DateTime,
+    false,
     inspect,
     text,
 )
@@ -29,14 +31,29 @@ class OrigenCredito(str, enum.Enum):
 
 
 class EstadoCredito(str, enum.Enum):
-    APROBADO = "APROBADO"
+    CARGANDO = "CARGANDO"
+    PENDIENTE_ANALISIS = "PENDIENTE_ANALISIS"
+    OBSERVADO = "OBSERVADO"
+    ANALIZADO = "ANALIZADO"
     FIRMADO = "FIRMADO"
+    APROBADO = "APROBADO"
     RECHAZADO = "RECHAZADO"
     ACTIVO = "ACTIVO"
     CANCELADO = "CANCELADO"
     MOROSO = "MOROSO"
     JUDICIAL = "JUDICIAL"
     INCOBRABLE = "INCOBRABLE"
+
+
+ESTADOS_TRAMITE_EXTERNO = (
+    EstadoCredito.CARGANDO,
+    EstadoCredito.PENDIENTE_ANALISIS,
+    EstadoCredito.OBSERVADO,
+    EstadoCredito.ANALIZADO,
+)
+ESTADOS_PRE_APROBACION = ESTADOS_TRAMITE_EXTERNO + (EstadoCredito.FIRMADO,)
+ESTADOS_TRAMITE_EXTERNO_VALUES = {e.value for e in ESTADOS_TRAMITE_EXTERNO}
+ESTADOS_PRE_APROBACION_VALUES = {e.value for e in ESTADOS_PRE_APROBACION}
 
 
 class TipoCredito(str, enum.Enum):
@@ -81,6 +98,9 @@ class Credito(Base):
     comercializador_id = Column(Integer, ForeignKey("comercializadores.id"), nullable=True)
     cartera_id = Column(Integer, ForeignKey("carteras.id"), nullable=True)
     comision_id = Column(Integer, ForeignKey("tasas_y_comisiones.id"), nullable=True)
+    creado_por_usuario_id = Column(
+        Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     capital = Column(Numeric(15, 2), nullable=False)
     tna_c_iva = Column(Numeric(15, 6), nullable=False)
@@ -108,6 +128,7 @@ class Credito(Base):
     )
     cartera = relationship("Cartera", back_populates="creditos_incluidos")
     comision = relationship("TasaYComision", back_populates="creditos")
+    creado_por_usuario = relationship("Usuario", foreign_keys=[creado_por_usuario_id])
     transferencias = relationship("Transferencia", back_populates="credito", cascade="all, delete-orphan")
     documentos_legajo = relationship("DocumentoLegajo", back_populates="credito", cascade="all, delete-orphan")
     historial_estados = relationship(
@@ -122,7 +143,7 @@ class Credito(Base):
             EstadoCredito.RECHAZADO.value,
             EstadoCredito.JUDICIAL.value,
             EstadoCredito.INCOBRABLE.value,
-        }
+        } | ESTADOS_TRAMITE_EXTERNO_VALUES
         estado_actual = (
             self.estado.value
             if isinstance(self.estado, EstadoCredito)
@@ -131,6 +152,12 @@ class Credito(Base):
 
         if estado_actual in estados_manuales:
             mensaje_alerta = f"⚠️ Warning: Automatic update attempt skipped for Credito ID {self.id}. State blocked: {estado_actual}."
+            print(mensaje_alerta)
+            logging.warning(mensaje_alerta)
+            return estado_actual
+
+        if estado_actual == EstadoCredito.FIRMADO.value and not self.cuotas:
+            mensaje_alerta = f"⚠️ Warning: Automatic update attempt skipped for Credito ID {self.id}. State FIRMADO without cuotas."
             print(mensaje_alerta)
             logging.warning(mensaje_alerta)
             return estado_actual
@@ -406,6 +433,9 @@ class DocumentoLegajo(Base):
     tipo_archivo = Column(String(50), nullable=False)
     fecha_subida = Column(DateTime, default=func.now(), nullable=False)
     transferencia_id = Column(Integer, ForeignKey("transferencias.id"), nullable=True)
+    es_legajo_firmado = Column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
     credito = relationship("Credito", back_populates="documentos_legajo")
     transferencia = relationship("Transferencia", backref="documentos_legajo")
@@ -416,9 +446,14 @@ class DocumentoLegajo(Base):
 
 def ensure_creditos_schema(engine) -> None:
     """
-    Asegura de forma idempotente que el enum `estadocuota` en PostgreSQL incluya
-    el valor 'ANULADA' y alinea en una transacción separada las cuotas de créditos
-    RECHAZADO elegibles (sin cobranzas, liquidaciones ni cesiones VENTA) a 'ANULADA'.
+    Asegura de forma idempotente:
+    1. En PostgreSQL (AUTOCOMMIT), los valores de enum requeridos en `estadocuota`
+       ('ANULADA') y `estadocredito` ('CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO',
+       'ANALIZADO').
+    2. Columnas e índices nuevos en `creditos` (`creado_por_usuario_id`) y
+       `documentos_legajo` (`es_legajo_firmado`).
+    3. En una transacción separada, alinea las cuotas de créditos RECHAZADO elegibles
+       (sin cobranzas, liquidaciones ni cesiones VENTA) a 'ANULADA'.
     """
     try:
         if engine.dialect.name == "postgresql":
@@ -434,7 +469,64 @@ def ensure_creditos_schema(engine) -> None:
                         text("ALTER TYPE estadocuota ADD VALUE IF NOT EXISTS 'ANULADA'")
                     )
 
+                has_cred_enum = conn.execute(
+                    text(
+                        "SELECT 1 FROM pg_type "
+                        "WHERE typname = 'estadocredito' AND pg_type_is_visible(oid)"
+                    )
+                ).scalar()
+                if has_cred_enum:
+                    for val in (
+                        "CARGANDO",
+                        "PENDIENTE_ANALISIS",
+                        "OBSERVADO",
+                        "ANALIZADO",
+                    ):
+                        conn.execute(
+                            text(
+                                f"ALTER TYPE estadocredito ADD VALUE IF NOT EXISTS '{val}'"
+                            )
+                        )
+
         inspector = inspect(engine)
+
+        if inspector.has_table("creditos"):
+            cred_cols = {col["name"] for col in inspector.get_columns("creditos")}
+            with engine.begin() as conn:
+                if "creado_por_usuario_id" not in cred_cols:
+                    if engine.dialect.name == "postgresql" and inspector.has_table("usuarios"):
+                        conn.execute(
+                            text(
+                                "ALTER TABLE creditos "
+                                "ADD COLUMN creado_por_usuario_id INTEGER NULL "
+                                "REFERENCES usuarios(id) ON DELETE SET NULL"
+                            )
+                        )
+                    else:
+                        conn.execute(
+                            text(
+                                "ALTER TABLE creditos "
+                                "ADD COLUMN creado_por_usuario_id INTEGER NULL"
+                            )
+                        )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_creditos_creado_por_usuario_id "
+                        "ON creditos (creado_por_usuario_id)"
+                    )
+                )
+
+        if inspector.has_table("documentos_legajo"):
+            doc_cols = {col["name"] for col in inspector.get_columns("documentos_legajo")}
+            if "es_legajo_firmado" not in doc_cols:
+                with engine.begin() as conn:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE documentos_legajo "
+                            "ADD COLUMN es_legajo_firmado BOOLEAN NOT NULL DEFAULT FALSE"
+                        )
+                    )
+
         if not (inspector.has_table("creditos") and inspector.has_table("cuotas")):
             return
 

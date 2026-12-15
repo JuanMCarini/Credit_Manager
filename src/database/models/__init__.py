@@ -2,10 +2,30 @@ from .creditos.clientes import SexoEnum, EstadoClienteEnum, Empleador, Provincia
 from .creditos.uif import RiesgoCliente
 from .deuda.series import Serie, Comision, ComisionesSerie
 from .socios import SocioComercial, AnticiposSinAplicar, Relacion, EstadoComisionEnum, TasaYComision, PoliticaCrediticia, Comercializador
-from .creditos.creditos import OrigenCredito, EstadoCredito, TipoCredito, Credito, EstadoCuota, EstadoCuotaCedida, Cuota
+from .creditos.creditos import (
+    OrigenCredito,
+    EstadoCredito,
+    ESTADOS_TRAMITE_EXTERNO,
+    ESTADOS_PRE_APROBACION,
+    ESTADOS_TRAMITE_EXTERNO_VALUES,
+    ESTADOS_PRE_APROBACION_VALUES,
+    TipoCredito,
+    Credito,
+    EstadoCuota,
+    EstadoCuotaCedida,
+    Cuota,
+)
 from .creditos.carteras import TipoOperacionCartera, EstadoCartera, Cartera, OperacionCartera, DocumentoCartera
 from .creditos.cobranzas import TipoProcesoEnum, EstadoProcesoEnum, Proceso, TipoCobranzaEnum, Cobranza, TipoLiquidacionEnum, LiquidacionCuotaCedida
-from .auth import TipoRolEnum, Rol, Usuario, RegistroAuditoria
+from .auth import (
+    TipoRolEnum,
+    ModoAlcanceExternoEnum,
+    Rol,
+    Usuario,
+    RegistroAuditoria,
+    usuarios_socios,
+    usuarios_comercializadores_asignados,
+)
 from .creditos.creditos import Transferencia, DocumentoLegajo
 from .creditos.papeleria import DocumentoPapeleria, DocumentoVariable
 from .creditos.repet import RepetPerson, RepetEntity, RepetAuditLog
@@ -25,11 +45,11 @@ from .system import ModuloSistema
 __all__ = [
     "SexoEnum", "EstadoClienteEnum", "Empleador", "Provincia", "Cliente", "Nacionalidad",
     "SocioComercial", "AnticiposSinAplicar", "Relacion", "EstadoComisionEnum", "TasaYComision", "PoliticaCrediticia", "Comercializador",
-    "OrigenCredito", "EstadoCredito", "TipoCredito", "Credito", "EstadoCuota", "EstadoCuotaCedida", "Cuota",
+    "OrigenCredito", "EstadoCredito", "ESTADOS_TRAMITE_EXTERNO", "ESTADOS_PRE_APROBACION", "ESTADOS_TRAMITE_EXTERNO_VALUES", "ESTADOS_PRE_APROBACION_VALUES", "TipoCredito", "Credito", "EstadoCuota", "EstadoCuotaCedida", "Cuota",
     "HistorialEstadoCredito", "HistorialEstadoCliente",
     "TipoOperacionCartera", "EstadoCartera", "Cartera", "OperacionCartera", "DocumentoCartera",
     "TipoProcesoEnum", "EstadoProcesoEnum", "Proceso", "TipoCobranzaEnum", "Cobranza", "TipoLiquidacionEnum", "LiquidacionCuotaCedida",
-    "TipoRolEnum", "Rol", "Usuario", "RegistroAuditoria", "Transferencia", "DocumentoLegajo",
+    "TipoRolEnum", "ModoAlcanceExternoEnum", "Rol", "Usuario", "RegistroAuditoria", "usuarios_socios", "usuarios_comercializadores_asignados", "Transferencia", "DocumentoLegajo",
     "DocumentoPapeleria", "DocumentoVariable", "RepetPerson", "RepetEntity", "RepetAuditLog", "Factura",
     "Banco", "Cuenta", "Concepto", "Clasificacion", "Movimiento", "CategoriaMovimiento", "RolSistemaConcepto", "EstadoComprobante",
     "Proveedor", "Comprobante", "Plan", "SistemaMatematico", "Denominador", "PosicionIva", "EstadoPosicionIva", "PosicionIibb", "EstadoPosicionIibb",

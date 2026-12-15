@@ -13,17 +13,18 @@ logger = logging.getLogger(__name__)
 def seed_admin(db: Session = None):
     bind_engine = db.get_bind() if db is not None else engine
     auth.Base.metadata.create_all(bind=bind_engine)
+    auth.ensure_auth_schema(bind_engine)
     
     session = db if db else SessionLocal()
     
     try:
         # Crear roles si no existen
         for rol_enum in auth.TipoRolEnum:
-            if not session.query(auth.Rol).filter_by(nombre=rol_enum.value).first():
-                session.add(auth.Rol(nombre=rol_enum.value))
+            if not session.query(auth.Rol).filter_by(nombre=rol_enum).first():
+                session.add(auth.Rol(nombre=rol_enum))
         session.commit()
 
-        admin_role = session.query(auth.Rol).filter_by(nombre=auth.TipoRolEnum.ADMINISTRADOR.value).first()
+        admin_role = session.query(auth.Rol).filter_by(nombre=auth.TipoRolEnum.ADMINISTRADOR).first()
         
         admin_email = (os.getenv("INITIAL_ADMIN_EMAIL") or "admin@creditmanager.com").strip()
         initial_password = (os.getenv("INITIAL_ADMIN_PASSWORD") or "").strip()

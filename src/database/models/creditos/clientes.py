@@ -197,27 +197,31 @@ class Cliente(Base):
         return value
 
     def actualizar_estado(self) -> str:
-        from src.database.models.creditos.creditos import EstadoCredito
-        
-        creditos_cli = self.creditos
-        if not creditos_cli:
+        from src.database.models.creditos.creditos import (
+            ESTADOS_TRAMITE_EXTERNO_VALUES,
+            EstadoCredito,
+        )
+
+        creditos_computables = []
+        for cred in (self.creditos or []):
+            e = cred.estado
+            e_str = e.value if isinstance(e, EstadoCredito) else str(e)
+            if e_str in ESTADOS_TRAMITE_EXTERNO_VALUES:
+                continue
+            if e_str == EstadoCredito.FIRMADO.value and not cred.cuotas:
+                continue
+            creditos_computables.append(e_str)
+
+        if not creditos_computables:
             self.estado = EstadoClienteEnum.INACTIVO
             return self.estado.value
-        
-        estados_str = []
-        for cred in creditos_cli:
-            e = cred.estado
-            if isinstance(e, EstadoCredito):
-                estados_str.append(e.value)
-            else:
-                estados_str.append(str(e))
 
-        all_cancelado = all(e in ["CANCELADO", "RECHAZADO"] for e in estados_str)
+        all_cancelado = all(e in ["CANCELADO", "RECHAZADO"] for e in creditos_computables)
         if all_cancelado:
             self.estado = EstadoClienteEnum.INACTIVO
-        elif "JUDICIAL" in estados_str or "INCOBRABLE" in estados_str:
+        elif "JUDICIAL" in creditos_computables or "INCOBRABLE" in creditos_computables:
             self.estado = EstadoClienteEnum.INCOBRABLE
-        elif "MOROSO" in estados_str:
+        elif "MOROSO" in creditos_computables:
             self.estado = EstadoClienteEnum.MOROSO
         else:
             self.estado = EstadoClienteEnum.ACTIVO
