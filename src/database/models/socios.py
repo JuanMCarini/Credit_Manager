@@ -159,6 +159,9 @@ class AnticiposSinAplicar(Base):
     fecha = Column(Date, nullable=False)
     socio_id = Column(Integer, ForeignKey("socios_comerciales.id"), nullable=False)
     monto = Column(Numeric(15, 2), nullable=False)
+    proceso_id = Column(Integer, ForeignKey("procesos.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    proceso = relationship("Proceso")
 
 
 class Relacion(Base):
@@ -325,3 +328,25 @@ def ensure_tasas_comisiones_schema(engine) -> None:
                 )
     except Exception as exc:
         print(f"⚠️ Warning al verificar esquema de tasas_y_comisiones: {exc}")
+
+
+def ensure_socios_anticipos_schema(engine) -> None:
+    """Asegura de forma idempotente que la tabla `anticipos_socios` cuente con la columna `proceso_id`."""
+    try:
+        inspector = inspect(engine)
+        if not inspector.has_table("anticipos_socios"):
+            return
+        existing_cols = {col["name"] for col in inspector.get_columns("anticipos_socios")}
+        with engine.begin() as conn:
+            if "proceso_id" not in existing_cols:
+                conn.execute(
+                    text("ALTER TABLE anticipos_socios ADD COLUMN proceso_id INTEGER NULL")
+                )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_anticipos_socios_proceso_id "
+                    "ON anticipos_socios (proceso_id)"
+                )
+            )
+    except Exception as exc:
+        print(f"⚠️ Warning al verificar esquema de anticipos_socios: {exc}")

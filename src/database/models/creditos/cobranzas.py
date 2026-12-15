@@ -7,10 +7,13 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    JSON,
     Numeric,
     ForeignKey,
     Integer,
     String,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import relationship
 
@@ -66,6 +69,20 @@ class Proceso(Base):
     descripcion = Column(String, nullable=True)
     
     fecha_ejecucion = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    # Totales y auditoría de reversión (poblados al revertir a REVERTIDO)
+    total_capital = Column(Numeric(15, 2), nullable=True)
+    total_interes = Column(Numeric(15, 2), nullable=True)
+    total_iva = Column(Numeric(15, 2), nullable=True)
+    total_general = Column(Numeric(15, 2), nullable=True)
+    fecha_cobro_min = Column(Date, nullable=True)
+    fecha_cobro_max = Column(Date, nullable=True)
+    motivo_reversion = Column(String(500), nullable=True)
+    usuario_reversion_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    fecha_reversion = Column(DateTime(timezone=True), nullable=True)
+    snapshot_json = Column(JSON, nullable=True)
+
+    usuario_reversion = relationship("Usuario", foreign_keys=[usuario_reversion_id])
 
     # Relación 1:N con Cobranza.
     # MANDATORIO: cascade="all, delete-orphan" garantiza que la eliminación del
@@ -179,7 +196,7 @@ class Cobranza(Base):
     cuota = relationship("Cuota", back_populates="cobranzas")
     proceso = relationship("Proceso", back_populates="cobranzas")
     liquidaciones = relationship("LiquidacionCuotaCedida", back_populates="cobranza")
-    factura = relationship("Factura", back_populates="cobranza", uselist=False, cascade="all, delete-orphan")
+    factura = relationship("Factura", back_populates="cobranza", uselist=False, passive_deletes=True)
     
 
     @property
@@ -237,3 +254,43 @@ class LiquidacionCuotaCedida(Base):
 
     def __repr__(self):
         return f"<Liquidacion(cuota_id={self.cuota_id}, tipo={self.tipo_liquidacion}, total={self.importe_total})>"
+
+
+def ensure_procesos_schema(engine) -> None:
+    """
+    Asegura de forma idempotente que la tabla `procesos` cuente con las columnas
+    aditivas de totales, auditoría de reversión y `snapshot_json`.
+    Nunca modifica el enum de PostgreSQL `estadoprocesoenum`.
+    """
+    try:
+        inspector = inspect(engine)
+        if not inspector.has_table("procesos"):
+            return
+
+        existing_cols = {col["name"] for col in inspector.get_columns("procesos")}
+        dialect = engine.dialect.name
+        fecha_rev_def = (
+            "TIMESTAMP WITH TIME ZONE NULL"
+            if dialect == "postgresql"
+            else "DATETIME NULL"
+        )
+
+        new_columns_sql = [
+            ("total_capital", "NUMERIC(15, 2) NULL"),
+            ("total_interes", "NUMERIC(15, 2) NULL"),
+            ("total_iva", "NUMERIC(15, 2) NULL"),
+            ("total_general", "NUMERIC(15, 2) NULL"),
+            ("fecha_cobro_min", "DATE NULL"),
+            ("fecha_cobro_max", "DATE NULL"),
+            ("motivo_reversion", "VARCHAR(500) NULL"),
+            ("usuario_reversion_id", "INTEGER NULL"),
+            ("fecha_reversion", fecha_rev_def),
+            ("snapshot_json", "JSON NULL"),
+        ]
+
+        with engine.begin() as conn:
+            for col_name, col_def in new_columns_sql:
+                if col_name not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE procesos ADD COLUMN {col_name} {col_def}"))
+    except Exception as exc:
+        print(f"⚠️ Warning al verificar esquema de procesos: {exc}")

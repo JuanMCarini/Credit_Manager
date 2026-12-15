@@ -1,6 +1,6 @@
 from typing import Any, Dict, List, Optional
 from datetime import date
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CobranzaIndividual(BaseModel):
@@ -29,8 +29,37 @@ class CobranzaMasiva(BaseModel):
 
 
 class ProcesoUpdate(BaseModel):
-    estado: str
+    estado: Optional[str] = None
     descripcion: Optional[str] = None
+
+
+class ProcesoRevertirRequest(BaseModel):
+    motivo: str = Field(..., min_length=1, max_length=500)
+
+
+class ProcesoRevertirResponse(BaseModel):
+    status: str
+    message: str
+    proceso_id: int
+    estado: str
+    cobranzas_eliminadas: int
+    penalties_eliminados: int
+    facturas_desvinculadas: int
+    anticipos_revertidos: int
+    warnings: List[str] = []
+    snapshot: Dict[str, Any]
+
+
+class ProcesoDetalleResponse(BaseModel):
+    proceso_id: int
+    tipo: str
+    estado: str
+    descripcion: str
+    fecha_ejecucion: Optional[str] = None
+    puede_revertir: bool
+    motivos_bloqueo: List[str] = []
+    warnings: List[str] = []
+    snapshot: Dict[str, Any]
 
 
 class CobranzaResponse(BaseModel):

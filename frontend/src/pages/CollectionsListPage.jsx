@@ -1,7 +1,8 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useQuery, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import axiosClient from '../api/axiosClient';
+import axiosClient, { downloadFile } from '../api/axiosClient';
+import { useAuthStore } from '../store/useAuthStore';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import ExcelListFilter from '../components/ExcelListFilter';
@@ -9,12 +10,11 @@ import ExcelTextFilter from '../components/ExcelTextFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { useTableFilters } from '../hooks/useTableFilters';
 import ExportExcelButton from '../components/ExportExcelButton';
+import ProcesoDetalleModal from '../components/ProcesoDetalleModal';
 
 const formatCurrency = (num) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(num);
 };
-
-const PROCESO_ESTADOS_OPTIONS = ['COMPLETADO', 'REVERTIDO', 'PROCESANDO', 'FALLIDO'];
 
 const INITIAL_COBRANZAS_FILTER = {
   ID: '',
@@ -63,6 +63,9 @@ const CollectionsListPage = () => {
   const queryParams = new URLSearchParams(location.search);
   const initialProcesoId = queryParams.get('proceso_id') || '';
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
+  const userRol = user?.rol?.nombre || user?.rol || '';
+  const canWriteCobranzas = ['Administrador', 'Gerente', 'Operador de Cobranzas'].includes(userRol);
 
   // Tab State
   const [activeTab, setActiveTab] = useState('cobranzas');
@@ -85,6 +88,8 @@ const CollectionsListPage = () => {
   const [editingRecord, setEditingRecord] = useState(null);
   const [editFormData, setEditFormData] = useState({ estado: '', descripcion: '' });
   const [feedback, setFeedback] = useState(null);
+  const [detalleModal, setDetalleModal] = useState(null);
+  const [procesoFeedback, setProcesoFeedback] = useState(null);
 
   const toggleCobranzasSort = (key) => {
     setCobranzasSort((prev) => {
@@ -230,7 +235,7 @@ const CollectionsListPage = () => {
     setEditingRecord(record);
     setEditFormData({
       estado: record.Estado || '',
-      descripcion: record['Descripción'] || ''
+      descripcion: record['Descripción'] && record['Descripción'] !== '-' ? record['Descripción'] : ''
     });
     setFeedback(null);
     setIsEditing(true);
@@ -247,7 +252,6 @@ const CollectionsListPage = () => {
     setFeedback(null);
     try {
       await axiosClient.put(`/api/v1/procesos/${editingRecord.ID}`, {
-        estado: editFormData.estado,
         descripcion: editFormData.descripcion || null
       });
       setFeedback({ type: 'success', message: 'Proceso actualizado exitosamente.' });
@@ -257,6 +261,33 @@ const CollectionsListPage = () => {
     } catch (err) {
       setFeedback({ type: 'error', message: err.response?.data?.detail || "Error al actualizar el proceso." });
     }
+  };
+
+  const handleExportProcesoSnapshot = async (procesoId) => {
+    try {
+      await downloadFile(
+        `/api/v1/procesos/${procesoId}/export`,
+        {},
+        `proceso_${procesoId}_snapshot.xlsx`
+      );
+    } catch (err) {
+      alert('Error al exportar snapshot del proceso: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleProcesoReverted = async (result) => {
+    setProcesoFeedback({
+      type: 'success',
+      message: result?.message || 'Proceso revertido exitosamente.',
+      warnings: Array.isArray(result?.warnings) ? result.warnings : [],
+    });
+    await fetchProcesos();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['cobranzas'] }),
+      queryClient.invalidateQueries({ queryKey: ['procesos_list'] }),
+      queryClient.invalidateQueries({ queryKey: ['creditos'] }),
+      queryClient.invalidateQueries({ queryKey: ['clientes'] }),
+    ]);
   };
 
   const ingestionProcesos = useMemo(
@@ -628,6 +659,43 @@ const CollectionsListPage = () => {
 
       {activeTab === 'procesos' && (
         <div className="results-container glass-panel">
+          {procesoFeedback && (
+            <div
+              role="status"
+              style={{
+                marginBottom: '12px',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                fontSize: '13px',
+                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                color: 'var(--accent-secondary)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: '12px',
+              }}
+            >
+              <div>
+                <strong>{procesoFeedback.message}</strong>
+                {procesoFeedback.warnings?.length > 0 && (
+                  <div style={{ marginTop: '4px', color: '#fde68a', fontSize: '12px' }}>
+                    {procesoFeedback.warnings.map((w, idx) => (
+                      <div key={idx}>⚠️ {w}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setProcesoFeedback(null)}
+                style={{ padding: '2px 8px', fontSize: '12px' }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px' }}>
             <button className="btn-secondary" onClick={fetchProcesos} disabled={loadingProcesos} style={{ width: 'auto', padding: '5px 15px', fontSize: '12px' }}>
               {loadingProcesos ? "Actualizando..." : "Actualizar Datos"}
@@ -722,40 +790,139 @@ const CollectionsListPage = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredAndSortedProcesos.map(p => (
-                    <tr key={p.ID}>
-                      <td>{p.ID}</td>
-                      <td>
-                         <span className={`status-badge status-${(p.Tipo || '').toLowerCase().replace(/ /g, '-')}`}>
-                           {p.Tipo}
-                         </span>
-                      </td>
-                      <td>
-                         <span className={`status-badge status-${(p.Estado || '').toLowerCase()}`}>
-                           {p.Estado}
-                         </span>
-                      </td>
-                      <td>{p["Descripción"] || "-"}</td>
-                      <td>{p["Fecha de Cobro"] || p["Fecha Emisión Cobranza"] || "-"}</td>
-                      <td>{p["Fecha Ejecución"]}</td>
-                      <td>
-                        <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
-                          <button className="btn-secondary" onClick={() => {
-                            setFilter(prev => ({ ...prev, ProcesoID: [String(p.ID)] }));
-                            setActiveTab('cobranzas');
-                          }} style={{ padding: '4px 8px', fontSize: '14px' }} title="Ver Cobranzas del Lote">
-                            👁️
-                          </button>
-                          <button className="btn-secondary" onClick={() => handleEditOpen(p)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar Proceso">
-                            ✏️
-                          </button>
-                          <button className="btn-secondary" onClick={() => handleDeleteProceso(p.ID)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar Proceso">
-                            🗑️
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                  filteredAndSortedProcesos.map(p => {
+                    const canDeleteProceso =
+                      canWriteCobranzas &&
+                      (p.Estado === 'FALLIDO' ||
+                        (p.Estado === 'PENDIENTE' && Number(p.Total || 0) === 0));
+                    const canViewSnapshot =
+                      p.Estado === 'REVERTIDO' || p.Estado === 'COMPLETADO';
+                    const canExportSnapshot =
+                      (p.Estado === 'REVERTIDO' && Boolean(p['Tiene Snapshot'])) ||
+                      p.Estado === 'COMPLETADO';
+                    const canRevertProceso =
+                      canWriteCobranzas && p.Estado === 'COMPLETADO';
+                    const hasReversionAudit =
+                      p.Estado === 'REVERTIDO' &&
+                      (p['Motivo Reversión'] || p['Usuario Reversión'] || p['Fecha Reversión']);
+
+                    return (
+                      <tr key={p.ID}>
+                        <td>{p.ID}</td>
+                        <td>
+                           <span className={`status-badge status-${(p.Tipo || '').toLowerCase().replace(/ /g, '-')}`}>
+                             {p.Tipo}
+                           </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                           <span
+                             className={`status-badge status-${(p.Estado || '').toLowerCase()}`}
+                             title={
+                               hasReversionAudit
+                                 ? `Revertido por ${p['Usuario Reversión'] || '-'} (${p['Fecha Reversión'] || '-'}): ${p['Motivo Reversión'] || '-'}`
+                                 : undefined
+                             }
+                           >
+                             {p.Estado}
+                           </span>
+                           {hasReversionAudit && (
+                             <div
+                               style={{
+                                 marginTop: '4px',
+                                 fontSize: '11px',
+                                 color: 'var(--text-secondary)',
+                                 maxWidth: '220px',
+                                 marginInline: 'auto',
+                                 overflow: 'hidden',
+                                 textOverflow: 'ellipsis',
+                                 whiteSpace: 'nowrap',
+                               }}
+                               title={`Motivo: ${p['Motivo Reversión'] || '-'} | Usuario: ${p['Usuario Reversión'] || '-'} | Fecha: ${p['Fecha Reversión'] || '-'}`}
+                             >
+                               {p['Usuario Reversión'] ? `${p['Usuario Reversión']}` : 'Revertido'}
+                               {p['Motivo Reversión'] ? ` · ${p['Motivo Reversión']}` : ''}
+                             </div>
+                           )}
+                        </td>
+                        <td>{p["Descripción"] || "-"}</td>
+                        <td>{p["Fecha de Cobro"] || p["Fecha Emisión Cobranza"] || "-"}</td>
+                        <td>{p["Fecha Ejecución"]}</td>
+                        <td>
+                          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            {p.Estado !== 'REVERTIDO' && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => {
+                                  setFilter(prev => ({ ...prev, ProcesoID: [String(p.ID)] }));
+                                  setActiveTab('cobranzas');
+                                }}
+                                style={{ padding: '4px 8px', fontSize: '14px' }}
+                                title="Ver Cobranzas del Lote"
+                              >
+                                👁️
+                              </button>
+                            )}
+                            {canViewSnapshot && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => setDetalleModal({ procesoId: p.ID, mode: 'snapshot' })}
+                                style={{ padding: '4px 8px', fontSize: '14px' }}
+                                title="Ver Snapshot / Detalle"
+                              >
+                                📋
+                              </button>
+                            )}
+                            {canExportSnapshot && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => handleExportProcesoSnapshot(p.ID)}
+                                style={{ padding: '4px 8px', fontSize: '14px' }}
+                                title="Exportar Snapshot (.xlsx)"
+                              >
+                                📥
+                              </button>
+                            )}
+                            {canRevertProceso && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => setDetalleModal({ procesoId: p.ID, mode: 'revert' })}
+                                style={{
+                                  padding: '4px 10px',
+                                  fontSize: '12px',
+                                  color: '#fca5a5',
+                                  borderColor: 'rgba(239, 68, 68, 0.4)',
+                                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                                }}
+                                title="Revertir Proceso"
+                              >
+                                ↩️ Revertir Proceso
+                              </button>
+                            )}
+                            {canWriteCobranzas && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => handleEditOpen(p)}
+                                style={{ padding: '4px 8px', fontSize: '14px' }}
+                                title="Editar Descripción"
+                              >
+                                ✏️
+                              </button>
+                            )}
+                            {canDeleteProceso && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => handleDeleteProceso(p.ID)}
+                                style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
+                                title="Eliminar Proceso"
+                              >
+                                🗑️
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -794,20 +961,20 @@ const CollectionsListPage = () => {
             <form onSubmit={handleEditSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div className="form-group">
                 <label>Estado del Proceso</label>
-                <select
-                  value={editFormData.estado}
-                  onChange={e => setEditFormData({...editFormData, estado: e.target.value})}
-                  className="input-field"
-                  required
-                >
-                  <option value="">Seleccione Estado...</option>
-                  {PROCESO_ESTADOS_OPTIONS.map(est => <option key={est} value={est}>{est}</option>)}
-                </select>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 12px', borderRadius: '6px', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)' }}>
+                  <span className={`status-badge status-${(editFormData.estado || '').toLowerCase()}`}>
+                    {editFormData.estado || '-'}
+                  </span>
+                  <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                    (Solo lectura; use &quot;Revertir Proceso&quot; para anular un lote completado)
+                  </span>
+                </div>
               </div>
 
               <div className="form-group">
-                <label>Descripción / Observaciones</label>
+                <label htmlFor="edit-proceso-descripcion">Descripción / Observaciones</label>
                 <textarea
+                  id="edit-proceso-descripcion"
                   value={editFormData.descripcion}
                   onChange={e => setEditFormData({...editFormData, descripcion: e.target.value})}
                   className="input-field"
@@ -827,6 +994,15 @@ const CollectionsListPage = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {detalleModal && (
+        <ProcesoDetalleModal
+          procesoId={detalleModal.procesoId}
+          mode={detalleModal.mode}
+          onClose={() => setDetalleModal(null)}
+          onReverted={handleProcesoReverted}
+        />
       )}
 
     </section>

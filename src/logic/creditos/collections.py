@@ -1059,41 +1059,54 @@ class CollectionManager:
             # 5. Filtering of installments falling within fully covered due dates
             df = df.loc[df["fecha_vencimiento"].isin(df_vto.index)].copy()
 
-            # 6. Persistence of the remainder / consumption delta in the partner advances table
-            if sobrante != 0:
-                fecha_iso = normalize_date(payment_date, as_type=str)
+            fecha_iso = normalize_date(payment_date, as_type=str)
+
+            def _insert_anticipo_socio(target_proceso_id: int | None) -> None:
                 if socio_id is not None:
                     self.db.execute(
                         text("""
-                            INSERT INTO anticipos_socios (socio_id, monto, fecha)
-                            VALUES (:socio_id, :monto, :fecha)
+                            INSERT INTO anticipos_socios (socio_id, monto, fecha, proceso_id)
+                            VALUES (:socio_id, :monto, :fecha, :proceso_id)
                         """),
-                        {"socio_id": socio_id, "monto": sobrante, "fecha": fecha_iso},
+                        {
+                            "socio_id": socio_id,
+                            "monto": sobrante,
+                            "fecha": fecha_iso,
+                            "proceso_id": target_proceso_id,
+                        },
                     )
                 elif id_tipo == "PROVEEDOR_CUIT":
                     self.db.execute(
                         text("""
-                            INSERT INTO anticipos_socios (socio_id, monto, fecha)
-                            SELECT id, :monto, :fecha FROM socios_comerciales WHERE cuit = :cuit
-                        """),
-                        {"monto": sobrante, "fecha": fecha_iso, "cuit": id_val},
-                    )
-                elif id_tipo == "CARTERA_ID":
-                    self.db.execute(
-                        text("""
-                            INSERT INTO anticipos_socios (socio_id, monto, fecha)
-                            SELECT socio_id, :monto, :fecha FROM carteras WHERE id = :cartera_id
+                            INSERT INTO anticipos_socios (socio_id, monto, fecha, proceso_id)
+                            SELECT id, :monto, :fecha, :proceso_id FROM socios_comerciales WHERE cuit = :cuit
                         """),
                         {
                             "monto": sobrante,
                             "fecha": fecha_iso,
+                            "proceso_id": target_proceso_id,
+                            "cuit": id_val,
+                        },
+                    )
+                elif id_tipo == "CARTERA_ID":
+                    self.db.execute(
+                        text("""
+                            INSERT INTO anticipos_socios (socio_id, monto, fecha, proceso_id)
+                            SELECT socio_id, :monto, :fecha, :proceso_id FROM carteras WHERE id = :cartera_id
+                        """),
+                        {
+                            "monto": sobrante,
+                            "fecha": fecha_iso,
+                            "proceso_id": target_proceso_id,
                             "cartera_id": id_val,
                         },
                     )
                 self.db.flush()
 
-            # 7. Guard clause: If no installments are collected, save the advance and exit
+            # 6. Guard clause: If no installments are collected, save the advance (unlinked) and exit
             if df.empty:
+                if sobrante != 0:
+                    _insert_anticipo_socio(None)
                 self.db.commit()
                 res = self._generate_empty_collections()
                 res.attrs["anticipos_previos"] = monto_anticipos
@@ -1101,9 +1114,31 @@ class CollectionManager:
                 res.attrs["anticipos_actualizado"] = round(monto_anticipos + sobrante, 2)
                 return res
 
+            # 7. Create/resolve Proceso first so anticipos_socios links to proceso_id
+            descripcion = socio_razon_social if socio_razon_social else f"{identificador}: {id_val}"
+            if proceso_id is None:
+                proceso = Proceso(
+                    tipo=TipoProcesoEnum.RECURSO.value,
+                    estado=EstadoProcesoEnum.COMPLETADO.value,
+                    descripcion=descripcion,
+                )
+                self.db.add(proceso)
+                self.db.flush()
+                proceso_id = proceso.id
+            else:
+                proceso = self.db.query(Proceso).filter(Proceso.id == proceso_id).first()
+
+            if sobrante != 0:
+                _insert_anticipo_socio(proceso_id)
+            elif proceso is not None:
+                proceso.snapshot_json = {
+                    "recurso_anticipo_tracked": True,
+                    "recurso_sobrante": 0.0,
+                }
+                self.db.flush()
+
             # 8. Final classification of collection type and delegation of persistence (which includes commit)
             df["tipo_cobranza"] = TipoCobranzaEnum.RECURSO.value
-            descripcion = socio_razon_social if socio_razon_social else f"{identificador}: {id_val}"
             res = self._persist_collections(
                 df, 
                 payment_date, 

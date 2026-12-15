@@ -1,6 +1,6 @@
 from typing import Optional, List
 from datetime import date, datetime
-from fastapi import APIRouter, Depends, HTTPException, Form, UploadFile, File, Request
+from fastapi import APIRouter, Depends, HTTPException, Form, UploadFile, File, Request, Response
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc, asc, or_, func, cast, String, false
 
@@ -11,10 +11,19 @@ from src.api.schemas.cobranzas import (
     CobranzaMasiva,
     CobranzaPreviewResponse,
     CobranzaRecurso,
+    ProcesoDetalleResponse,
+    ProcesoRevertirRequest,
+    ProcesoRevertirResponse,
     ProcesoUpdate,
 )
-from src.api.dependencies.auth import get_current_user
-from src.database.models.auth import Usuario, RegistroAuditoria
+from src.api.dependencies.auth import get_current_user, require_role
+from src.database.models.auth import TipoRolEnum, Usuario, RegistroAuditoria
+from src.services.cobranza_reversion import (
+    exportar_proceso_snapshot_excel,
+    obtener_detalle_proceso,
+    revertir_proceso_cobranza,
+    validar_y_desvincular_facturas_arca,
+)
 from src.utils.file_validation import validate_upload_file
 
 router = APIRouter(prefix="/api/v1", tags=["Cobranzas"])
@@ -276,13 +285,18 @@ def procesar_cobranza_recurso(
 
 @router.get("/procesos")
 def get_procesos(db: Session = Depends(get_db)):
-    from src.database.models.creditos.cobranzas import Proceso, Cobranza, LiquidacionCuotaCedida, TipoProcesoEnum
+    from src.database.models.creditos.cobranzas import Proceso, Cobranza, LiquidacionCuotaCedida, TipoProcesoEnum, EstadoProcesoEnum
     from src.database.models.creditos.carteras import Cartera
     from src.database.models.creditos.creditos import Credito, Cuota
     from src.database.models import SocioComercial
     from sqlalchemy import func
     
-    procesos = db.query(Proceso).order_by(desc(Proceso.fecha_ejecucion)).all()
+    procesos = (
+        db.query(Proceso)
+        .options(joinedload(Proceso.usuario_reversion))
+        .order_by(desc(Proceso.fecha_ejecucion))
+        .all()
+    )
     
     totals_query = db.query(
         Cobranza.proceso_id,
@@ -366,6 +380,24 @@ def get_procesos(db: Session = Depends(get_db)):
         if proc.id in recurso_socios_map and recurso_socios_map[proc.id]:
             return ", ".join(sorted(recurso_socios_map[proc.id]))
 
+        if isinstance(proc.snapshot_json, dict):
+            snap_desc = (proc.snapshot_json.get("descripcion") or "").strip()
+            snap_upper = snap_desc.upper()
+            if (
+                snap_desc
+                and snap_desc != "-"
+                and not snap_upper.startswith("PROVEEDOR_CUIT:")
+                and not snap_upper.startswith("CARTERA_ID:")
+            ):
+                return snap_desc
+            ants_snap = proc.snapshot_json.get("anticipos_revertidos")
+            if isinstance(ants_snap, list) and ants_snap:
+                socios_ant = sorted(
+                    {a.get("socio_razon_social") for a in ants_snap if isinstance(a, dict) and a.get("socio_razon_social")}
+                )
+                if socios_ant:
+                    return ", ".join(socios_ant)
+
         nonlocal socios_by_cuit, cartera_socios_by_id
         if upper_desc.startswith("PROVEEDOR_CUIT:"):
             if socios_by_cuit is None:
@@ -420,7 +452,33 @@ def get_procesos(db: Session = Depends(get_db)):
     
     result = []
     for p in procesos:
-        p_totals = totals_map.get(p.id, {"capital": 0.0, "interes": 0.0, "iva": 0.0, "total": 0.0, "fecha_min": None, "fecha_max": None})
+        estado_str = p.estado.value if hasattr(p.estado, 'value') else str(p.estado)
+        snap = p.snapshot_json if isinstance(p.snapshot_json, dict) else None
+        p_totals = totals_map.get(p.id)
+
+        if p_totals is None and estado_str == EstadoProcesoEnum.REVERTIDO.value:
+            snap_totales = snap.get("totales") if (snap and isinstance(snap.get("totales"), dict)) else {}
+            cap_val = float(p.total_capital) if p.total_capital is not None else float(snap_totales.get("capital") or 0.0)
+            int_val = float(p.total_interes) if p.total_interes is not None else float(snap_totales.get("interes") or 0.0)
+            iva_val = float(p.total_iva) if p.total_iva is not None else float(snap_totales.get("iva") or 0.0)
+            tot_val = (
+                float(p.total_general)
+                if p.total_general is not None
+                else float(snap_totales.get("total") if snap_totales.get("total") is not None else (cap_val + int_val + iva_val))
+            )
+            f_min_stored = p.fecha_cobro_min.strftime("%Y-%m-%d") if p.fecha_cobro_min else (snap.get("fecha_cobro_min") if snap else None)
+            f_max_stored = p.fecha_cobro_max.strftime("%Y-%m-%d") if p.fecha_cobro_max else (snap.get("fecha_cobro_max") if snap else None)
+            p_totals = {
+                "capital": cap_val,
+                "interes": int_val,
+                "iva": iva_val,
+                "total": tot_val,
+                "fecha_min": f_min_stored,
+                "fecha_max": f_max_stored,
+            }
+        elif p_totals is None:
+            p_totals = {"capital": 0.0, "interes": 0.0, "iva": 0.0, "total": 0.0, "fecha_min": None, "fecha_max": None}
+
         f_min = p_totals.get("fecha_min")
         f_max = p_totals.get("fecha_max")
         if f_min and f_max:
@@ -436,10 +494,28 @@ def get_procesos(db: Session = Depends(get_db)):
             else (p.descripcion or "-")
         )
 
+        auditoria_snap = snap.get("auditoria_reversion") if (snap and isinstance(snap.get("auditoria_reversion"), dict)) else {}
+        usuario_rev_nombre = (
+            (p.usuario_reversion.nombre_completo or p.usuario_reversion.email)
+            if p.usuario_reversion
+            else auditoria_snap.get("usuario_nombre")
+        )
+        motivo_rev = p.motivo_reversion or auditoria_snap.get("motivo")
+        fecha_rev_str = (
+            p.fecha_reversion.isoformat()
+            if p.fecha_reversion
+            else auditoria_snap.get("fecha_reversion")
+        )
+        tiene_snapshot = (
+            estado_str == EstadoProcesoEnum.REVERTIDO.value
+            and isinstance(p.snapshot_json, dict)
+            and "items" in p.snapshot_json
+        )
+
         result.append({
             "ID": p.id,
             "Tipo": tipo_str,
-            "Estado": p.estado.value if hasattr(p.estado, 'value') else str(p.estado),
+            "Estado": estado_str,
             "Dueño": dueño_str,
             "dueño": dueño_str,
             "Descripción": descripcion_str,
@@ -452,7 +528,11 @@ def get_procesos(db: Session = Depends(get_db)):
             "Capital": p_totals["capital"],
             "Interes": p_totals["interes"],
             "IVA": p_totals["iva"],
-            "Total": p_totals["total"]
+            "Total": p_totals["total"],
+            "Motivo Reversión": motivo_rev,
+            "Usuario Reversión": usuario_rev_nombre,
+            "Fecha Reversión": fecha_rev_str,
+            "Tiene Snapshot": tiene_snapshot,
         })
     return result
 
@@ -462,18 +542,71 @@ def update_proceso(proceso_id: int, data: ProcesoUpdate, db: Session = Depends(g
     proceso = db.query(Proceso).filter(Proceso.id == proceso_id).first()
     if not proceso:
         raise HTTPException(status_code=404, detail="Proceso no encontrado")
-    
-    try:
-        nuevo_estado = EstadoProcesoEnum(data.estado.upper())
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Estado inválido.")
-        
-    proceso.estado = nuevo_estado
+
+    estado_actual_str = proceso.estado.value if hasattr(proceso.estado, "value") else str(proceso.estado)
+    if data.estado is not None:
+        try:
+            nuevo_estado = EstadoProcesoEnum(data.estado.upper())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Estado inválido.")
+        if nuevo_estado.value != estado_actual_str:
+            raise HTTPException(
+                status_code=400,
+                detail="No se permite modificar libremente el estado de un proceso. Para anular un lote utilice la reversión de procesos.",
+            )
+
     if data.descripcion is not None:
         proceso.descripcion = data.descripcion
-        
+
     db.commit()
     return {"status": "success", "message": "Proceso actualizado"}
+
+
+@router.post("/procesos/{proceso_id}/revertir", response_model=ProcesoRevertirResponse)
+def revertir_proceso(
+    proceso_id: int,
+    data: ProcesoRevertirRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(
+        require_role([
+            TipoRolEnum.ADMINISTRADOR,
+            TipoRolEnum.GERENTE,
+            TipoRolEnum.OPERADOR_COBRANZAS,
+        ])
+    ),
+):
+    return revertir_proceso_cobranza(
+        db=db,
+        proceso_id=proceso_id,
+        motivo=data.motivo,
+        current_user=current_user,
+    )
+
+
+@router.get("/procesos/{proceso_id}/detalle", response_model=ProcesoDetalleResponse)
+def get_proceso_detalle(
+    proceso_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    return obtener_detalle_proceso(db=db, proceso_id=proceso_id)
+
+
+@router.get("/procesos/{proceso_id}/export")
+def export_proceso_snapshot(
+    proceso_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    excel_bytes = exportar_proceso_snapshot_excel(db=db, proceso_id=proceso_id)
+    headers = {
+        "Content-Disposition": f'attachment; filename="proceso_{proceso_id}_snapshot.xlsx"'
+    }
+    return Response(
+        content=excel_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers,
+    )
 
 from pydantic import BaseModel
 
@@ -658,64 +791,62 @@ def revertir_pago_proceso_liquidaciones(
 
 @router.delete("/procesos/{proceso_id}")
 def delete_proceso(proceso_id: int, db: Session = Depends(get_db)):
-    from src.database.models.creditos.cobranzas import Proceso, Cobranza
-    proceso = db.query(Proceso).options(joinedload(Proceso.cobranzas).joinedload(Cobranza.liquidaciones)).filter(Proceso.id == proceso_id).first()
+    from src.database.models.creditos.cobranzas import Proceso, Cobranza, TipoProcesoEnum, LiquidacionCuotaCedida, EstadoProcesoEnum
+    proceso = (
+        db.query(Proceso)
+        .options(joinedload(Proceso.cobranzas).joinedload(Cobranza.liquidaciones))
+        .filter(Proceso.id == proceso_id)
+        .first()
+    )
     if not proceso:
         raise HTTPException(status_code=404, detail="Proceso no encontrado")
-        
-    from src.database.models.creditos.cobranzas import TipoProcesoEnum, LiquidacionCuotaCedida, EstadoProcesoEnum
-    
-    if proceso.estado == EstadoProcesoEnum.COMPLETADO:
-        raise HTTPException(status_code=400, detail="No se puede eliminar un proceso que ya está COMPLETADO.")
+
+    estado_str = proceso.estado.value if hasattr(proceso.estado, "value") else str(proceso.estado)
+    if estado_str in (EstadoProcesoEnum.COMPLETADO.value, EstadoProcesoEnum.REVERTIDO.value):
+        raise HTTPException(
+            status_code=400,
+            detail="No se puede eliminar un proceso COMPLETADO o REVERTIDO para preservar la auditoría.",
+        )
 
     is_liquidacion = proceso.tipo in [TipoProcesoEnum.LIQUIDACIONES_MASIVAS, TipoProcesoEnum.LIQUIDACIONES_INDIVIDUALES]
 
     if not is_liquidacion:
-        # Check if any cobranza has liquidaciones associated
+        if estado_str not in (EstadoProcesoEnum.FALLIDO.value, EstadoProcesoEnum.PENDIENTE.value):
+            raise HTTPException(
+                status_code=400,
+                detail=f"No se puede eliminar un proceso de cobranza en estado '{estado_str}'.",
+            )
         has_liquidaciones = any(len(cobranza.liquidaciones) > 0 for cobranza in proceso.cobranzas)
+        if not has_liquidaciones:
+            has_liquidaciones = (
+                db.query(LiquidacionCuotaCedida.id)
+                .filter(LiquidacionCuotaCedida.proceso_id == proceso_id)
+                .first()
+                is not None
+            )
         if has_liquidaciones:
             raise HTTPException(
-                status_code=400, 
-                detail="No se puede eliminar el proceso porque tiene liquidaciones asociadas a sus cobranzas."
+                status_code=400,
+                detail="No se puede eliminar el proceso porque tiene liquidaciones asociadas a sus cobranzas.",
             )
-        
+        if len(proceso.cobranzas) > 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Solo se pueden eliminar procesos de cobranza FALLIDO o PENDIENTE vacíos (sin cobranzas asociadas).",
+            )
+
     try:
-        from src.database.models.creditos.creditos import TipoCredito
-        from src.database.models.creditos.cobranzas import TipoCobranzaEnum
-        
         if is_liquidacion:
             db.query(LiquidacionCuotaCedida).filter(LiquidacionCuotaCedida.proceso_id == proceso_id).delete(synchronize_session=False)
             db.delete(proceso)
         else:
-            penalty_credits = set()
-            affected_cuotas = set()
-            for c in proceso.cobranzas:
-                if c.cuota:
-                    affected_cuotas.add(c.cuota)
-                if c.tipo_cobranza == TipoCobranzaEnum.PENALTY:
-                    if c.cuota and c.cuota.credito and c.cuota.credito.tipo_credito == TipoCredito.PENALTY:
-                        penalty_credits.add(c.cuota.credito)
-                        
             db.delete(proceso)
-            for pc in penalty_credits:
-                db.delete(pc)
-            
-            db.flush()
-            
-            from datetime import date
-            hoy = date.today()
-            for cuota in affected_cuotas:
-                if cuota.credito in penalty_credits:
-                    continue
-                db.expire(cuota, ['cobranzas', 'liquidaciones'])
-                cuota.actualizar_estado(hoy)
-                if cuota.credito:
-                    cuota.credito.actualizar_estado()
-                    if cuota.credito.cliente:
-                        cuota.credito.cliente.actualizar_estado()
-                
+
         db.commit()
         return {"status": "success", "message": "Proceso eliminado exitosamente."}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error eliminando el proceso: {str(e)}")
@@ -1111,7 +1242,20 @@ def get_cobranzas(
 @router.delete("/cobranzas/{cobranza_id}")
 def delete_cobranza(cobranza_id: int, db: Session = Depends(get_db)):
     from src.database.models.creditos.cobranzas import Cobranza
-    cobranza = db.query(Cobranza).filter(Cobranza.id == cobranza_id).first()
+    from src.database.models.creditos.creditos import Cuota, Credito
+
+    cobranza = (
+        db.query(Cobranza)
+        .options(
+            joinedload(Cobranza.cuota)
+            .joinedload(Cuota.credito)
+            .joinedload(Credito.cliente),
+            joinedload(Cobranza.liquidaciones),
+            joinedload(Cobranza.factura),
+        )
+        .filter(Cobranza.id == cobranza_id)
+        .first()
+    )
     if not cobranza:
         raise HTTPException(status_code=404, detail="Cobranza no encontrada")
         
@@ -1125,12 +1269,10 @@ def delete_cobranza(cobranza_id: int, db: Session = Depends(get_db)):
     credito = cuota.credito if cuota else None
     
     try:
-        if cobranza.factura:
-            db.delete(cobranza.factura)
+        validar_y_desvincular_facturas_arca(db, [cobranza], dry_run=False)
         db.delete(cobranza)
         db.flush()
         
-        from datetime import date
         hoy = date.today()
         if cuota:
             db.expire(cuota, ['cobranzas', 'liquidaciones'])
@@ -1142,6 +1284,9 @@ def delete_cobranza(cobranza_id: int, db: Session = Depends(get_db)):
             
         db.commit()
         return {"status": "success", "message": "Cobranza eliminada exitosamente."}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error eliminando la cobranza: {str(e)}")
@@ -1149,7 +1294,20 @@ def delete_cobranza(cobranza_id: int, db: Session = Depends(get_db)):
 @router.put("/cobranzas/{cobranza_id}")
 def modificar_cobranza(cobranza_id: int, datos: CobranzaIndividual, db: Session = Depends(get_db)):
     from src.database.models.creditos.cobranzas import Cobranza
-    cobranza = db.query(Cobranza).filter(Cobranza.id == cobranza_id).first()
+    from src.database.models.creditos.creditos import Cuota, Credito
+
+    cobranza = (
+        db.query(Cobranza)
+        .options(
+            joinedload(Cobranza.cuota)
+            .joinedload(Cuota.credito)
+            .joinedload(Credito.cliente),
+            joinedload(Cobranza.liquidaciones),
+            joinedload(Cobranza.factura),
+        )
+        .filter(Cobranza.id == cobranza_id)
+        .first()
+    )
     if not cobranza:
         raise HTTPException(status_code=404, detail="Cobranza no encontrada")
         
@@ -1163,12 +1321,10 @@ def modificar_cobranza(cobranza_id: int, datos: CobranzaIndividual, db: Session 
     credito = cuota.credito if cuota else None
     
     try:
-        if cobranza.factura:
-            db.delete(cobranza.factura)
+        validar_y_desvincular_facturas_arca(db, [cobranza], dry_run=False)
         db.delete(cobranza)
         db.flush()
         
-        from datetime import date
         hoy = date.today()
         if cuota:
             db.expire(cuota, ['cobranzas', 'liquidaciones'])
@@ -1200,6 +1356,9 @@ def modificar_cobranza(cobranza_id: int, datos: CobranzaIndividual, db: Session 
             raise ValueError("No se encontraron cuotas pendientes para el nuevo identificador proporcionado o la cobranza resultó vacía.")
             
         return {"status": "success", "message": "Cobranza modificada exitosamente."}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))

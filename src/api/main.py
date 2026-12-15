@@ -126,8 +126,11 @@ async def lifespan(app: FastAPI):
             ensure_creditos_schema(engine)
             from src.database.models.creditos.facturacion import ensure_facturas_schema
             ensure_facturas_schema(engine)
-            from src.database.models.socios import ensure_tasas_comisiones_schema
+            from src.database.models.socios import ensure_tasas_comisiones_schema, ensure_socios_anticipos_schema
             ensure_tasas_comisiones_schema(engine)
+            ensure_socios_anticipos_schema(engine)
+            from src.database.models.creditos.cobranzas import ensure_procesos_schema
+            ensure_procesos_schema(engine)
             from src.database.models.finance.bancos import ensure_bancos_schema
             ensure_bancos_schema(engine)
         except Exception as e:

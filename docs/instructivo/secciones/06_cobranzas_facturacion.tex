@@ -75,12 +75,57 @@ En esa ventana podés:
 
 \section{Listado de cobranzas y reversión de procesos (\texttt{/cobranzas})}
 
-En \menupath{Cartera de Créditos > Cobranzas > Ver Listado} encontrás dos pestañas:
+En \menupath{Cartera de Créditos > Cobranzas > Ver Listado} (pantalla \textbf{Listado Global de Cobranzas y Procesos}) encontrás dos pestañas:
 
 \begin{itemize}
-  \item \textbf{Cobranzas:} grilla histórica con totales globales y filtros en todas sus columnas (\textbf{ID}, \textbf{Proceso ID}, \textbf{CUIL}, \textbf{Crédito ID}, \textbf{Cuota Nro}, \textbf{Fecha Vto}, \textbf{Tipo}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total} y \textbf{Fecha Pago}). Si te equivocaste en un cobro puntual, podés eliminarlo desde su fila para revertir la imputación.
-  \item \textbf{Procesos de Ingesta:} listado de todos los lotes procesados (individuales, masivos o con recurso) con su estado (\texttt{COMPLETADO}, \texttt{REVERTIDO}, \texttt{PROCESANDO}, \texttt{FALLIDO}). Podés editar la descripción/observaciones de un proceso o ejecutar la \textbf{reversión completa del proceso} si subiste una planilla Excel errónea: el sistema anula todas las cobranzas del lote y deja las cuotas exactamente como estaban antes.
+  \item \textbf{Cobranzas:} grilla histórica con totales globales y filtros tipo Excel en todas sus columnas (\textbf{ID}, \textbf{Lote / Proceso ID}, \textbf{CUIL}, \textbf{Crédito}, \textbf{Cuota}, \textbf{Fecha Vto}, \textbf{Tipo}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total Cobrado} y \textbf{Fecha Pago}), además de un selector superior para filtrar por lote específico. Si necesitás corregir o eliminar un cobro puntual desde su fila, el sistema aplica la \textbf{protección fiscal ARCA unificada} y verifica que no tenga liquidaciones de cartera asociadas.
+  \item \textbf{Procesos de Ingesta:} listado de todos los lotes de cobranza procesados (\texttt{INDIVIDUAL}, \texttt{MASIVO\_CSV} y \texttt{RECURSO}) con su estado (\texttt{COMPLETADO}, \texttt{REVERTIDO}, \texttt{PROCESANDO}, \texttt{PENDIENTE}, \texttt{FALLIDO}), fechas, descripción y resumen de reversión en pantalla. Los procesos de liquidación de cartera (\texttt{LIQUIDACIONES\_INDIVIDUALES} y \texttt{LIQUIDACIONES\_MASIVAS}) no se muestran en esta pestaña y mantienen su circuito propio en \menupath{Carteras > Liquidaciones}.
 \end{itemize}
+
+\subsection{Acciones disponibles en Procesos de Ingesta}
+
+Según el estado del lote y los permisos de tu usuario, en la columna \textbf{Acciones} de \textbf{Procesos de Ingesta} vas a encontrar las siguientes operaciones:
+
+\begin{itemize}
+  \item \textbf{Ver Cobranzas del Lote} (ícono de ojo, disponible cuando el estado no es \texttt{REVERTIDO}): salta directamente a la pestaña \textbf{Cobranzas} filtrada por ese número de lote.
+  \item \textbf{Ver Snapshot / Detalle} (ícono de portapapeles, disponible para lotes \texttt{COMPLETADO} y \texttt{REVERTIDO}): abre el modal de detalle en modo \textbf{solo lectura} con el resumen del lote, los ítems imputados, los créditos \texttt{PENALTY}, los anticipos, las facturas ARCA y, si ya fue anulado, el panel \textbf{Auditoría de Reversión}.
+  \item \textbf{Exportar Snapshot (.xlsx)} (ícono de descarga, disponible para lotes \texttt{COMPLETADO} y lotes \texttt{REVERTIDO} con snapshot): descarga un archivo Excel (\texttt{proceso\_<ID>\_snapshot.xlsx}) con dos hojas: \textit{Resumen y Auditoría} y \textit{Detalle del Lote}.
+  \item \botonui{Revertir Proceso} (visible \textbf{solo} en lotes \texttt{COMPLETADO} para los roles \rolbadge{Administrador}, \rolbadge{Gerente} y \rolbadge{Operador de Cobranzas}): inicia la reversión atómica del lote completo.
+  \item \textbf{Editar Descripción} (ícono de lápiz, roles con escritura en Cobranzas): abre el modal \textbf{Editar Proceso}, donde \textbf{Estado del Proceso} se muestra en \textbf{solo lectura} (sin posibilidad de cambiar el estado libremente) y únicamente se puede editar el campo \textbf{Descripción / Observaciones}. Para anular un lote \texttt{COMPLETADO} debe utilizarse exclusivamente \botonui{Revertir Proceso}.
+  \item \textbf{Eliminar Proceso} (ícono de cesto, roles con escritura en Cobranzas): habilitado \textbf{únicamente} para procesos \texttt{FALLIDO} o \texttt{PENDIENTE} vacíos (sin cobranzas asociadas). Los procesos \texttt{COMPLETADO} y \texttt{REVERTIDO} tienen el borrado bloqueado tanto en interfaz como en el servidor para preservar la integridad contable y la auditoría.
+\end{itemize}
+
+\subsection{Reversión atómica de procesos de cobranza (\texttt{REVERTIDO})}
+
+Si cargaste una planilla masiva errónea o necesitás anular una imputación individual o con recurso ya confirmada, seguí estos pasos desde \textbf{Procesos de Ingesta}:
+
+\begin{enumerate}
+  \item Ubicá el lote en estado \texttt{COMPLETADO} (\texttt{INDIVIDUAL}, \texttt{MASIVO\_CSV} o \texttt{RECURSO}) y hacé clic en \botonui{Revertir Proceso}.
+  \item Se abrirá el modal \textbf{Revertir Proceso}, que consulta en tiempo real las validaciones y el resumen previo del lote:
+  \begin{itemize}
+    \item \textbf{Resumen y solapas de detalle:} muestra los datos de cabecera (ID Lote, Tipo, Estado, Descripción, Fecha Ejecución y Fecha de Cobro), las tarjetas de totales (\textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total Lote}, \textbf{Cobranzas / Alcance}, \textbf{Penalties}, \textbf{Anticipos} y \textbf{Facturas ARCA}) y las pestañas \textit{Detalle del Lote} (con buscador por crédito, CUIL, cliente o cuota), \textit{Penalties}, \textit{Anticipos} y \textit{Facturas ARCA}, además del botón \botonui{Exportar Excel (.xlsx)}.
+    \item \textbf{Validaciones previas (\textit{Reversión Bloqueada}):} si el lote posee impedimentos ---como liquidaciones de cartera asociadas o facturas ARCA vigentes sin Nota de Crédito total--- el modal muestra una alerta roja con el detalle exacto del bloqueo y deshabilita la confirmación.
+    \item \textbf{Advertencias del Lote:} cuando corresponda, el modal exhibe un aviso amarillo previo con situaciones relevantes, como la eliminación de créditos \texttt{PENALTY} del lote, la desvinculación de facturas anuladas con Nota de Crédito, un proceso \texttt{RECURSO} histórico sin vínculo directo de anticipo o la caída a negativo del saldo de anticipos de un socio comercial.
+  \end{itemize}
+  \item Completá el campo obligatorio \textbf{Motivo de Reversión *} (hasta 500 caracteres) explicando la razón de la anulación y presioná \botonui{Confirmar Reversión}.
+\end{enumerate}
+
+Al confirmar, el sistema ejecuta la operación de forma \textbf{totalmente atómica} (si falla cualquier validación o paso, no se modifica ningún dato):
+
+\begin{itemize}
+  \item \textbf{Cabecera, auditoría y snapshot:} el proceso pasa a estado \texttt{REVERTIDO} conservando su cabecera en el listado junto con los totales del lote, el usuario, la fecha/hora y el motivo de reversión, además de un \textbf{snapshot JSON de solo lectura} consultable en cualquier momento con \textbf{Ver Snapshot / Detalle} y exportable a Excel (\texttt{.xlsx}).
+  \item \textbf{Limpieza física y recálculo:} elimina físicamente todas las cobranzas del lote y los créditos \texttt{PENALTY} generados por ese proceso, y recalcula automáticamente los saldos y estados de todas las cuotas, créditos y clientes afectados, dejándolos como estaban antes de la aplicación del lote y registrando las transiciones de estado en auditoría.
+  \item \textbf{Anticipos en procesos \texttt{RECURSO}:} los procesos \texttt{RECURSO} vinculan el anticipo al socio mediante \texttt{proceso\_id}; al revertir el lote, ese anticipo se revierte automáticamente. Si parte de ese saldo ya hubiera sido consumido en operaciones posteriores, el sistema advierte que el saldo resultante del socio quedará en negativo. En procesos \texttt{RECURSO} históricos anteriores a este vínculo, el lote se revierte pero se muestra una advertencia explícita para verificar el anticipo manualmente.
+\end{itemize}
+
+\begin{alerta}[Protección fiscal ARCA unificada y bloqueo por liquidaciones]
+Las reglas de protección fiscal y liquidaciones aplican de manera unificada tanto al intentar \textbf{Revertir Proceso} sobre un lote completo como al intentar \textbf{eliminar o editar} una cobranza individual en la pestaña \textbf{Cobranzas}:
+\begin{itemize}
+  \item \textbf{Facturas ARCA vigentes:} si existe al menos una factura electrónica autorizada sin Nota de Crédito que cubra el total emitido, la operación queda \textbf{bloqueada} informando punto de venta, número, CAE y saldo pendiente.
+  \item \textbf{Facturas anuladas con Nota de Crédito:} una vez emitida la Nota de Crédito por el total de la factura en \textbf{Finanzas > Facturación ARCA}, el sistema habilita la reversión (o eliminación/edición individual), desvincula \texttt{cobranza\_id} y \textbf{conserva intactas las facturas y sus Notas de Crédito} en el \textbf{Libro IVA Ventas} y en el listado de comprobantes emitidos.
+  \item \textbf{Liquidaciones de cartera:} si alguna cobranza del lote ya está asociada a una liquidación de cartera cedida, la reversión queda bloqueada para evitar inconsistencias en las rendiciones a compradores.
+\end{itemize}
+\end{alerta}
 
 \section{Facturación ARCA de Créditos (\texttt{/facturacion})}
 
