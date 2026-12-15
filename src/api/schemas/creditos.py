@@ -18,11 +18,26 @@ class CreditoCreate(BaseModel):
     plazo: int
     socio_originador_id: Optional[int] = None
     comision_id: Optional[int] = None
+    comercializador_id: Optional[int] = None
     fecha_emision: Optional[date] = None
     dia_vencimiento: int = 28
     tipo_credito: TipoCredito = TipoCredito.FRANCES
     id_externo: Optional[str] = None
     transferencias: Optional[List[TransferenciaCreate]] = []
+
+
+class CreditoSolicitudUpdate(BaseModel):
+    capital: Optional[float] = None
+    tna_c_iva: Optional[float] = None
+    plazo: Optional[int] = None
+    socio_originador_id: Optional[int] = None
+    comision_id: Optional[int] = None
+    comercializador_id: Optional[int] = None
+    fecha_emision: Optional[date] = None
+    dia_vencimiento: Optional[int] = None
+    tipo_credito: Optional[TipoCredito] = None
+    id_externo: Optional[str] = None
+    transferencias: Optional[List[TransferenciaCreate]] = None
 
 
 class CreditoEstadoUpdate(BaseModel):
@@ -58,5 +73,6 @@ class DocumentoLegajoOut(BaseModel):
     tipo_archivo: str
     fecha_subida: datetime
     transferencia_id: Optional[int] = None
+    es_legajo_firmado: bool = False
 
     model_config = ConfigDict(from_attributes=True)

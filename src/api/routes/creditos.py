@@ -19,24 +19,145 @@ from src.database.models import (
     Cobranza,
     Cuota,
     DocumentoLegajo,
+    ESTADOS_PRE_APROBACION_VALUES,
     EstadoCredito,
     EstadoCuota,
     EstadoCuotaCedida,
     HistorialEstadoCredito,
     LiquidacionCuotaCedida,
     OperacionCartera,
+    SocioComercial,
+    TasaYComision,
     TipoOperacionCartera,
+    TipoRolEnum,
 )
-from src.api.schemas.creditos import CreditoCreate, CreditoEstadoUpdate, CreditoCorrerVencimientos, DocumentoLegajoOut, HistorialEstadoCreditoOut
+from src.api.schemas.creditos import (
+    CreditoCorrerVencimientos,
+    CreditoCreate,
+    CreditoEstadoUpdate,
+    CreditoSolicitudUpdate,
+    DocumentoLegajoOut,
+    HistorialEstadoCreditoOut,
+)
 from src.logic.creditos.origination import LoanOriginator
 from src.logic.creditos.amortization import AmortizationEngine
 from pathlib import Path
 from src.api.dependencies.auth import get_current_user
 from src.database.models.auth import Usuario
 from src.services.estado_audit import registrar_cambio_estado_cliente, registrar_cambio_estado_credito
+from src.services.external_scope import (
+    apply_credito_scope,
+    assert_can_access_credito,
+    assert_can_access_socio,
+    get_user_role_enum,
+    is_external_user,
+)
 from src.utils.dates import normalize_date
 
 router = APIRouter(tags=["Créditos"])
+
+
+def _resolve_user(current_user: Any) -> Optional[Usuario]:
+    return current_user if isinstance(current_user, Usuario) else None
+
+
+def _estado_str(val: Any) -> str:
+    if val is None:
+        return ""
+    s = val.value if hasattr(val, "value") else str(val)
+    if s.startswith("EstadoCredito."):
+        s = s.split(".", 1)[1]
+    return s.upper()
+
+
+def _enforce_external_block(user: Optional[Usuario], detail: str) -> None:
+    if user and is_external_user(user):
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def _get_credit_docs_summary(db: Session, credito_id: int) -> Tuple[int, bool]:
+    docs = (
+        db.query(DocumentoLegajo.es_legajo_firmado)
+        .filter(DocumentoLegajo.credito_id == credito_id)
+        .all()
+    )
+    return len(docs), any(bool(row[0]) for row in docs)
+
+
+def _validate_comision_belongs_to_socio(
+    db: Session,
+    socio_originador_id: Optional[int],
+    comision_id: Optional[int],
+) -> Optional[TasaYComision]:
+    if comision_id is None:
+        return None
+    tasa = db.query(TasaYComision).filter(TasaYComision.id == comision_id).first()
+    if not tasa:
+        raise HTTPException(status_code=400, detail="La tasa/comisión seleccionada no existe.")
+    if (
+        socio_originador_id is not None
+        and tasa.socio_originador_id is not None
+        and tasa.socio_originador_id != socio_originador_id
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="La tasa/comisión seleccionada no pertenece al socio originador indicado.",
+        )
+    return tasa
+
+
+def _validate_socio_capital_limit(
+    db: Session,
+    cliente_cuil: str,
+    socio_originador_id: Optional[int],
+    capital: float,
+    exclude_credito_id: Optional[int] = None,
+) -> None:
+    if socio_originador_id is None:
+        return
+    socio = db.query(SocioComercial).filter(SocioComercial.id == socio_originador_id).first()
+    if not socio or socio.capital_neto_maximo is None:
+        return
+
+    query = (
+        db.query(Credito)
+        .options(joinedload(Credito.cuotas).joinedload(Cuota.cobranzas))
+        .filter(
+            Credito.cliente_cuil == cliente_cuil,
+            Credito.socio_originador_id == socio_originador_id,
+            Credito.estado != EstadoCredito.RECHAZADO,
+        )
+    )
+    if exclude_credito_id is not None:
+        query = query.filter(Credito.id != exclude_credito_id)
+
+    creditos_activos = query.all()
+    capital_adeudado = 0.0
+    for cred in creditos_activos:
+        cred_estado = _estado_str(cred.estado)
+        if cred_estado in ESTADOS_PRE_APROBACION_VALUES and not cred.cuotas:
+            capital_adeudado += float(cred.capital or 0.0)
+            continue
+        for cuota in cred.cuotas:
+            cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
+            if cuota_est not in (
+                EstadoCuota.CANCELADA.value,
+                EstadoCuota.NO_COMPRADA.value,
+                "NO_COMPRADA",
+                EstadoCuota.ANULADA.value,
+            ):
+                cap_esperado = float(cuota.capital or 0.0)
+                cap_cobrado = sum(float(cob.capital or 0.0) for cob in cuota.cobranzas)
+                capital_adeudado += max(0.0, cap_esperado - cap_cobrado)
+
+    if float(capital) + capital_adeudado > float(socio.capital_neto_maximo):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Límite excedido: El capital solicitado más la deuda actual supera el límite de "
+                f"{float(socio.capital_neto_maximo)} establecido por el socio comercial."
+            ),
+        )
 
 @router.get("/api/v1/creditos/simular-cuotas")
 def simular_cuotas(
@@ -83,8 +204,13 @@ def simular_cuotas(
 @router.post("/api/v1/creditos/originacion/preview_legajo")
 def preview_legajo(
     credito_data: CreditoCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
+    user = _resolve_user(current_user)
+    if user:
+        assert_can_access_socio(db, user, credito_data.socio_originador_id)
+    _validate_comision_belongs_to_socio(db, credito_data.socio_originador_id, credito_data.comision_id)
     try:
         # Savepoint
         db.begin_nested()
@@ -99,6 +225,7 @@ def preview_legajo(
             issuance_date=credito_data.fecha_emision,
             due_day=credito_data.dia_vencimiento,
             type=credito_data.tipo_credito,
+            comercializador_id=credito_data.comercializador_id,
             comision_id=credito_data.comision_id,
             id_externo=credito_data.id_externo,
             transferencias_data=credito_data.transferencias,
@@ -130,8 +257,10 @@ def preview_legajo(
 @router.post("/api/v1/creditos/{credito_id}/penalty")
 def create_penalty_cuota(
     credito_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    _enforce_external_block(_resolve_user(current_user), "Los usuarios externos no pueden generar penalty/punitorios.")
     try:
         from src.database.models import Penalty
         credito = db.query(Credito).options(joinedload(Credito.cuotas)).filter(Credito.id == credito_id).first()
@@ -224,68 +353,85 @@ def create_credito(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ) -> Dict[str, Any]:
+    user = _resolve_user(current_user)
+    if user:
+        assert_can_access_socio(db, user, credito_data.socio_originador_id)
+    _validate_comision_belongs_to_socio(db, credito_data.socio_originador_id, credito_data.comision_id)
+
     # 1. Validación RePET antes de la originación
-    from src.database.models import Cliente
     cliente = db.query(Cliente).filter(Cliente.cuil == credito_data.cliente_cuil).first()
     if not cliente:
         raise HTTPException(status_code=404, detail="El cliente especificado no existe.")
-        
+
     from src.services.repet import screen_person
     import logging
     logger = logging.getLogger(__name__)
     full_name = f"{cliente.nombre} {cliente.apellido}"
-    
+
     try:
-        repet_result = screen_person(db, full_name=full_name, cuil_cliente=cliente.cuil, user_id=current_user.id)
+        repet_result = screen_person(db, full_name=full_name, cuil_cliente=cliente.cuil, user_id=user.id if user else None)
         if repet_result.get("status") == "ALERT":
             cliente.repet = True
             db.commit()
     except Exception as e:
         logger.error(f"Error interno en screening RePET (alta crédito): {str(e)}")
         # Si la API falla, permitimos continuar y completar manualmente, según requerimiento.
-        
+
     if getattr(cliente, 'repet', False):
         raise HTTPException(
-            status_code=403, 
+            status_code=403,
             detail="Operación denegada: El cliente se encuentra registrado en el RePET."
         )
 
     # 1.5 Validación de Límite de Capital Neto Máximo del Socio
-    from src.database.models import SocioComercial, Credito, Cuota, EstadoCuota
-    from sqlalchemy.orm import joinedload
-    socio = db.query(SocioComercial).filter(SocioComercial.id == credito_data.socio_originador_id).first()
-    if socio and socio.capital_neto_maximo is not None:
-        creditos_activos = db.query(Credito).options(
-            joinedload(Credito.cuotas).joinedload(Cuota.cobranzas)
-        ).filter(
-            Credito.cliente_cuil == credito_data.cliente_cuil,
-            Credito.socio_originador_id == credito_data.socio_originador_id,
-            Credito.estado != EstadoCredito.RECHAZADO,
-        ).all()
-        
-        capital_adeudado = 0.0
-        for cred in creditos_activos:
-            for cuota in cred.cuotas:
-                cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else str(cuota.estado)
-                if cuota_est not in (
-                    EstadoCuota.CANCELADA.value,
-                    EstadoCuota.NO_COMPRADA.value,
-                    "NO_COMPRADA",
-                    EstadoCuota.ANULADA.value,
-                ):
-                    cap_esperado = float(cuota.capital or 0.0)
-                    cap_cobrado = sum(float(cob.capital or 0.0) for cob in cuota.cobranzas)
-                    capital_adeudado += max(0.0, cap_esperado - cap_cobrado)
-        
-        if float(credito_data.capital) + capital_adeudado > float(socio.capital_neto_maximo):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Límite excedido: El capital solicitado más la deuda actual supera el límite de {float(socio.capital_neto_maximo)} establecido por el socio comercial."
-            )
+    _validate_socio_capital_limit(
+        db=db,
+        cliente_cuil=credito_data.cliente_cuil,
+        socio_originador_id=credito_data.socio_originador_id,
+        capital=credito_data.capital,
+    )
+
+    external = bool(user and is_external_user(user))
 
     # 2. Originación del Crédito
     try:
         originator = LoanOriginator(db_session=db)
+        if external:
+            resolved_comercializador_id = user.comercializador_id or credito_data.comercializador_id
+            nuevo_credito = originator.originate(
+                client_cuil=credito_data.cliente_cuil,
+                capital=credito_data.capital,
+                tna_c_iva=credito_data.tna_c_iva,
+                term=credito_data.plazo,
+                partner_id=credito_data.socio_originador_id,
+                issuance_date=credito_data.fecha_emision,
+                due_day=credito_data.dia_vencimiento,
+                type=credito_data.tipo_credito,
+                comercializador_id=resolved_comercializador_id,
+                comision_id=credito_data.comision_id,
+                id_externo=credito_data.id_externo,
+                transferencias_data=credito_data.transferencias,
+                initial_estado=EstadoCredito.CARGANDO,
+                generate_schedule=False,
+                creado_por_usuario_id=user.id,
+            )
+            registrar_cambio_estado_credito(
+                db=db,
+                credito=nuevo_credito,
+                nuevo_estado=EstadoCredito.CARGANDO,
+                usuario_id=user.id,
+                origen="ORIGINACION_EXTERNA",
+                motivo="Solicitud iniciada en estado CARGANDO",
+                forzar_registro=True,
+            )
+            db.commit()
+            return {
+                "status": "success",
+                "message": "Solicitud iniciada en estado CARGANDO.",
+                "credito_id": nuevo_credito.id,
+                "estado": EstadoCredito.CARGANDO.value,
+            }
+
         nuevo_credito = originator.originate(
             client_cuil=credito_data.cliente_cuil,
             capital=credito_data.capital,
@@ -295,14 +441,18 @@ def create_credito(
             issuance_date=credito_data.fecha_emision,
             due_day=credito_data.dia_vencimiento,
             type=credito_data.tipo_credito,
+            comercializador_id=credito_data.comercializador_id,
             comision_id=credito_data.comision_id,
             id_externo=credito_data.id_externo,
-            transferencias_data=credito_data.transferencias
+            transferencias_data=credito_data.transferencias,
+            initial_estado=EstadoCredito.APROBADO,
+            generate_schedule=True,
+            creado_por_usuario_id=user.id if user else None,
         )
         # Calcular y guardar el riesgo UIF al momento de la originación
         try:
             from src.logic.uif.riesgo_cliente import calculo
-            calculo(cuil=credito_data.cliente_cuil, save=True, update_at=credito_data.fecha_emision)
+            calculo(cuil=credito_data.cliente_cuil, save=True, update_at=credito_data.fecha_emision, db=db)
         except Exception as e:
             logger.error(f"Error al calcular el riesgo UIF (alta crédito): {str(e)}")
 
@@ -311,7 +461,7 @@ def create_credito(
             db=db,
             credito=nuevo_credito,
             nuevo_estado=EstadoCredito.APROBADO,
-            usuario_id=current_user.id if current_user else None,
+            usuario_id=user.id if user else None,
             origen="ORIGINACION",
             motivo="Crédito originado y aprobado",
             forzar_registro=True
@@ -321,12 +471,194 @@ def create_credito(
         return {
             "status": "success",
             "message": "Crédito originado y cuotas generadas exitosamente.",
-            "credito_id": nuevo_credito.id
+            "credito_id": nuevo_credito.id,
+            "estado": EstadoCredito.APROBADO.value,
         }
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error originando el crédito: {str(e)}")
+
+
+@router.put("/api/v1/creditos/{credito_id:int}/solicitud")
+def update_credito_solicitud(
+    credito_id: int,
+    data: CreditoSolicitudUpdate,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    credito = (
+        db.query(Credito)
+        .options(joinedload(Credito.transferencias), joinedload(Credito.cliente))
+        .filter(Credito.id == credito_id)
+        .first()
+    )
+    if not credito:
+        raise HTTPException(status_code=404, detail="Crédito no encontrado")
+
+    if user:
+        assert_can_access_credito(db, user, credito)
+
+    estado_actual = _estado_str(credito.estado)
+    if estado_actual not in (EstadoCredito.CARGANDO.value, EstadoCredito.OBSERVADO.value):
+        raise HTTPException(
+            status_code=400,
+            detail="Solo se puede editar la solicitud cuando el crédito está en estado CARGANDO u OBSERVADO.",
+        )
+
+    if user and is_external_user(user):
+        if estado_actual == EstadoCredito.CARGANDO.value and credito.creado_por_usuario_id != user.id:
+            raise HTTPException(
+                status_code=403,
+                detail="En estado CARGANDO solo el usuario que creó la solicitud puede modificarla.",
+            )
+
+    new_socio_id = data.socio_originador_id if data.socio_originador_id is not None else credito.socio_originador_id
+    if user and data.socio_originador_id is not None:
+        assert_can_access_socio(db, user, new_socio_id)
+
+    new_comision_id = data.comision_id if data.comision_id is not None else credito.comision_id
+    tasa_obj = _validate_comision_belongs_to_socio(db, new_socio_id, new_comision_id)
+
+    new_capital = float(data.capital) if data.capital is not None else float(credito.capital)
+    _validate_socio_capital_limit(
+        db=db,
+        cliente_cuil=credito.cliente_cuil,
+        socio_originador_id=new_socio_id,
+        capital=new_capital,
+        exclude_credito_id=credito.id,
+    )
+
+    if data.capital is not None:
+        credito.capital = data.capital
+    if data.tna_c_iva is not None:
+        credito.tna_c_iva = data.tna_c_iva
+    if data.plazo is not None:
+        credito.plazo = data.plazo
+    if data.socio_originador_id is not None:
+        credito.socio_originador_id = data.socio_originador_id
+    if data.comision_id is not None:
+        credito.comision_id = data.comision_id
+    if data.comercializador_id is not None and not (user and user.comercializador_id):
+        credito.comercializador_id = data.comercializador_id
+    if data.fecha_emision is not None:
+        credito.fecha_emision = data.fecha_emision
+    if data.dia_vencimiento is not None:
+        credito.dia_vencimiento = data.dia_vencimiento
+    if data.tipo_credito is not None:
+        credito.tipo_credito = data.tipo_credito
+    if data.id_externo is not None:
+        credito.id_externo = data.id_externo
+
+    db.flush()
+    try:
+        credito.validar_politicas(db)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if data.transferencias is not None:
+        db.query(DocumentoLegajo).filter(
+            DocumentoLegajo.credito_id == credito.id,
+            DocumentoLegajo.transferencia_id.isnot(None),
+        ).update({DocumentoLegajo.transferencia_id: None}, synchronize_session=False)
+        db.query(Transferencia).filter(Transferencia.credito_id == credito.id).delete(synchronize_session=False)
+
+        comision_ref = tasa_obj or (
+            db.query(TasaYComision).filter(TasaYComision.id == credito.comision_id).first()
+            if credito.comision_id is not None
+            else None
+        )
+        if comision_ref and getattr(comision_ref, "porcentaje_sellado", 0):
+            porcentaje = float(comision_ref.porcentaje_sellado)
+            if porcentaje > 0:
+                db.add(
+                    Transferencia(
+                        credito_id=credito.id,
+                        cbu="0000000000000000000000",
+                        monto=float(credito.capital) * porcentaje,
+                        cuit="",
+                        razon_social="Sellado",
+                    )
+                )
+
+        for t_data in data.transferencias:
+            db.add(
+                Transferencia(
+                    credito_id=credito.id,
+                    cbu=t_data.cbu,
+                    monto=t_data.monto,
+                    cuit=t_data.cuit,
+                    razon_social=t_data.razon_social,
+                )
+            )
+
+    db.commit()
+    return {
+        "status": "success",
+        "message": "Solicitud actualizada exitosamente.",
+        "credito_id": credito.id,
+        "estado": estado_actual,
+    }
+
+
+@router.post("/api/v1/creditos/{credito_id:int}/enviar-analisis")
+def enviar_credito_a_analisis(
+    credito_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    credito = db.query(Credito).filter(Credito.id == credito_id).first()
+    if not credito:
+        raise HTTPException(status_code=404, detail="Crédito no encontrado")
+
+    if user:
+        assert_can_access_credito(db, user, credito)
+
+    estado_actual = _estado_str(credito.estado)
+    if estado_actual not in (EstadoCredito.CARGANDO.value, EstadoCredito.OBSERVADO.value):
+        raise HTTPException(
+            status_code=400,
+            detail="Solo se pueden enviar a análisis solicitudes en estado CARGANDO u OBSERVADO.",
+        )
+
+    role = get_user_role_enum(user) if user else None
+    if user and is_external_user(user):
+        if role == TipoRolEnum.COMERCIALIZADOR and credito.creado_por_usuario_id != user.id:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo el comercializador creador puede enviar esta solicitud.",
+            )
+
+    docs_count = db.query(DocumentoLegajo).filter(DocumentoLegajo.credito_id == credito_id).count()
+    if docs_count == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Debe cargar al menos un documento en el legajo antes de enviar la solicitud a análisis.",
+        )
+
+    if role == TipoRolEnum.COMERCIALIZADOR:
+        nuevo_estado = EstadoCredito.PENDIENTE_ANALISIS
+    else:
+        nuevo_estado = EstadoCredito.ANALIZADO
+
+    registrar_cambio_estado_credito(
+        db=db,
+        credito=credito,
+        nuevo_estado=nuevo_estado,
+        usuario_id=user.id if user else None,
+        origen="ENVIO_ANALISIS",
+        motivo=f"Solicitud enviada a {nuevo_estado.value}",
+    )
+    db.commit()
+    return {
+        "status": "success",
+        "message": f"Solicitud enviada a {nuevo_estado.value}.",
+        "credito_id": credito.id,
+        "estado": nuevo_estado.value,
+    }
 
 @router.patch("/api/v1/creditos/{credito_id:int}/estado")
 def update_credito_estado(
@@ -335,25 +667,131 @@ def update_credito_estado(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
+    import logging
+    logger = logging.getLogger(__name__)
+    user = _resolve_user(current_user)
+
     credito = (
         db.query(Credito)
-        .options(joinedload(Credito.cuotas), joinedload(Credito.cliente))
+        .options(joinedload(Credito.cuotas), joinedload(Credito.cliente), joinedload(Credito.comision))
         .filter(Credito.id == credito_id)
         .first()
     )
     if not credito:
         raise HTTPException(status_code=404, detail="Crédito no encontrado")
 
+    if user:
+        assert_can_access_credito(db, user, credito)
+
     try:
         nuevo_estado = EstadoCredito(data.estado.upper())
     except ValueError:
         raise HTTPException(status_code=400, detail="Estado inválido.")
 
-    estado_anterior_str = (
-        credito.estado.value
-        if hasattr(credito.estado, "value")
-        else (str(credito.estado) if credito.estado is not None else None)
-    )
+    estado_anterior_str = _estado_str(credito.estado)
+    docs_count, has_signed_doc = _get_credit_docs_summary(db, credito.id)
+    has_cuotas = len(credito.cuotas) > 0
+    role = get_user_role_enum(user) if user else None
+
+    if user and role == TipoRolEnum.COMERCIALIZADOR:
+        if not (
+            estado_anterior_str == EstadoCredito.CARGANDO.value
+            and nuevo_estado == EstadoCredito.RECHAZADO
+            and credito.creado_por_usuario_id == user.id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="El comercializador no tiene permisos para realizar esta transición de estado.",
+            )
+    elif user and role in (TipoRolEnum.ANALISTA_EXTERNO, TipoRolEnum.GERENTE_EXTERNO):
+        if estado_anterior_str in (
+            EstadoCredito.APROBADO.value,
+            EstadoCredito.ACTIVO.value,
+            EstadoCredito.MOROSO.value,
+            EstadoCredito.CANCELADO.value,
+            EstadoCredito.JUDICIAL.value,
+            EstadoCredito.INCOBRABLE.value,
+        ) or (estado_anterior_str == EstadoCredito.FIRMADO.value and has_cuotas):
+            raise HTTPException(
+                status_code=403,
+                detail="Los usuarios externos no pueden modificar el estado de créditos ya aprobados o históricos.",
+            )
+
+        if nuevo_estado == EstadoCredito.ANALIZADO:
+            if estado_anterior_str not in (
+                EstadoCredito.CARGANDO.value,
+                EstadoCredito.PENDIENTE_ANALISIS.value,
+                EstadoCredito.OBSERVADO.value,
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Solo se puede pasar a ANALIZADO desde CARGANDO, PENDIENTE_ANALISIS u OBSERVADO.",
+                )
+            if docs_count < 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Debe cargar al menos un documento en el legajo antes de pasar el crédito a ANALIZADO.",
+                )
+        elif nuevo_estado == EstadoCredito.FIRMADO:
+            if estado_anterior_str != EstadoCredito.ANALIZADO.value:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Solo se puede pasar a FIRMADO desde estado ANALIZADO.",
+                )
+            if not has_signed_doc:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No se puede pasar a FIRMADO/APROBADO sin al menos un documento marcado como legajo firmado.",
+                )
+        elif nuevo_estado == EstadoCredito.OBSERVADO:
+            if estado_anterior_str != EstadoCredito.PENDIENTE_ANALISIS.value:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Solo se puede observar un crédito desde PENDIENTE_ANALISIS.",
+                )
+            if data.motivo is None or data.motivo.strip() == "":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Debe ingresar un motivo obligatorio para observar el crédito.",
+                )
+        elif nuevo_estado == EstadoCredito.RECHAZADO:
+            if estado_anterior_str not in (
+                EstadoCredito.CARGANDO.value,
+                EstadoCredito.PENDIENTE_ANALISIS.value,
+                EstadoCredito.OBSERVADO.value,
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="No tiene permisos para rechazar un crédito en este estado.",
+                )
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail="Los usuarios externos no tienen permisos para realizar esta transición de estado.",
+            )
+    else:
+        if nuevo_estado == EstadoCredito.OBSERVADO:
+            if estado_anterior_str not in ESTADOS_PRE_APROBACION_VALUES or has_cuotas:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Solo se pueden observar créditos en etapa previa a la aprobación.",
+                )
+            if data.motivo is None or data.motivo.strip() == "":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Debe ingresar un motivo obligatorio para observar el crédito.",
+                )
+
+        if (
+            nuevo_estado in (EstadoCredito.FIRMADO, EstadoCredito.APROBADO)
+            and estado_anterior_str in ESTADOS_PRE_APROBACION_VALUES
+            and not has_cuotas
+            and not has_signed_doc
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede pasar a FIRMADO/APROBADO sin al menos un documento marcado como legajo firmado.",
+            )
 
     if nuevo_estado == EstadoCredito.RECHAZADO:
         if data.motivo is None or data.motivo.strip() == "":
@@ -411,11 +849,38 @@ def update_credito_estado(
                     detail="No se puede rechazar el crédito porque posee cuotas cedidas/vendidas en cartera.",
                 )
 
+    if (
+        nuevo_estado == EstadoCredito.APROBADO
+        and estado_anterior_str in ESTADOS_PRE_APROBACION_VALUES
+        and not has_cuotas
+    ):
+        _validate_socio_capital_limit(
+            db=db,
+            cliente_cuil=credito.cliente_cuil,
+            socio_originador_id=credito.socio_originador_id,
+            capital=float(credito.capital),
+            exclude_credito_id=credito.id,
+        )
+        try:
+            credito.validar_politicas(db)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+        originator = LoanOriginator(db_session=db)
+        originator.generate_schedule_for_existing_credit(credito, commit=False)
+        db.expire(credito, ["cuotas"])
+
+        try:
+            from src.logic.uif.riesgo_cliente import calculo
+            calculo(cuil=credito.cliente_cuil, save=True, update_at=credito.fecha_emision, db=db)
+        except Exception as e:
+            logger.error(f"Error al calcular el riesgo UIF (aprobación crédito): {str(e)}")
+
     registrar_cambio_estado_credito(
         db=db,
         credito=credito,
         nuevo_estado=nuevo_estado,
-        usuario_id=current_user.id if current_user else None,
+        usuario_id=user.id if user else None,
         motivo=data.motivo,
         origen="MANUAL"
     )
@@ -472,7 +937,7 @@ def update_credito_estado(
                 db=db,
                 cliente=cliente,
                 nuevo_estado=nuevo_estado_cliente,
-                usuario_id=current_user.id if current_user else None,
+                usuario_id=user.id if user else None,
                 origen="CASCADA_CREDITO",
                 motivo=f"Actualizado por cambio de estado del crédito #{credito.id} a {nuevo_estado.value}",
             )
@@ -487,6 +952,7 @@ def correr_vencimientos_credito(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
+    _enforce_external_block(_resolve_user(current_user), "Los usuarios externos no pueden correr vencimientos.")
     if data.meses == 0:
         raise HTTPException(status_code=400, detail="La cantidad de meses debe ser distinta de 0.")
 
@@ -574,10 +1040,17 @@ def correr_vencimientos_credito(
     }
 
 @router.get("/api/v1/creditos/{credito_id:int}/historial-estados", response_model=List[HistorialEstadoCreditoOut])
-def get_historial_credito_estados(credito_id: int, db: Session = Depends(get_db)):
+def get_historial_credito_estados(
+    credito_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
     credito = db.query(Credito).filter(Credito.id == credito_id).first()
     if not credito:
         raise HTTPException(status_code=404, detail="Crédito no encontrado")
+    if user:
+        assert_can_access_credito(db, user, credito)
 
     registros = (
         db.query(HistorialEstadoCredito)
@@ -612,7 +1085,17 @@ def get_historial_credito_estados(credito_id: int, db: Session = Depends(get_db)
     return result
 
 @router.get("/api/v1/creditos/{credito_id:int}/cuotas")
-def get_credito_cuotas(credito_id: int, db: Session = Depends(get_db)):
+def get_credito_cuotas(
+    credito_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user:
+        credito = db.query(Credito).filter(Credito.id == credito_id).first()
+        if not credito:
+            raise HTTPException(status_code=404, detail="Crédito no encontrado")
+        assert_can_access_credito(db, user, credito)
     cuotas = db.query(Cuota).options(joinedload(Cuota.cobranzas)).filter(Cuota.credito_id == credito_id).order_by(Cuota.nro_cuota).all()
     
     result = []
@@ -660,10 +1143,17 @@ def get_credito_cuotas(credito_id: int, db: Session = Depends(get_db)):
     return result
 
 @router.get("/api/v1/creditos/{credito_id:int}/transferencias")
-def get_credito_transferencias(credito_id: int, db: Session = Depends(get_db)):
+def get_credito_transferencias(
+    credito_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
     credito = db.query(Credito).filter(Credito.id == credito_id).first()
     if not credito:
         raise HTTPException(status_code=404, detail="Crédito no encontrado")
+    if user:
+        assert_can_access_credito(db, user, credito)
         
     transferencias = db.query(Transferencia).filter(Transferencia.credito_id == credito_id).all()
     
@@ -712,16 +1202,23 @@ def get_creditos_list(
     saldo_mora_max: Optional[float] = None,
     dias_mora_min: Optional[float] = None,
     dias_mora_max: Optional[float] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
     if fecha_corte is None:
         fecha_corte = date.today()
-        
+
+    user = _resolve_user(current_user)
     query = db.query(Credito).options(
-        joinedload(Credito.cliente), 
+        joinedload(Credito.cliente),
         joinedload(Credito.socio_originador),
+        joinedload(Credito.comercializador),
+        joinedload(Credito.creado_por_usuario),
+        joinedload(Credito.documentos_legajo),
         joinedload(Credito.cuotas).joinedload(Cuota.cobranzas)
     )
+    if user:
+        query = apply_credito_scope(query, db, user)
 
     if id:
         ids = [int(i.strip()) for i in id.split(",") if i.strip().isdigit()]
@@ -750,6 +1247,23 @@ def get_creditos_list(
         query = query.filter(Credito.fecha_emision.in_(fechas))
 
     creditos = query.order_by(Credito.id.desc()).all()
+    credito_ids = [c.id for c in creditos]
+    latest_motivos: Dict[int, Optional[str]] = {}
+    if credito_ids:
+        hist_rows = (
+            db.query(HistorialEstadoCredito.credito_id, HistorialEstadoCredito.motivo)
+            .filter(HistorialEstadoCredito.credito_id.in_(credito_ids))
+            .order_by(
+                HistorialEstadoCredito.credito_id.asc(),
+                HistorialEstadoCredito.fecha_cambio.desc(),
+                HistorialEstadoCredito.id.desc(),
+            )
+            .all()
+        )
+        for h_cred_id, h_motivo in hist_rows:
+            if h_cred_id not in latest_motivos:
+                latest_motivos[h_cred_id] = h_motivo
+
     result = []
     
     for c in creditos:
@@ -761,12 +1275,14 @@ def get_creditos_list(
         if id_tasa and id_tasa not in str(c.comision_id):
             continue
 
-        estado_cred_str = c.estado.value if hasattr(c.estado, "value") else (str(c.estado) if c.estado else "-")
+        estado_cred_str = _estado_str(c.estado) or "-"
         saldo_mora = 0.0
         dias_mora = 0
         min_vencimiento_mora = None
 
-        if estado_cred_str != EstadoCredito.RECHAZADO.value:
+        if estado_cred_str != EstadoCredito.RECHAZADO.value and not (
+            estado_cred_str in ESTADOS_PRE_APROBACION_VALUES and not c.cuotas
+        ):
             for cuota in c.cuotas:
                 cuota_est_str = cuota.estado.value if hasattr(cuota.estado, "value") else (str(cuota.estado) if cuota.estado else "")
                 if cuota.estado in (EstadoCuota.NO_COMPRADA, EstadoCuota.ANULADA) or cuota_est_str in (
@@ -830,7 +1346,13 @@ def get_creditos_list(
             "Día Vto": c.dia_vencimiento,
             "ID Tasa Comision": c.comision_id,
             "Saldo en Mora": saldo_mora_val,
-            "Días de Mora": dias_mora
+            "Días de Mora": dias_mora,
+            "Comercializador": c.comercializador.nombre if c.comercializador else "-",
+            "Creado Por Usuario ID": c.creado_por_usuario_id,
+            "Creado Por": c.creado_por_usuario.nombre_completo if c.creado_por_usuario else "-",
+            "Documentos Count": len(c.documentos_legajo),
+            "Tiene Legajo Firmado": any(bool(d.es_legajo_firmado) for d in c.documentos_legajo),
+            "Ultimo Motivo": latest_motivos.get(c.id),
         })
 
     return {
@@ -843,7 +1365,12 @@ UPLOAD_DIR = os.path.join(project_root, "data", "uploads", "legajos")
 
 
 @router.delete("/api/v1/creditos/{credito_id:int}")
-def delete_credito(credito_id: int, db: Session = Depends(get_db)):
+def delete_credito(
+    credito_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_block(_resolve_user(current_user), "Los usuarios externos no pueden eliminar créditos.")
     credito = (
         db.query(Credito)
         .options(joinedload(Credito.cuotas).joinedload(Cuota.cobranzas))
@@ -980,16 +1507,56 @@ async def upload_documento(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    user = _resolve_user(current_user)
     try:
         credito = db.query(Credito).filter(Credito.id == credito_id).first()
         if not credito:
             raise HTTPException(status_code=404, detail="Crédito no encontrado")
 
-        estado_cred_str = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+        if user:
+            assert_can_access_credito(db, user, credito)
+
+        estado_cred_str = _estado_str(credito.estado)
         if estado_cred_str == EstadoCredito.RECHAZADO.value and transferencia_id is not None:
             raise HTTPException(
                 status_code=400,
                 detail="No se pueden subir comprobantes de transferencia mientras el crédito esté en estado RECHAZADO.",
+            )
+
+        if user and is_external_user(user):
+            if transferencia_id is not None:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Los usuarios externos no pueden subir comprobantes de transferencia/desembolso.",
+                )
+            role = get_user_role_enum(user)
+            if estado_cred_str not in (
+                EstadoCredito.CARGANDO.value,
+                EstadoCredito.OBSERVADO.value,
+                EstadoCredito.PENDIENTE_ANALISIS.value,
+                EstadoCredito.ANALIZADO.value,
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Los usuarios externos no pueden modificar documentos en el estado actual del crédito.",
+                )
+            if estado_cred_str == EstadoCredito.CARGANDO.value and credito.creado_por_usuario_id != user.id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="En estado CARGANDO solo el creador puede subir documentos.",
+                )
+            if (
+                estado_cred_str in (EstadoCredito.PENDIENTE_ANALISIS.value, EstadoCredito.ANALIZADO.value)
+                and role == TipoRolEnum.COMERCIALIZADOR
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="El comercializador solo puede subir documentos mientras el crédito está en CARGANDO u OBSERVADO.",
+                )
+        elif transferencia_id is not None and estado_cred_str in ESTADOS_PRE_APROBACION_VALUES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"No se pueden subir comprobantes de transferencia mientras el crédito esté en estado {estado_cred_str}.",
             )
 
         os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -1008,6 +1575,7 @@ async def upload_documento(
             doc_existente.ruta_archivo = file_path
             doc_existente.tipo_archivo = file.content_type
             doc_existente.transferencia_id = transferencia_id
+            doc_existente.es_legajo_firmado = bool(es_legajo_firmado)
             nuevo_doc = doc_existente
         else:
             nuevo_doc = DocumentoLegajo(
@@ -1015,16 +1583,17 @@ async def upload_documento(
                 nombre_archivo=clean_filename,
                 ruta_archivo=file_path,
                 tipo_archivo=file.content_type,
-                transferencia_id=transferencia_id
+                transferencia_id=transferencia_id,
+                es_legajo_firmado=bool(es_legajo_firmado),
             )
             db.add(nuevo_doc)
         
-        if es_legajo_firmado and credito.estado in (EstadoCredito.APROBADO, "APROBADO", "EstadoCredito.APROBADO"):
+        if es_legajo_firmado and estado_cred_str == EstadoCredito.ANALIZADO.value:
             registrar_cambio_estado_credito(
                 db=db,
                 credito=credito,
                 nuevo_estado=EstadoCredito.FIRMADO,
-                usuario_id=current_user.id if current_user else None,
+                usuario_id=user.id if user else None,
                 origen="LEGAJO_FIRMA",
                 motivo=f"Subida de legajo firmado: {file.filename}"
             )
@@ -1032,7 +1601,7 @@ async def upload_documento(
         db.commit()
         db.refresh(nuevo_doc)
 
-        if credito.estado in (EstadoCredito.APROBADO, EstadoCredito.FIRMADO, "APROBADO", "FIRMADO", "EstadoCredito.APROBADO", "EstadoCredito.FIRMADO"):
+        if _estado_str(credito.estado) == EstadoCredito.APROBADO.value:
             transferencias = db.query(Transferencia).filter(Transferencia.credito_id == credito_id).all()
             if transferencias:
                 todas_con_comprobante = True
@@ -1047,7 +1616,7 @@ async def upload_documento(
                         db=db,
                         credito=credito,
                         nuevo_estado=EstadoCredito.ACTIVO,
-                        usuario_id=current_user.id if current_user else None,
+                        usuario_id=user.id if user else None,
                         origen="DESEMBOLSO",
                         motivo="Comprobantes de transferencia completos (Crédito activado)"
                     )
@@ -1061,12 +1630,47 @@ async def upload_documento(
         raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
 
 @router.get("/api/v1/creditos/{credito_id:int}/documentos", response_model=List[DocumentoLegajoOut])
-def get_documentos(credito_id: int, db: Session = Depends(get_db)):
+def get_documentos(
+    credito_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user:
+        credito = db.query(Credito).filter(Credito.id == credito_id).first()
+        if not credito:
+            raise HTTPException(status_code=404, detail="Crédito no encontrado")
+        assert_can_access_credito(db, user, credito)
     docs = db.query(DocumentoLegajo).filter(DocumentoLegajo.credito_id == credito_id).all()
     return docs
 
 @router.delete("/api/v1/creditos/{credito_id:int}/documentos/{doc_id:int}")
-def delete_documento(credito_id: int, doc_id: int, db: Session = Depends(get_db)):
+def delete_documento(
+    credito_id: int,
+    doc_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user:
+        credito = db.query(Credito).filter(Credito.id == credito_id).first()
+        if not credito:
+            raise HTTPException(status_code=404, detail="Crédito no encontrado")
+        assert_can_access_credito(db, user, credito)
+        if is_external_user(user):
+            estado_cred_str = _estado_str(credito.estado)
+            if estado_cred_str == EstadoCredito.CARGANDO.value:
+                if credito.creado_por_usuario_id != user.id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="En estado CARGANDO solo el creador puede eliminar documentos.",
+                    )
+            elif estado_cred_str != EstadoCredito.OBSERVADO.value:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Los usuarios externos solo pueden eliminar documentos en estado CARGANDO u OBSERVADO.",
+                )
+
     doc = db.query(DocumentoLegajo).filter(DocumentoLegajo.id == doc_id, DocumentoLegajo.credito_id == credito_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
@@ -1129,6 +1733,12 @@ def download_merged_pdf(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    user = _resolve_user(current_user)
+    if user:
+        credito = db.query(Credito).filter(Credito.id == credito_id).first()
+        if not credito:
+            raise HTTPException(status_code=404, detail="Crédito no encontrado")
+        assert_can_access_credito(db, user, credito)
     try:
         output_pdf = _merge_uploaded_docs_for_credito(credito_id, db)
     except ValueError as e:
@@ -1149,6 +1759,12 @@ def download_documento(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    user = _resolve_user(current_user)
+    if user:
+        credito = db.query(Credito).filter(Credito.id == credito_id).first()
+        if not credito:
+            raise HTTPException(status_code=404, detail="Crédito no encontrado")
+        assert_can_access_credito(db, user, credito)
     doc = db.query(DocumentoLegajo).filter(DocumentoLegajo.id == doc_id, DocumentoLegajo.credito_id == credito_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
@@ -1164,7 +1780,12 @@ def download_documento(
     return FileResponse(str(full_path), filename=doc.nombre_archivo)
 
 @router.post("/api/v1/creditos/procesos/upload-batch")
-async def upload_batch_documentos(files: List[UploadFile] = File(...), db: Session = Depends(get_db)):
+async def upload_batch_documentos(
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_block(_resolve_user(current_user), "Los usuarios externos no pueden ejecutar carga masiva de documentos.")
     procesados = []
     errores = []
 
@@ -1243,11 +1864,17 @@ async def upload_batch_documentos(files: List[UploadFile] = File(...), db: Sessi
                     errores.append({"archivo": filename, "error": "No se pudo inferir el ID de crédito en el nombre del archivo"})
                     return
 
-            estado_cred_str = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
+            estado_cred_str = _estado_str(credito.estado)
             if transferencia is not None and estado_cred_str == EstadoCredito.RECHAZADO.value:
                 errores.append({
                     "archivo": filename,
                     "error": f"No se pueden subir comprobantes de transferencia para el crédito {credito.id} porque está en estado RECHAZADO.",
+                })
+                return
+            if transferencia is not None and estado_cred_str in ESTADOS_PRE_APROBACION_VALUES:
+                errores.append({
+                    "archivo": filename,
+                    "error": f"No se pueden subir comprobantes de transferencia para el crédito {credito.id} porque está en estado {estado_cred_str}.",
                 })
                 return
 
@@ -1278,7 +1905,7 @@ async def upload_batch_documentos(files: List[UploadFile] = File(...), db: Sessi
                 db.flush()
             
             # Check state transition to ACTIVO
-            if credito.estado in (EstadoCredito.APROBADO, EstadoCredito.FIRMADO, "APROBADO", "FIRMADO", "EstadoCredito.APROBADO", "EstadoCredito.FIRMADO"):
+            if _estado_str(credito.estado) == EstadoCredito.APROBADO.value:
                 transf_todas = db.query(Transferencia).filter(Transferencia.credito_id == credito.id).all()
                 if transf_todas:
                     todas_con_comprobante = True
@@ -1349,8 +1976,10 @@ async def importacion_masiva_creditos(
     transferencias_file: UploadFile = File(default=None),
     archivo_web_carga: UploadFile = File(default=None),
     archivos: List[UploadFile] = File(default=[]),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
+    _enforce_external_block(_resolve_user(current_user), "Los usuarios externos no pueden ejecutar importación masiva de créditos.")
     if proveedor not in ["QUOTA_CFL", "WEB_CARGA_CFL"]:
         raise HTTPException(status_code=400, detail="Proveedor no soportado actualmente.")
 

@@ -59,7 +59,12 @@ def saldos(
 
     # 1. SQL Push-down filtering
     df_crts = pd.read_sql_query(
-        text("SELECT * FROM creditos WHERE fecha_emision <= :fecha AND estado != 'RECHAZADO'"),
+        text(
+            "SELECT * FROM creditos "
+            "WHERE fecha_emision <= :fecha "
+            "AND estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO') "
+            "AND NOT (estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = creditos.id))"
+        ),
         engine,
         params=sql_params,
         index_col="id",
@@ -69,7 +74,8 @@ def saldos(
         SELECT c.* FROM cuotas c 
         JOIN creditos cr ON c.credito_id = cr.id 
         WHERE cr.fecha_emision <= :fecha
-          AND cr.estado != 'RECHAZADO'
+          AND cr.estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO')
+          AND NOT (cr.estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = cr.id))
           AND c.estado != 'ANULADA'
     """)
 
@@ -370,7 +376,8 @@ def cobranzas_recibidas(meses: int = 12, fecha: datetime | None = None):
             JOIN cuotas ct ON c.cuota_id = ct.id
             JOIN creditos cr ON ct.credito_id = cr.id
             WHERE c.fecha >= :fecha_inicio AND c.fecha <= :fecha_fin
-              AND cr.estado != 'RECHAZADO'
+              AND cr.estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO')
+              AND NOT (cr.estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = cr.id))
               AND ct.estado != 'ANULADA'
         """),
         engine,
@@ -386,7 +393,15 @@ def cobranzas_recibidas(meses: int = 12, fecha: datetime | None = None):
             df_cobr[col] = pd.to_numeric(df_cobr[col], errors="coerce").fillna(0.0)
 
     df_ctas = pd.read_sql_query(text("SELECT * FROM cuotas WHERE estado != 'ANULADA'"), engine, index_col="id")
-    df_crts = pd.read_sql_query(text("SELECT * FROM creditos WHERE estado != 'RECHAZADO'"), engine, index_col="id")
+    df_crts = pd.read_sql_query(
+        text(
+            "SELECT * FROM creditos "
+            "WHERE estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO') "
+            "AND NOT (estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = creditos.id))"
+        ),
+        engine,
+        index_col="id",
+    )
     df_cart = pd.read_sql("carteras", engine, index_col="id")
     df_socios = pd.read_sql("socios_comerciales", engine, index_col="id")
     df_op_cart = pd.read_sql_query(text("SELECT * FROM operaciones_cartera"), engine, index_col="cuota_id")
@@ -451,14 +466,15 @@ def cuotas_teoricas(meses: int = 12, fecha: datetime | None = None):
     fecha_fin_str = fecha.strftime("%Y-%m-%d")
     sql_params = {"fecha_inicio": fecha_inicio_str, "fecha_fin": fecha_fin_str}
 
-    # Query only cuotas whose expiration falls in the window (excluding RECHAZADO credits / ANULADA cuotas)
+    # Query only cuotas whose expiration falls in the window (excluding RECHAZADO / pre-approval credits and ANULADA cuotas)
     df_ctas = pd.read_sql_query(
         text("""
             SELECT c.* FROM cuotas c
             JOIN creditos cr ON c.credito_id = cr.id
             WHERE c.fecha_vencimiento >= :fecha_inicio
               AND c.fecha_vencimiento <= :fecha_fin
-              AND cr.estado != 'RECHAZADO'
+              AND cr.estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO')
+              AND NOT (cr.estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = cr.id))
               AND c.estado != 'ANULADA'
         """),
         engine,
@@ -473,7 +489,15 @@ def cuotas_teoricas(meses: int = 12, fecha: datetime | None = None):
         if col in df_ctas.columns:
             df_ctas[col] = pd.to_numeric(df_ctas[col], errors="coerce").fillna(0.0)
 
-    df_crts = pd.read_sql_query(text("SELECT * FROM creditos WHERE estado != 'RECHAZADO'"), engine, index_col="id")
+    df_crts = pd.read_sql_query(
+        text(
+            "SELECT * FROM creditos "
+            "WHERE estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO') "
+            "AND NOT (estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = creditos.id))"
+        ),
+        engine,
+        index_col="id",
+    )
     df_cart = pd.read_sql("carteras", engine, index_col="id")
     df_socios = pd.read_sql("socios_comerciales", engine, index_col="id")
     df_op_cart = pd.read_sql_query(text("SELECT * FROM operaciones_cartera"), engine, index_col="cuota_id")

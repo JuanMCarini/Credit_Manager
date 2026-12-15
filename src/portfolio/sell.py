@@ -88,7 +88,7 @@ class PortfolioSell:
         try:
             # 1. Admit states
             cuotas_admitidas = [EstadoCuota.PENDIENTE]
-            creditos_admitidos = [EstadoCredito.ACTIVO, EstadoCredito.APROBADO, EstadoCredito.FIRMADO]
+            creditos_admitidos = [EstadoCredito.ACTIVO, EstadoCredito.APROBADO]
 
             if mora:
                 actualizar_estados(db_session=self.db)

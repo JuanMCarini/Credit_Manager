@@ -15,15 +15,20 @@ from src.database import (
     HistorialEstadoCliente,
     HistorialEstadoCredito,
 )
-from src.database.models import SocioComercial
+from src.database.models import SocioComercial, ESTADOS_PRE_APROBACION_VALUES
 from src.database.models.creditos.clientes import Referido
 from src.database.models.creditos.perfil_trans import PerfilTransaccional
 from src.api.schemas.clientes import ClienteCreate, HistorialEstadoClienteOut
 from src.api.dependencies.auth import get_current_user
 from src.database.models.auth import Usuario
 from src.services.estado_audit import registrar_cambio_estado_cliente, registrar_cambio_estado_credito
+from src.services.external_scope import apply_cliente_scope, assert_can_access_socio, is_external_user
 
 router = APIRouter(prefix="/api/v1/clientes", tags=["Clientes"])
+
+
+def _resolve_user(current_user: Any) -> Optional[Usuario]:
+    return current_user if isinstance(current_user, Usuario) else None
 
 @router.post("")
 def create_cliente(
@@ -99,13 +104,17 @@ def get_clientes_list(
     estado: Optional[str] = None,
     mail: Optional[str] = None,
     telefono: Optional[str] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
+    user = _resolve_user(current_user)
     query = db.query(Cliente).options(
         joinedload(Cliente.provincia), 
         joinedload(Cliente.empleador),
         joinedload(Cliente.nacionalidad)
     )
+    if user:
+        query = apply_cliente_scope(query, db, user)
 
     if cuil:
         query = query.filter(Cliente.cuil.like(f"%{cuil}%"))
@@ -168,7 +177,15 @@ def get_clientes_list(
     return {"items": result, "total": total}
 
 @router.get("/{cuil}/validar_politicas")
-def validar_politicas_cliente(cuil: str, socio_id: Optional[int] = None, db: Session = Depends(get_db)):
+def validar_politicas_cliente(
+    cuil: str,
+    socio_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user and (socio_id is not None or is_external_user(user)):
+        assert_can_access_socio(db, user, socio_id)
     cliente = db.query(Cliente).filter(or_(Cliente.cuil == cuil, Cliente.documento == cuil)).first()
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
@@ -191,7 +208,8 @@ def get_cliente(cuil: str, db: Session = Depends(get_db), current_user: Usuario 
     try:
         # Screening contra base local RePET (sincronizada en background)
         full_name = f"{cliente.nombre} {cliente.apellido}"
-        repet_result = screen_person(db, full_name=full_name, cuil_cliente=cliente.cuil, user_id=current_user.id)
+        user = _resolve_user(current_user)
+        repet_result = screen_person(db, full_name=full_name, cuil_cliente=cliente.cuil, user_id=user.id if user else None)
         if repet_result.get("status") == "ALERT" and not cliente.repet:
             cliente.repet = True
             db.commit()
@@ -336,35 +354,136 @@ def save_cliente_perfil_transaccional(cuil: str, payload: PerfilTransaccionalCre
 from pandas import Period
 from src.logic.uif.perfil_transaccional import cuota_afectable, capital_neto_maximo
 @router.get("/{cuil}/cuota_afectable")
-def get_cuota_afectable(cuil: str, socio_id: int, db: Session = Depends(get_db)):
+def get_cuota_afectable(
+    cuil: str,
+    socio_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
     from datetime import datetime
     import numpy as np
-    
+
+    user = _resolve_user(current_user)
+    if user:
+        assert_can_access_socio(db, user, socio_id)
+
     socio = db.query(SocioComercial).filter(SocioComercial.id == socio_id).first()
     if not socio:
         raise HTTPException(status_code=404, detail="Socio comercial no encontrado")
-        
+
+    cliente = db.query(Cliente).filter(or_(Cliente.cuil == cuil, Cliente.documento == cuil)).first()
+    resolved_cuil = cliente.cuil if cliente else cuil
+
     periodo_actual = Period(datetime.now().strftime("%Y-%m"))
     try:
-        base, cupo = cuota_afectable(cuil, periodo_actual, socio)
-        
+        base, cupo = cuota_afectable(resolved_cuil, periodo_actual, socio, db=db)
+
         # Calculate capital maximo per tasa
-        df_max = capital_neto_maximo(cuil, periodo_actual, socio)
+        df_max = capital_neto_maximo(resolved_cuil, periodo_actual, socio, db=db)
         df_max = df_max.replace({np.nan: None})
         maximos = df_max.to_dict(orient="records")
-        
+
         return {"base": base, "cupo": cupo, "maximos": maximos}
     except Exception as e:
         import traceback
         print(traceback.format_exc())
         return {"base": 0.0, "cupo": 0.0, "maximos": [], "error": str(e)}
 
+
+@router.get("/{cuil}/historial-creditos")
+def get_cliente_historial_creditos(
+    cuil: str,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    from datetime import date
+    _resolve_user(current_user)
+
+    cliente = (
+        db.query(Cliente)
+        .options(
+            joinedload(Cliente.creditos).joinedload(Credito.cuotas).joinedload(Cuota.cobranzas)
+        )
+        .filter(or_(Cliente.cuil == cuil, Cliente.documento == cuil))
+        .first()
+    )
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+
+    hoy = date.today()
+    items = []
+    for cred in sorted(cliente.creditos, key=lambda x: x.id, reverse=True):
+        estado_str = cred.estado.value if hasattr(cred.estado, "value") else str(cred.estado)
+        is_rechazado = estado_str == EstadoCredito.RECHAZADO.value
+        is_pre_aprobacion = estado_str in ESTADOS_PRE_APROBACION_VALUES and not cred.cuotas
+
+        cuotas_adeudadas = 0
+        capital_adeudado = 0.0
+        monto_total = 0.0
+        saldo_mora = 0.0
+        min_vto_mora = None
+
+        if is_rechazado:
+            monto_total = 0.0
+        elif is_pre_aprobacion:
+            capital_adeudado = round(float(cred.capital or 0.0), 2)
+            monto_total = capital_adeudado
+            cuotas_adeudadas = int(cred.plazo or 0)
+        else:
+            for cuota in cred.cuotas:
+                cuota_est = cuota.estado.value if hasattr(cuota.estado, "value") else (str(cuota.estado) if cuota.estado else "")
+                if cuota_est in (
+                    EstadoCuota.ANULADA.value,
+                    EstadoCuota.NO_COMPRADA.value,
+                    "NO_COMPRADA",
+                ):
+                    continue
+                cap = float(cuota.capital or 0.0)
+                inte = float(cuota.interes or 0.0)
+                iva_v = float(cuota.iva or 0.0)
+                tot_cuota = cap + inte + iva_v
+                monto_total += tot_cuota
+
+                if cuota_est != EstadoCuota.CANCELADA.value:
+                    cuotas_adeudadas += 1
+                    cob_cap = sum(float(cob.capital or 0.0) for cob in cuota.cobranzas)
+                    cob_tot = sum(
+                        float(cob.capital or 0.0) + float(cob.interes or 0.0) + float(cob.iva or 0.0)
+                        for cob in cuota.cobranzas
+                    )
+                    capital_adeudado += max(0.0, cap - cob_cap)
+                    saldo_pend = round(tot_cuota - cob_tot, 2)
+                    if saldo_pend > 0.01 and cuota.fecha_vencimiento and cuota.fecha_vencimiento <= hoy:
+                        saldo_mora += saldo_pend
+                        if min_vto_mora is None or cuota.fecha_vencimiento < min_vto_mora:
+                            min_vto_mora = cuota.fecha_vencimiento
+
+        dias_mora = max(0, (hoy - min_vto_mora).days) if min_vto_mora else 0
+        items.append({
+            "id": cred.id,
+            "tipo_credito": cred.tipo_credito.value if hasattr(cred.tipo_credito, "value") else str(cred.tipo_credito),
+            "fecha_emision": cred.fecha_emision.strftime("%Y-%m-%d") if cred.fecha_emision else None,
+            "estado": estado_str,
+            "plazo": int(cred.plazo or 0),
+            "capital": round(float(cred.capital or 0.0), 2),
+            "cuotas_adeudadas": cuotas_adeudadas,
+            "capital_adeudado": round(capital_adeudado, 2),
+            "monto_total": round(monto_total, 2),
+            "saldo_mora": round(saldo_mora, 2),
+            "dias_mora": dias_mora,
+        })
+
+    return {"cuil": cliente.cuil, "items": items, "total": len(items)}
+
+
 @router.get("/{cuil}/cuenta_corriente")
 def get_cliente_cuenta_corriente(
     cuil: str,
     fecha_corte: str = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
+    _resolve_user(current_user)
     import traceback
     try:
         from src.config import get_company_data
@@ -373,7 +492,7 @@ def get_cliente_cuenta_corriente(
         
         cliente = db.query(Cliente).options(
             joinedload(Cliente.creditos).joinedload(Credito.cuotas).joinedload(Cuota.cobranzas)
-        ).filter(Cliente.cuil == cuil).first()
+        ).filter(or_(Cliente.cuil == cuil, Cliente.documento == cuil)).first()
         if not cliente:
             raise HTTPException(status_code=404, detail="Cliente no encontrado")
         
@@ -665,15 +784,20 @@ def update_cliente(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/{cuil}/historial-estados", response_model=List[HistorialEstadoClienteOut])
-def get_historial_cliente_estados(cuil: str, db: Session = Depends(get_db)):
-    cliente = db.query(Cliente).filter(Cliente.cuil == cuil).first()
+def get_historial_cliente_estados(
+    cuil: str,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _resolve_user(current_user)
+    cliente = db.query(Cliente).filter(or_(Cliente.cuil == cuil, Cliente.documento == cuil)).first()
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
     registros = (
         db.query(HistorialEstadoCliente)
         .options(joinedload(HistorialEstadoCliente.usuario))
-        .filter(HistorialEstadoCliente.cliente_cuil == cuil)
+        .filter(HistorialEstadoCliente.cliente_cuil == cliente.cuil)
         .order_by(HistorialEstadoCliente.fecha_cambio.desc())
         .all()
     )
@@ -703,7 +827,14 @@ def get_historial_cliente_estados(cuil: str, db: Session = Depends(get_db)):
     return result
 
 @router.delete("/{cuil}")
-def delete_cliente(cuil: str, db: Session = Depends(get_db)):
+def delete_cliente(
+    cuil: str,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user and is_external_user(user):
+        raise HTTPException(status_code=403, detail="Los usuarios externos no pueden eliminar clientes.")
     cliente = db.query(Cliente).filter(Cliente.cuil == cuil).first()
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")

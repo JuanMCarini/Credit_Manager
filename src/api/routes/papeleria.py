@@ -63,9 +63,26 @@ def calcular_gastos_credito(credito) -> float:
         
     return gastos
 
+from datetime import date
 from src.database import get_db, SocioComercial, Credito, Cliente, Cartera
+from src.database.models.auth import Usuario
 from src.database.models.creditos.papeleria import DocumentoPapeleria, DocumentoVariable
+from src.api.dependencies.auth import get_current_user
+from src.services.external_scope import assert_can_access_credito, is_external_user
 from src.config import get_company_data
+
+
+def _resolve_user(current_user) -> Usuario | None:
+    return current_user if isinstance(current_user, Usuario) else None
+
+
+def _enforce_external_template_block(current_user) -> None:
+    user = _resolve_user(current_user)
+    if user and is_external_user(user):
+        raise HTTPException(
+            status_code=403,
+            detail="Los usuarios externos no tienen permisos para gestionar plantillas de papelería o carteras.",
+        )
 
 class VariableItem(BaseModel):
     placeholder: str
@@ -256,8 +273,10 @@ def upload_document(
     socio_id: int = Form(...),
     categoria: str = Form("creditos"),
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
+    _enforce_external_template_block(current_user)
     # Validar que el socio existe si no es la empresa dueña (socio_id == 0)
     db_socio_id = socio_id if socio_id > 0 else None
 
@@ -368,7 +387,13 @@ class UpdateSocioPayload(BaseModel):
     socio_id: str | int | None
 
 @router.patch("/{doc_id}/socio")
-def update_document_socio(doc_id: int, payload: UpdateSocioPayload, db: Session = Depends(get_db)):
+def update_document_socio(
+    doc_id: int,
+    payload: UpdateSocioPayload,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_template_block(current_user)
     doc = db.query(DocumentoPapeleria).filter(DocumentoPapeleria.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
@@ -387,7 +412,12 @@ def update_document_socio(doc_id: int, payload: UpdateSocioPayload, db: Session 
     return {"status": "success", "message": "Socio actualizado correctamente"}
 
 @router.get("/download/{doc_id}")
-def download_document(doc_id: int, db: Session = Depends(get_db)):
+def download_document(
+    doc_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_template_block(current_user)
     doc = db.query(DocumentoPapeleria).filter(DocumentoPapeleria.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado.")
@@ -406,8 +436,10 @@ def download_document(doc_id: int, db: Session = Depends(get_db)):
 def replace_document_file(
     doc_id: int,
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
+    _enforce_external_template_block(current_user)
     doc = db.query(DocumentoPapeleria).filter(DocumentoPapeleria.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado.")
@@ -449,7 +481,12 @@ def replace_document_file(
     return {"status": "success", "message": "Archivo reemplazado correctamente"}
 
 @router.delete("/{doc_id}")
-def delete_document(doc_id: int, db: Session = Depends(get_db)):
+def delete_document(
+    doc_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_template_block(current_user)
     doc = db.query(DocumentoPapeleria).filter(DocumentoPapeleria.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado.")
@@ -479,7 +516,13 @@ def get_document_variables(doc_id: int, db: Session = Depends(get_db)):
     return [{"id": v.id, "placeholder": v.placeholder, "system_field": v.system_field} for v in doc.variables]
 
 @router.post("/{doc_id}/variables")
-def save_document_variables(doc_id: int, request: VariablesRequest, db: Session = Depends(get_db)):
+def save_document_variables(
+    doc_id: int,
+    request: VariablesRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_template_block(current_user)
     doc = db.query(DocumentoPapeleria).filter(DocumentoPapeleria.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado.")
@@ -500,7 +543,12 @@ def save_document_variables(doc_id: int, request: VariablesRequest, db: Session 
     return {"status": "success", "message": "Variables guardadas correctamente"}
 
 @router.post("/reorder")
-def reorder_documents(request: ReorderRequest, db: Session = Depends(get_db)):
+def reorder_documents(
+    request: ReorderRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_template_block(current_user)
     for item in request.documentos:
         doc = db.query(DocumentoPapeleria).filter(DocumentoPapeleria.id == item.id).first()
         if doc:
@@ -511,7 +559,13 @@ def reorder_documents(request: ReorderRequest, db: Session = Depends(get_db)):
 
 MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
 
-def resolve_system_field(credito: Credito, field: str):
+def resolve_system_field(
+    credito: Credito,
+    field: str,
+    cuotas_override: list | None = None,
+    db: Session | None = None,
+):
+    cuotas = cuotas_override if cuotas_override is not None else (list(credito.cuotas) if getattr(credito, "cuotas", None) else [])
     if field == "cliente.nombre":
         return f"{credito.cliente.nombre} {credito.cliente.apellido}"
     elif field == "cliente.id":
@@ -577,13 +631,13 @@ def resolve_system_field(credito: Credito, field: str):
             return monto_a_letras(sellado)
         return monto_a_letras(0)
     elif field == "credito.interes":
-        return format_currency(sum(float(c.interes or 0) for c in credito.cuotas)) if credito.cuotas else "$ 0,00"
+        return format_currency(sum(float(c.interes or 0) for c in cuotas)) if cuotas else "$ 0,00"
     elif field == "credito.interes_letras":
-        return monto_a_letras(sum(float(c.interes or 0) for c in credito.cuotas)) if credito.cuotas else monto_a_letras(0)
+        return monto_a_letras(sum(float(c.interes or 0) for c in cuotas)) if cuotas else monto_a_letras(0)
     elif field == "credito.iva":
-        return format_currency(sum(float(c.iva or 0) for c in credito.cuotas)) if credito.cuotas else "$ 0,00"
+        return format_currency(sum(float(c.iva or 0) for c in cuotas)) if cuotas else "$ 0,00"
     elif field == "credito.iva_letras":
-        return monto_a_letras(sum(float(c.iva or 0) for c in credito.cuotas)) if credito.cuotas else monto_a_letras(0)
+        return monto_a_letras(sum(float(c.iva or 0) for c in cuotas)) if cuotas else monto_a_letras(0)
     elif field == "credito.fecha_alta":
         return credito.fecha_emision.strftime("%d/%m/%Y") if credito.fecha_emision else ""
     elif field == "credito.fecha_emision_dia":
@@ -595,7 +649,7 @@ def resolve_system_field(credito: Credito, field: str):
     elif field == "credito.fecha_emision_anio":
         return str(credito.fecha_emision.year) if credito.fecha_emision else ""
     elif field == "credito.cuotas":
-        return str(len(credito.cuotas))
+        return str(len(cuotas))
     elif field == "credito.id":
         return str(credito.id) if credito.id else ""
     elif field == "credito.id_externo":
@@ -700,16 +754,16 @@ def resolve_system_field(credito: Credito, field: str):
     elif field == "credito.plazo":
         return str(credito.plazo)
     elif field == "credito.valor_cuota":
-        if credito.cuotas:
-            return format_currency(float(credito.cuotas[0].capital or 0) + float(credito.cuotas[0].interes or 0) + float(credito.cuotas[0].iva or 0))
+        if cuotas:
+            return format_currency(float(cuotas[0].capital or 0) + float(cuotas[0].interes or 0) + float(cuotas[0].iva or 0))
         return "$ 0,00"
     elif field == "credito.monto_total":
-        if credito.cuotas:
-            return format_currency(sum(float(c.capital or 0) + float(c.interes or 0) + float(c.iva or 0) for c in credito.cuotas))
+        if cuotas:
+            return format_currency(sum(float(c.capital or 0) + float(c.interes or 0) + float(c.iva or 0) for c in cuotas))
         return "$ 0,00"
     elif field == "credito.monto_total_letras":
-        if credito.cuotas:
-            return monto_a_letras(sum(float(c.capital or 0) + float(c.interes or 0) + float(c.iva or 0) for c in credito.cuotas))
+        if cuotas:
+            return monto_a_letras(sum(float(c.capital or 0) + float(c.interes or 0) + float(c.iva or 0) for c in cuotas))
         return monto_a_letras(0)
     elif field == "credito.tna_c_iva":
         return str(credito.tna_c_iva)
@@ -732,11 +786,11 @@ def resolve_system_field(credito: Credito, field: str):
             return f"{(tem_s_iva * 100):.2f} %"
         return "N/A"
     elif field == "credito.cft":
-        if credito.capital and credito.cuotas:
+        if credito.capital and cuotas:
             gastos = calcular_gastos_credito(credito)
             cf_0 = - (float(credito.capital) - gastos)
             flujos = [cf_0]
-            for c in credito.cuotas:
+            for c in cuotas:
                 flujos.append(float(c.capital or 0) + float(c.interes or 0) + float(c.iva or 0))
             tir = npf.irr(flujos)
             if not isinstance(tir, float) or tir is None:
@@ -747,13 +801,15 @@ def resolve_system_field(credito: Credito, field: str):
     elif field == "credito.fecha_emision":
         return credito.fecha_emision.strftime("%d/%m/%Y") if credito.fecha_emision else ""
     elif field == "credito.primer_vto":
-        if credito.cuotas and len(credito.cuotas) > 0:
-            return credito.cuotas[0].fecha_vencimiento.strftime("%d/%m/%Y") if credito.cuotas[0].fecha_vencimiento else ""
+        if cuotas and len(cuotas) > 0:
+            return cuotas[0].fecha_vencimiento.strftime("%d/%m/%Y") if cuotas[0].fecha_vencimiento else ""
         return ""
     elif field == "empresa.razon_social":
-        return get_company_data(db).razon_social
+        from sqlalchemy.orm import object_session
+        return get_company_data(db or object_session(credito)).razon_social
     elif field == "empresa.cuit":
-        return get_company_data(db).cuit
+        from sqlalchemy.orm import object_session
+        return get_company_data(db or object_session(credito)).cuit
     elif field == "socio.razon_social":
         return credito.socio_originador.razon_social if credito.socio_originador else ""
     elif field == "credito.tabla_transferencias":
@@ -947,10 +1003,17 @@ def resolve_system_field_cartera(cartera: Cartera, field: str, db: Session = Non
     return ""
 
 @router.post("/generar_por_credito/{credito_id}")
-def generar_papeleria_credito(credito_id: int, db: Session = Depends(get_db)):
+def generar_papeleria_credito(
+    credito_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
     credito = db.query(Credito).filter(Credito.id == credito_id).first()
     if not credito:
         raise HTTPException(status_code=404, detail="Crédito no encontrado.")
+    if user:
+        assert_can_access_credito(db, user, credito)
     
     final_pdf_path = _generar_pdf_for_credito(credito, db)
 
@@ -1016,6 +1079,30 @@ def _generar_pdf_for_credito(credito: Credito, db: Session) -> str:
     except ImportError:
         pass
 
+    cuotas_temporales = None
+    if not credito.cuotas:
+        cutoff_day = (
+            credito.socio_originador.dia_corte
+            if getattr(credito, "socio_originador", None) and credito.socio_originador.dia_corte
+            else 28
+        )
+        resolved_gracia = (
+            int(credito.comision.gracia)
+            if getattr(credito, "comision", None) and getattr(credito.comision, "gracia", None) is not None
+            else 2
+        )
+        from src.logic.creditos.amortization import AmortizationEngine
+        cuotas_temporales = AmortizationEngine.generate_french_schedule(
+            credito_id=credito.id or 0,
+            capital=float(credito.capital),
+            tna_c_iva=float(credito.tna_c_iva),
+            plazo=int(credito.plazo),
+            fecha_emision=credito.fecha_emision or date.today(),
+            dia_vencimiento=credito.dia_vencimiento or 28,
+            gracia=resolved_gracia,
+            dia_corte=cutoff_day,
+        )
+
     try:
         try:
             if has_pythoncom:
@@ -1023,7 +1110,12 @@ def _generar_pdf_for_credito(credito: Credito, db: Session) -> str:
             for doc in docs:
                 data = {}
                 for var in doc.variables:
-                    data[var.placeholder] = resolve_system_field(credito, var.system_field)
+                    data[var.placeholder] = resolve_system_field(
+                        credito,
+                        var.system_field,
+                        cuotas_override=cuotas_temporales,
+                        db=db,
+                    )
 
                 fd, temp_pdf = tempfile.mkstemp(suffix=".pdf")
                 os.close(fd)
@@ -1051,7 +1143,13 @@ def _generar_pdf_for_credito(credito: Credito, db: Session) -> str:
     return final_pdf_path
 
 @router.post("/generar_por_cartera/{cartera_id}")
-def generar_papeleria_cartera(cartera_id: int, formato: str = 'pdf', db: Session = Depends(get_db)):
+def generar_papeleria_cartera(
+    cartera_id: int,
+    formato: str = 'pdf',
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    _enforce_external_template_block(current_user)
     cartera = db.query(Cartera).filter(Cartera.id == cartera_id).first()
     if not cartera:
         raise HTTPException(status_code=404, detail="Cartera no encontrada.")

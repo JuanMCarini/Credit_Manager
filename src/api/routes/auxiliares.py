@@ -3,7 +3,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import cast, String, asc, desc
+from sqlalchemy import cast, String, asc, desc, or_
 
 from src.database import get_db, Provincia, Empleador, SocioComercial, TasaYComision, Relacion, Comercializador, Comision, PoliticaCrediticia
 from src.database.models.creditos.clientes import Nacionalidad
@@ -11,8 +11,57 @@ from src.database.models.creditos.uif import FactoRiesgo, MultiplicadoresRiesgo
 from src.database.models.creditos.perfil_trans import ReglasPerfilTransaccional
 from src.database.models.creditos.penalty import Penalty
 from src.api.schemas.auxiliares import TabulatorRequest
+from src.api.dependencies.auth import get_current_user
+from src.database.models.auth import Usuario
+from src.services.external_scope import (
+    get_allowed_socio_ids,
+    get_visible_creator_scope,
+    is_external_user,
+)
 
 router = APIRouter(prefix="/api/v1/auxiliares", tags=["Auxiliares"])
+
+EXTERNAL_BLOCKED_AUX_TABLES = {
+    "relaciones",
+    "comisiones_deuda",
+    "penalties",
+    "factores_riesgo",
+    "multiplicadores_riesgo",
+}
+
+
+def _resolve_user(current_user: Any) -> Usuario | None:
+    return current_user if isinstance(current_user, Usuario) else None
+
+
+def _apply_external_aux_scope(tabla: str, query, db: Session, user: Usuario | None):
+    if not user or not is_external_user(user):
+        return query
+    if tabla in EXTERNAL_BLOCKED_AUX_TABLES:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Los usuarios externos no tienen acceso a la tabla '{tabla}'.",
+        )
+    allowed_socio_ids = get_allowed_socio_ids(db, user)
+    if tabla == "socios":
+        return query.filter(SocioComercial.id.in_(allowed_socio_ids))
+    if tabla == "tasas_y_comisiones":
+        return query.filter(TasaYComision.socio_originador_id.in_(allowed_socio_ids))
+    if tabla == "empleadores":
+        return query.filter(Empleador.socio_comercial_id.in_(allowed_socio_ids))
+    if tabla == "reglas_perfiles_transaccionales":
+        return query.filter(ReglasPerfilTransaccional.id_socio_comercial.in_(allowed_socio_ids))
+    if tabla == "politicas_crediticias":
+        return query.filter(
+            or_(
+                PoliticaCrediticia.socio_originador_id.in_(allowed_socio_ids),
+                PoliticaCrediticia.socio_originador_id.is_(None),
+            )
+        )
+    if tabla == "comercializadores":
+        _, visible_comerc_ids = get_visible_creator_scope(db, user)
+        return query.filter(Comercializador.id.in_(visible_comerc_ids))
+    return query
 
 AUX_TABLES = {
     "provincias": Provincia,
@@ -60,11 +109,16 @@ def _filter_allowed_columns(model, payload: dict) -> dict:
     return filtered
 
 @router.post("/{tabla}/data")
-def get_aux_table_data(tabla: str, request: TabulatorRequest, db: Session = Depends(get_db)):
+def get_aux_table_data(
+    tabla: str,
+    request: TabulatorRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
     if tabla not in AUX_TABLES:
         raise HTTPException(status_code=404, detail="Tabla auxiliar no encontrada.")
     model = AUX_TABLES[tabla]
-    query = db.query(model)
+    query = _apply_external_aux_scope(tabla, db.query(model), db, _resolve_user(current_user))
 
     if request.filter:
         for f in request.filter:
@@ -120,9 +174,17 @@ def get_aux_table_data(tabla: str, request: TabulatorRequest, db: Session = Depe
 
 
 @router.get("/socios_originadores")
-def get_socios_originadores(db: Session = Depends(get_db)):
+def get_socios_originadores(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
     from src.database.models import SocioComercial, Credito
-    originadores = db.query(SocioComercial).join(Credito, Credito.socio_originador_id == SocioComercial.id).distinct().all()
+    user = _resolve_user(current_user)
+    query = db.query(SocioComercial).join(Credito, Credito.socio_originador_id == SocioComercial.id).distinct()
+    if user and is_external_user(user):
+        allowed_socio_ids = get_allowed_socio_ids(db, user)
+        query = query.filter(SocioComercial.id.in_(allowed_socio_ids))
+    originadores = query.all()
     return [
         {c.name: getattr(r, c.name) for c in SocioComercial.__table__.columns}
         for r in originadores
@@ -136,7 +198,15 @@ class AnticipoPayload(BaseModel):
     fecha: date
 
 @router.post("/socios/{socio_id}/anticipos")
-def add_socio_anticipo(socio_id: int, payload: AnticipoPayload, db: Session = Depends(get_db)):
+def add_socio_anticipo(
+    socio_id: int,
+    payload: AnticipoPayload,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user and is_external_user(user):
+        raise HTTPException(status_code=403, detail="Los usuarios externos no pueden registrar anticipos.")
     from src.database.models.socios import AnticiposSinAplicar, SocioComercial
     socio = db.query(SocioComercial).filter(SocioComercial.id == socio_id).first()
     if not socio:
@@ -153,11 +223,16 @@ def add_socio_anticipo(socio_id: int, payload: AnticipoPayload, db: Session = De
     return {"status": "success", "message": "Anticipo registrado exitosamente."}
 
 @router.get("/{tabla}")
-def get_aux_table(tabla: str, db: Session = Depends(get_db)):
+def get_aux_table(
+    tabla: str,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
     if tabla not in AUX_TABLES:
         raise HTTPException(status_code=404, detail="Tabla auxiliar no encontrada.")
     model = AUX_TABLES[tabla]
-    records = db.query(model).all()
+    query = _apply_external_aux_scope(tabla, db.query(model), db, _resolve_user(current_user))
+    records = query.all()
     data = []
     for r in records:
         row_dict = {c.name: getattr(r, c.name) for c in model.__table__.columns}
@@ -170,7 +245,15 @@ def get_aux_table(tabla: str, db: Session = Depends(get_db)):
     return data
 
 @router.post("/{tabla}")
-def create_aux_record(tabla: str, payload: dict, db: Session = Depends(get_db)):
+def create_aux_record(
+    tabla: str,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user and is_external_user(user):
+        raise HTTPException(status_code=403, detail="Los usuarios externos no pueden crear registros en tablas auxiliares.")
     if tabla not in AUX_TABLES:
         raise HTTPException(status_code=404, detail="Tabla auxiliar no encontrada.")
     
@@ -199,7 +282,16 @@ def create_aux_record(tabla: str, payload: dict, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.put("/{tabla}/{record_id}")
-def update_aux_record(tabla: str, record_id: int, payload: dict, db: Session = Depends(get_db)):
+def update_aux_record(
+    tabla: str,
+    record_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user and is_external_user(user):
+        raise HTTPException(status_code=403, detail="Los usuarios externos no pueden editar registros en tablas auxiliares.")
     if tabla not in AUX_TABLES:
         raise HTTPException(status_code=404, detail="Tabla auxiliar no encontrada.")
     
@@ -259,7 +351,15 @@ def update_aux_record(tabla: str, record_id: int, payload: dict, db: Session = D
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.delete("/{tabla}/{record_id}")
-def delete_aux_record(tabla: str, record_id: int, db: Session = Depends(get_db)):
+def delete_aux_record(
+    tabla: str,
+    record_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    if user and is_external_user(user):
+        raise HTTPException(status_code=403, detail="Los usuarios externos no pueden eliminar registros en tablas auxiliares.")
     if tabla not in AUX_TABLES:
         raise HTTPException(status_code=404, detail="Tabla auxiliar no encontrada.")
     

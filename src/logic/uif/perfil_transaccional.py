@@ -2,28 +2,41 @@ from pandas import DataFrame, Period, read_sql, to_numeric
 from decimal import Decimal
 from typing import Union
 from datetime import date
+from sqlalchemy.orm import Session, joinedload
 
 from src.database import SessionLocal
-from src.database.models import SocioComercial, TasaYComision, EstadoComisionEnum
+from src.database.models import SocioComercial, TasaYComision, EstadoComisionEnum, Credito, ESTADOS_PRE_APROBACION
 from src.database.models.creditos.perfil_trans import PerfilTransaccional, ReglasPerfilTransaccional, TipoSueldo
 
 
-def cuota_afectable(cuil: str, periodo: Union[Period, date], socio: Union[SocioComercial, int]) -> float:
+def _estimate_pre_approval_cuota(credito: Credito) -> float:
+    capital = float(credito.capital or 0.0)
+    plazo = int(credito.plazo or 0)
+    if capital <= 0 or plazo <= 0:
+        return 0.0
+    tna = float(credito.tna_c_iva or 0.0)
+    tem = tna * 30.0 / 365.0
+    if tem <= 0:
+        return capital / plazo
+    return capital * (tem / (1.0 - (1.0 + tem) ** (-plazo)))
+
+
+def cuota_afectable(
+    cuil: str,
+    periodo: Union[Period, date],
+    socio: Union[SocioComercial, int],
+    db: Session | None = None,
+) -> tuple[float, float]:
     """
-    Calcula la cuota afectable máxima para un cliente y socio comercial dados, en un período específico.
-
-    Toma en cuenta el ingreso (bruto o neto) del perfil transaccional del cliente, resta los conceptos indicados en las reglas del socio comercial (asignaciones, horas extras, etc.) y aplica el cupo correspondiente.
-
-    Args:
-        cuil (str): CUIL del cliente.
-        periodo (Union[Period, date]): Período a evaluar (mes/año).
-        socio (Union[SocioComercial, int]): Objeto del socio comercial con sus reglas asociadas, o su ID numérico.
-
-    Returns:
-        float: El valor máximo de la cuota afectable permitida, o 0.0 si no se encuentra información.
+    Calcula la cuota afectable máxima disponible para un cliente y socio comercial dados,
+    en un período específico, descontando la cuota estimada de solicitudes en trámite externo
+    (CARGANDO, PENDIENTE_ANALISIS, OBSERVADO, ANALIZADO, FIRMADO sin cuotas) para evitar
+    exceso de cupo por solicitudes simultáneas.
     """
 
-    db = SessionLocal()
+    own_session = db is None
+    if own_session:
+        db = SessionLocal()
 
     socio_id = socio.id if hasattr(socio, 'id') else socio
     
@@ -60,17 +73,42 @@ def cuota_afectable(cuil: str, periodo: Union[Period, date], socio: Union[SocioC
             cupo = base * regla.cupo
             cupo -= perfil.descuentos_voluntarios
 
-        return float(base), float(cupo)
+        cupo_val = float(cupo)
+        pre_approval_credits = (
+            db.query(Credito)
+            .options(joinedload(Credito.cuotas))
+            .filter(
+                Credito.cliente_cuil == cuil,
+                Credito.estado.in_(ESTADOS_PRE_APROBACION),
+            )
+            .all()
+        )
+        cuota_comprometida = sum(
+            _estimate_pre_approval_cuota(cred)
+            for cred in pre_approval_credits
+            if not cred.cuotas
+        )
+        cupo_disponible = max(0.0, cupo_val - cuota_comprometida)
+
+        return float(base), float(cupo_disponible)
     
     finally:
-        # Se asegura de cerrar la conexión incluso si ocurre un error
-        db.close()
+        # Se asegura de cerrar la conexión solo si la función la creó
+        if own_session:
+            db.close()
 
 
-def capital_neto_maximo(cuil: str, periodo: Union[Period, date], socio: Union[SocioComercial, int]) -> float:
-    _, cupo = cuota_afectable(cuil, periodo, socio)
+def capital_neto_maximo(
+    cuil: str,
+    periodo: Union[Period, date],
+    socio: Union[SocioComercial, int],
+    db: Session | None = None,
+):
+    _, cupo = cuota_afectable(cuil, periodo, socio, db=db)
 
-    db = SessionLocal()
+    own_session = db is None
+    if own_session:
+        db = SessionLocal()
     socio_id = socio.id if hasattr(socio, 'id') else socio
     try:
         tasas = db.query(
@@ -112,6 +150,7 @@ def capital_neto_maximo(cuil: str, periodo: Union[Period, date], socio: Union[So
             df = df[df["cap_neto_max"] >= float(regla.cap_min)]
 
     finally:
-        db.close()
+        if own_session:
+            db.close()
 
     return df[["id", "plazo", "gracia", "tna_c_iva", "cap_neto_max"]]

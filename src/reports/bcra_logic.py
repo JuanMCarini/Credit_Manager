@@ -167,13 +167,23 @@ def _get_bcra_aggregated_data(
     min_tna_val = None
     credito_ids = [int(c) for c in df["ID Credito"].dropna().unique().tolist()]
     if len(credito_ids) > 0:
-        min_tna_query = text("SELECT MIN(tna_c_iva) FROM creditos WHERE id IN :ids AND tna_c_iva > 0 AND estado != 'RECHAZADO'").bindparams(
+        min_tna_query = text(
+            "SELECT MIN(tna_c_iva) FROM creditos WHERE id IN :ids AND tna_c_iva > 0 "
+            "AND estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO') "
+            "AND NOT (estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = creditos.id))"
+        ).bindparams(
             bindparam("ids", list(credito_ids), expanding=True)
         )
         with engine.connect() as conn:
             min_tna_val = conn.execute(min_tna_query).scalar()
             if min_tna_val is None:
-                min_tna_val = conn.execute(text("SELECT MIN(tna_c_iva) FROM creditos WHERE tna_c_iva > 0 AND estado != 'RECHAZADO'")).scalar()
+                min_tna_val = conn.execute(
+                    text(
+                        "SELECT MIN(tna_c_iva) FROM creditos WHERE tna_c_iva > 0 "
+                        "AND estado NOT IN ('RECHAZADO', 'CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO') "
+                        "AND NOT (estado = 'FIRMADO' AND NOT EXISTS (SELECT 1 FROM cuotas q WHERE q.credito_id = creditos.id))"
+                    )
+                ).scalar()
                 
     return agg_df, min_tna_val
 

@@ -1,9 +1,10 @@
 from datetime import date
 from typing import Optional, Union
 import pandas as pd
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 from src.database.connection import SessionLocal
-from src.database.models import Cuota, EstadoCuota, Credito, EstadoCredito
+from src.database.models import Cuota, EstadoCuota, Credito, EstadoCredito, ESTADOS_TRAMITE_EXTERNO
 from src.utils.dates import normalize_date
 
 
@@ -48,6 +49,8 @@ def actualizar_estados(
             .filter(Cuota.estado.in_(estados_mutuables))
             .filter(Cuota.estado != EstadoCuota.ANULADA)
             .filter(Credito.estado != EstadoCredito.RECHAZADO)
+            .filter(~Credito.estado.in_(ESTADOS_TRAMITE_EXTERNO))
+            .filter(~and_(Credito.estado == EstadoCredito.FIRMADO, ~Credito.cuotas.any()))
             .filter(Cuota.fecha_vencimiento < fecha)
         )
 
@@ -66,6 +69,8 @@ def actualizar_estados(
                 Cuota.credito_id.in_(affected_credits),
                 Cuota.estado != EstadoCuota.ANULADA,
                 Credito.estado != EstadoCredito.RECHAZADO,
+                ~Credito.estado.in_(ESTADOS_TRAMITE_EXTERNO),
+                ~and_(Credito.estado == EstadoCredito.FIRMADO, ~Credito.cuotas.any()),
             )
             .all()
         )
@@ -77,6 +82,8 @@ def actualizar_estados(
             .filter(
                 Credito.id.in_(affected_credits),
                 Credito.estado != EstadoCredito.RECHAZADO,
+                ~Credito.estado.in_(ESTADOS_TRAMITE_EXTERNO),
+                ~and_(Credito.estado == EstadoCredito.FIRMADO, ~Credito.cuotas.any()),
             )
             .all()
         )

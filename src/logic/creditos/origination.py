@@ -70,6 +70,51 @@ class LoanOriginator:
                 return self.partner.dia_corte
         return 28
 
+    def _resolve_gracia(self, comision_id: int | None, gracia: int | None = None) -> int:
+        resolved_gracia = gracia
+        if resolved_gracia is None and comision_id is not None:
+            tasa_obj = self.db.get(TasaYComision, comision_id)
+            if tasa_obj is not None and getattr(tasa_obj, "gracia", None) is not None:
+                resolved_gracia = int(tasa_obj.gracia)
+        if resolved_gracia is None:
+            resolved_gracia = 2
+        return resolved_gracia
+
+    def generate_schedule_for_existing_credit(self, credito: Credito, commit: bool = False) -> list:
+        """
+        Generates and persists installments for an already-created pre-approval credit
+        (for example when an external credit transitions to APROBADO).
+        """
+        if getattr(credito, "cuotas", None):
+            return list(credito.cuotas)
+
+        cutoff_day = self._get_partner_cutoff_day(credito.socio_originador_id)
+        resolved_gracia = self._resolve_gracia(credito.comision_id)
+        issuance_date = credito.fecha_emision or date.today()
+        due_day = credito.dia_vencimiento or 28
+        credit_type = credito.tipo_credito
+        credit_type_val = credit_type.value if hasattr(credit_type, "value") else str(credit_type)
+
+        if credit_type_val != TipoCredito.FRANCES.value:
+            raise ValueError(f"The credit type {credit_type_val} is not configured yet.")
+
+        installments = AmortizationEngine.generate_french_schedule(
+            credito_id=credito.id,
+            capital=float(credito.capital),
+            tna_c_iva=float(credito.tna_c_iva),
+            plazo=int(credito.plazo),
+            fecha_emision=issuance_date,
+            dia_vencimiento=due_day,
+            gracia=resolved_gracia,
+            dia_corte=cutoff_day,
+        )
+        self.db.add_all(installments)
+        if commit:
+            self.db.commit()
+        else:
+            self.db.flush()
+        return installments
+
     def _generate_credit_and_schedule(
         self,
         capital: float,
@@ -85,6 +130,9 @@ class LoanOriginator:
         id_externo: str | None = None,
         strict_policy: bool = True,
         gracia: int | None = None,
+        initial_estado: EstadoCredito = EstadoCredito.APROBADO,
+        generate_schedule: bool = True,
+        creado_por_usuario_id: int | None = None,
     ) -> list:
         """
         =============================================================================
@@ -98,11 +146,12 @@ class LoanOriginator:
             socio_originador_id=partner_id,
             comercializador_id=comercializador_id,
             comision_id=comision_id,
+            creado_por_usuario_id=creado_por_usuario_id,
             capital=capital,
             tna_c_iva=tna_c_iva,
             plazo=term,
             fecha_emision=issuance_date,
-            estado=EstadoCredito.APROBADO,
+            estado=initial_estado,
             dia_vencimiento=due_day,
             tipo_credito=type,
             id_externo=id_externo,
@@ -111,31 +160,26 @@ class LoanOriginator:
         self.db.add(self.credit)
         self.db.flush()  # Generate Credit ID for installments
 
-        resolved_gracia = gracia
-        if resolved_gracia is None and comision_id is not None:
-            tasa_obj = self.db.get(TasaYComision, comision_id)
-            if tasa_obj is not None and getattr(tasa_obj, "gracia", None) is not None:
-                resolved_gracia = int(tasa_obj.gracia)
-        if resolved_gracia is None:
-            resolved_gracia = 2
+        if generate_schedule:
+            resolved_gracia = self._resolve_gracia(comision_id, gracia=gracia)
 
-        if type == TipoCredito.FRANCES:
-            installments = AmortizationEngine.generate_french_schedule(
-                credito_id=self.credit.id,
-                capital=capital,
-                tna_c_iva=tna_c_iva,
-                plazo=term,
-                fecha_emision=issuance_date,
-                dia_vencimiento=due_day,
-                gracia=resolved_gracia,
-                dia_corte=cutoff_day,
-            )
-        else:
-            raise ValueError(
-                f"The credit type {type.value} is not configured yet."
-            )
+            if type == TipoCredito.FRANCES:
+                installments = AmortizationEngine.generate_french_schedule(
+                    credito_id=self.credit.id,
+                    capital=capital,
+                    tna_c_iva=tna_c_iva,
+                    plazo=term,
+                    fecha_emision=issuance_date,
+                    dia_vencimiento=due_day,
+                    gracia=resolved_gracia,
+                    dia_corte=cutoff_day,
+                )
+            else:
+                raise ValueError(
+                    f"The credit type {type.value} is not configured yet."
+                )
 
-        self.db.add_all(installments)
+            self.db.add_all(installments)
 
         observaciones = []
         if strict_policy:
@@ -185,6 +229,9 @@ class LoanOriginator:
         commit: bool = True,
         strict_policy: bool = True,
         gracia: int | None = None,
+        initial_estado: EstadoCredito = EstadoCredito.APROBADO,
+        generate_schedule: bool = True,
+        creado_por_usuario_id: int | None = None,
     ) -> tuple[Credito, list] | Credito:
         """
         =============================================================================
@@ -199,7 +246,22 @@ class LoanOriginator:
             self._validate_client(client_cuil)
             cutoff_day = self._get_partner_cutoff_day(partner_id)
             observaciones = self._generate_credit_and_schedule(
-                capital, tna_c_iva, term, partner_id, issuance_date, due_day, cutoff_day, type, comercializador_id, comision_id, id_externo, strict_policy, gracia=gracia
+                capital,
+                tna_c_iva,
+                term,
+                partner_id,
+                issuance_date,
+                due_day,
+                cutoff_day,
+                type,
+                comercializador_id,
+                comision_id,
+                id_externo,
+                strict_policy,
+                gracia=gracia,
+                initial_estado=initial_estado,
+                generate_schedule=generate_schedule,
+                creado_por_usuario_id=creado_por_usuario_id,
             )
 
 
