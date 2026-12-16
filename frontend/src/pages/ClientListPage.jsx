@@ -234,7 +234,7 @@ const ClientListPage = () => {
                     <td>{c.Mail}</td>
                     <td>{c["Teléfono"]}</td>
                     <td>
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap', alignItems: 'center' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, max-content)', gap: '6px', justifyContent: 'center', alignItems: 'center' }}>
                         {!isExternal && (
                           <button className="btn-secondary" onClick={() => navigate(`/dashboard-clientes?cuil=${c.CUIL}`)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Dashboard de Cliente">
                             📊
