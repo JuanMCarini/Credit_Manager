@@ -726,3 +726,96 @@ def test_auxiliares_clientes_history_and_privacy_isolation(env_setup):
     assert client.post(f"/api/v1/creditos/{cred_b_id}/penalty", headers=h_com_b).status_code == 403
     assert client.post("/api/v1/creditos/procesos/upload-batch", files={"files": ("1_doc.pdf", b"x", "application/pdf")}, headers=h_com_b).status_code == 403
     assert client.post("/api/v1/creditos/importacion-masiva", headers=h_com_b).status_code == 403
+
+
+def test_external_tasas_include_minimal_gasto_socio_metadata_while_scoping_socios(env_setup):
+    db = env_setup["db"]
+    client = env_setup["client"]
+    amuf = env_setup["amuf"]
+    otro_socio = env_setup["otro_socio"]
+    tasa_amuf = env_setup["tasa_amuf"]
+    h_com_a = _auth_headers(env_setup["comerc_a"])
+
+    otro_socio.cbu = "0110599520000009999999"
+    tasa_amuf.gasto_1_porcentaje = 0.05
+    tasa_amuf.gasto_1_socio_id = otro_socio.id
+    tasa_amuf.gasto_2_porcentaje = 0.0
+    tasa_amuf.gasto_2_socio_id = None
+    db.commit()
+
+    # /socios debe seguir estrictamente acotado a los socios asignados al usuario externo
+    res_socios = client.get("/api/v1/auxiliares/socios", headers=h_com_a)
+    assert res_socios.status_code == 200
+    assert [s["id"] for s in res_socios.json()] == [amuf.id]
+
+    expected_gasto_1_socio = {
+        "id": otro_socio.id,
+        "razon_social": otro_socio.razon_social,
+        "cuit": otro_socio.cuit,
+        "cbu": "0110599520000009999999",
+    }
+
+    res_tasas = client.get("/api/v1/auxiliares/tasas_y_comisiones", headers=h_com_a)
+    assert res_tasas.status_code == 200
+    tasas_list = res_tasas.json()
+    assert [t["id"] for t in tasas_list] == [tasa_amuf.id]
+    assert tasas_list[0]["gasto_1_socio"] == expected_gasto_1_socio
+    assert tasas_list[0]["gasto_2_socio"] is None
+    assert set(tasas_list[0]["gasto_1_socio"].keys()) == {"id", "razon_social", "cuit", "cbu"}
+
+    res_tasas_data = client.post(
+        "/api/v1/auxiliares/tasas_y_comisiones/data",
+        json={"page": 1, "size": 50},
+        headers=h_com_a,
+    )
+    assert res_tasas_data.status_code == 200
+    data_rows = res_tasas_data.json()["data"]
+    assert [t["id"] for t in data_rows] == [tasa_amuf.id]
+    assert data_rows[0]["gasto_1_socio"] == expected_gasto_1_socio
+    assert data_rows[0]["gasto_2_socio"] is None
+
+
+def test_tasas_fee_sanitization_and_negative_rate_validation(env_setup):
+    from src.database.models.socios import ensure_tasas_comisiones_schema
+
+    db = env_setup["db"]
+    client = env_setup["client"]
+    amuf = env_setup["amuf"]
+    otro_socio = env_setup["otro_socio"]
+    tasa_amuf = env_setup["tasa_amuf"]
+    h_admin = _auth_headers(env_setup["admin"])
+    h_com_a = _auth_headers(env_setup["comerc_a"])
+
+    # 1. _serialize_gasto_socio normaliza 'None' a cadena vacía
+    otro_socio.cuit = "None"
+    tasa_amuf.gasto_1_porcentaje = 0.14
+    tasa_amuf.gasto_1_socio_id = otro_socio.id
+    tasa_amuf.gasto_2_porcentaje = -0.01
+    db.commit()
+
+    res_tasas = client.get("/api/v1/auxiliares/tasas_y_comisiones", headers=h_com_a)
+    assert res_tasas.status_code == 200
+    assert res_tasas.json()[0]["gasto_1_socio"]["cuit"] == ""
+
+    # 2. ensure_tasas_comisiones_schema normaliza porcentajes negativos en DB a 0
+    ensure_tasas_comisiones_schema(db.get_bind())
+    db.expire_all()
+    db.refresh(tasa_amuf)
+    assert float(tasa_amuf.gasto_2_porcentaje) == 0.0
+
+    # 3. POST /api/v1/auxiliares/tasas_y_comisiones rechaza porcentajes negativos con 400
+    bad_payload = {
+        "fecha": date.today().isoformat(),
+        "estado": "ACTIVA",
+        "socio_originador_id": amuf.id,
+        "socio_intermediario_id": amuf.id,
+        "plazo": 12,
+        "gracia": 2,
+        "tna_c_iva": 0.60,
+        "gasto_1_porcentaje": 0.14,
+        "gasto_2_porcentaje": -0.01,
+        "porcentaje_sellado": 0.0,
+    }
+    res_bad = client.post("/api/v1/auxiliares/tasas_y_comisiones", json=bad_payload, headers=h_admin)
+    assert res_bad.status_code == 400
+    assert "negativos" in res_bad.json()["detail"].lower()

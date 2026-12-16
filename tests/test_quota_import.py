@@ -266,3 +266,72 @@ def test_process_quota_documents_transfer_formats(db_session, tmp_path):
     assert cred_14801.estado == EstadoCredito.ACTIVO
     assert cred_14800.estado == EstadoCredito.ACTIVO
 
+
+def test_quota_updates_assign_empleador_socio_and_backfill_schema(db_session):
+    from src.database.models import Empleador
+    from src.database.models.creditos.clientes import ensure_empleadores_socio_schema
+
+    df_clts = pd.read_csv(io.StringIO(CLIENTES_CSV_SAMPLE))
+    df_clts.columns = [str(c).strip() for c in df_clts.columns]
+    quota.import_clients_from_dataframe(df_clts, db_session)
+
+    socio_quota = SocioComercial(razon_social="SISTEMA QUOTA", cuit="30000000001", dia_corte=28)
+    socio_amjar = SocioComercial(razon_social="ASOCIACION MUTUAL JULIO ARGENTINO ROCA", cuit="30676983348", dia_corte=28)
+    socio_amuf = SocioComercial(razon_social="AMUF", cuit="30708721561", dia_corte=28)
+    db_session.add_all([socio_quota, socio_amjar, socio_amuf])
+    db_session.commit()
+
+    Relacion.add_single_mapping(
+        socio_id=socio_quota.id,
+        tabla="socios_comerciales",
+        id_local=socio_amjar.id,
+        id_foraneo="AMJAR",
+        db=db_session,
+    )
+    map_socios = Relacion.get_external_mapping_cache(socio_quota.id, "socios_comerciales", db_session)
+
+    # Pre-crear uno de los organismos sin socio para verificar también el backfill en actualización
+    pre_emp = Empleador(razon_social="MENDOZA - PODER JUDICIAL", socio_comercial_id=None)
+    db_session.add(pre_emp)
+    db_session.commit()
+
+    df_crts = pd.read_csv(io.StringIO(CREDITOS_CSV_SAMPLE))
+    df_crts.columns = [str(c).strip() for c in df_crts.columns]
+    res_upd = quota.update_clients_from_crts_dataframe(df_crts, db_session, map_socios=map_socios)
+    assert len(res_upd["errores"]) == 0
+
+    emp_dge = db_session.query(Empleador).filter_by(razon_social="MENDOZA - DIRECCIÓN GENERAL DE ESCUELAS").first()
+    emp_pj = db_session.query(Empleador).filter_by(razon_social="MENDOZA - PODER JUDICIAL").first()
+    assert emp_dge is not None and emp_dge.socio_comercial_id == socio_amjar.id
+    assert emp_pj is not None and emp_pj.socio_comercial_id == socio_amjar.id
+
+    # Probar ensure_empleadores_socio_schema:
+    # 1) Empleador sin socio cuyos clientes tienen créditos de un único socio -> se asigna
+    emp_unico = Empleador(razon_social="ORG UNICO SOCIO", socio_comercial_id=None)
+    # 2) Empleador sin socio cuyos clientes tienen créditos de 2 socios distintos -> queda None
+    emp_mixto = Empleador(razon_social="ORG MIXTO", socio_comercial_id=None)
+    # 3) Empleador sin socio y sin créditos -> queda None
+    emp_vacio = Empleador(razon_social="ORG VACIO", socio_comercial_id=None)
+    db_session.add_all([emp_unico, emp_mixto, emp_vacio])
+    db_session.flush()
+
+    cli_a = Cliente(cuil="20111111111", documento="11111111", apellido="A", nombre="Uno", empleador_id=emp_unico.id)
+    cli_b1 = Cliente(cuil="20222222222", documento="22222222", apellido="B", nombre="Dos", empleador_id=emp_mixto.id)
+    cli_b2 = Cliente(cuil="27333333333", documento="33333333", apellido="C", nombre="Tres", empleador_id=emp_mixto.id)
+    db_session.add_all([cli_a, cli_b1, cli_b2])
+    db_session.flush()
+
+    db_session.add_all([
+        Credito(cliente_cuil=cli_a.cuil, socio_originador_id=socio_amuf.id, capital=10000, tna_c_iva=0.5, plazo=6, fecha_emision=date(2026, 1, 1)),
+        Credito(cliente_cuil=cli_b1.cuil, socio_originador_id=socio_amuf.id, capital=10000, tna_c_iva=0.5, plazo=6, fecha_emision=date(2026, 1, 1)),
+        Credito(cliente_cuil=cli_b2.cuil, socio_originador_id=socio_amjar.id, capital=10000, tna_c_iva=0.5, plazo=6, fecha_emision=date(2026, 1, 1)),
+    ])
+    db_session.commit()
+
+    ensure_empleadores_socio_schema(db_session.get_bind())
+    db_session.expire_all()
+
+    assert db_session.query(Empleador).filter_by(id=emp_unico.id).first().socio_comercial_id == socio_amuf.id
+    assert db_session.query(Empleador).filter_by(id=emp_mixto.id).first().socio_comercial_id is None
+    assert db_session.query(Empleador).filter_by(id=emp_vacio.id).first().socio_comercial_id is None
+

@@ -315,17 +315,26 @@ class PoliticaCrediticia(Base):
 
 
 def ensure_tasas_comisiones_schema(engine) -> None:
-    """Asegura de forma idempotente que la tabla `tasas_y_comisiones` cuente con la columna `gracia`."""
+    """Asegura de forma idempotente que la tabla `tasas_y_comisiones` cuente con la columna `gracia` y porcentajes de gastos no negativos."""
     try:
         inspector = inspect(engine)
         if not inspector.has_table("tasas_y_comisiones"):
             return
         existing_cols = {col["name"] for col in inspector.get_columns("tasas_y_comisiones")}
-        if "gracia" not in existing_cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if "gracia" not in existing_cols:
                 conn.execute(
                     text("ALTER TABLE tasas_y_comisiones ADD COLUMN gracia INTEGER NOT NULL DEFAULT 2")
                 )
+            conn.execute(
+                text(
+                    "UPDATE tasas_y_comisiones "
+                    "SET gasto_1_porcentaje = CASE WHEN gasto_1_porcentaje < 0 THEN 0 ELSE gasto_1_porcentaje END, "
+                    "    gasto_2_porcentaje = CASE WHEN gasto_2_porcentaje < 0 THEN 0 ELSE gasto_2_porcentaje END, "
+                    "    porcentaje_sellado = CASE WHEN porcentaje_sellado < 0 THEN 0 ELSE porcentaje_sellado END "
+                    "WHERE gasto_1_porcentaje < 0 OR gasto_2_porcentaje < 0 OR porcentaje_sellado < 0"
+                )
+            )
     except Exception as exc:
         print(f"⚠️ Warning al verificar esquema de tasas_y_comisiones: {exc}")
 

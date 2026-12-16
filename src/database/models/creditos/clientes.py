@@ -10,6 +10,8 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import relationship, validates
 
@@ -252,4 +254,43 @@ class Referido(Base):
 
     def __repr__(self):
         return f"<Referido(nombre='{self.nombre}', apellido='{self.apellido}', cliente_cuil='{self.cliente_cuil}')>"
+
+
+def ensure_empleadores_socio_schema(engine) -> None:
+    """
+    Asigna de forma idempotente `socio_comercial_id` a empleadores sin socio asignado
+    cuyos clientes poseen créditos vinculados a un único `socio_originador_id` (p. ej.
+    organismos creados históricamente por importación Quota).
+    """
+    try:
+        inspector = inspect(engine)
+        if not (
+            inspector.has_table("empleadores")
+            and inspector.has_table("clientes")
+            and inspector.has_table("creditos")
+        ):
+            return
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE empleadores "
+                    "SET socio_comercial_id = ("
+                    "    SELECT MIN(cr.socio_originador_id) "
+                    "    FROM clientes cl "
+                    "    JOIN creditos cr ON cr.cliente_cuil = cl.cuil "
+                    "    WHERE cl.empleador_id = empleadores.id "
+                    "      AND cr.socio_originador_id IS NOT NULL"
+                    ") "
+                    "WHERE socio_comercial_id IS NULL "
+                    "  AND ("
+                    "    SELECT COUNT(DISTINCT cr.socio_originador_id) "
+                    "    FROM clientes cl "
+                    "    JOIN creditos cr ON cr.cliente_cuil = cl.cuil "
+                    "    WHERE cl.empleador_id = empleadores.id "
+                    "      AND cr.socio_originador_id IS NOT NULL"
+                    "  ) = 1"
+                )
+            )
+    except Exception as exc:
+        print(f"⚠️ Warning al sincronizar socio_comercial_id en empleadores: {exc}")
 

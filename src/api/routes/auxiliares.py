@@ -1,7 +1,7 @@
 import math
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import cast, String, asc, desc, or_
 
@@ -32,6 +32,67 @@ EXTERNAL_BLOCKED_AUX_TABLES = {
 
 def _resolve_user(current_user: Any) -> Usuario | None:
     return current_user if isinstance(current_user, Usuario) else None
+
+
+def _serialize_gasto_socio(socio: SocioComercial | None) -> dict[str, Any] | None:
+    if socio is None:
+        return None
+    raw_cuit = (socio.cuit or "").strip()
+    clean_cuit = "" if raw_cuit.lower() in ("none", "null") else raw_cuit
+    return {
+        "id": socio.id,
+        "razon_social": socio.razon_social,
+        "cuit": clean_cuit,
+        "cbu": socio.cbu or "",
+    }
+
+
+_TASAS_NON_NEGATIVE_PERCENT_FIELDS = (
+    "tna_c_iva",
+    "colocacion_originador",
+    "colocacion_intermediario",
+    "cobranza_originador",
+    "cobranza_intermediario",
+    "colocacion_propia",
+    "gasto_1_porcentaje",
+    "gasto_2_porcentaje",
+    "porcentaje_sellado",
+)
+
+
+def _validate_tasas_comisiones_payload(payload: dict, record: TasaYComision | None = None) -> None:
+    for field in _TASAS_NON_NEGATIVE_PERCENT_FIELDS:
+        if field in payload and payload[field] is not None:
+            try:
+                num_val = float(payload[field])
+            except (TypeError, ValueError):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Los porcentajes en Tasas y Comisiones deben ser numéricos.",
+                )
+            if num_val < 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Los porcentajes en Tasas y Comisiones no pueden ser negativos.",
+                )
+
+    def _effective_rate(field: str) -> float:
+        if field in payload:
+            return float(payload[field] or 0.0)
+        if record is not None:
+            return float(getattr(record, field, 0.0) or 0.0)
+        return 0.0
+
+    total_gastos = (
+        _effective_rate("gasto_1_porcentaje")
+        + _effective_rate("gasto_2_porcentaje")
+        + _effective_rate("porcentaje_sellado")
+    )
+    if total_gastos >= 1.0:
+        raise HTTPException(
+            status_code=400,
+            detail="La suma de porcentajes de gastos y sellado debe ser menor al 100%.",
+        )
 
 
 def _apply_external_aux_scope(tabla: str, query, db: Session, user: Usuario | None):
@@ -155,6 +216,11 @@ def get_aux_table_data(
                 query = query.order_by(desc(column))
 
     query = query.offset((request.page - 1) * request.size).limit(request.size)
+    if tabla == "tasas_y_comisiones":
+        query = query.options(
+            joinedload(TasaYComision.socio_gasto_1),
+            joinedload(TasaYComision.socio_gasto_2),
+        )
     records = query.all()
 
     data = []
@@ -165,6 +231,9 @@ def get_aux_table_data(
             from sqlalchemy import func
             saldo = db.query(func.sum(AnticiposSinAplicar.monto)).filter(AnticiposSinAplicar.socio_id == r.id).scalar() or 0.0
             row_dict["anticipo_vigente"] = float(saldo)
+        elif tabla == "tasas_y_comisiones":
+            row_dict["gasto_1_socio"] = _serialize_gasto_socio(r.socio_gasto_1)
+            row_dict["gasto_2_socio"] = _serialize_gasto_socio(r.socio_gasto_2)
         data.append(row_dict)
 
     return {
@@ -232,6 +301,11 @@ def get_aux_table(
         raise HTTPException(status_code=404, detail="Tabla auxiliar no encontrada.")
     model = AUX_TABLES[tabla]
     query = _apply_external_aux_scope(tabla, db.query(model), db, _resolve_user(current_user))
+    if tabla == "tasas_y_comisiones":
+        query = query.options(
+            joinedload(TasaYComision.socio_gasto_1),
+            joinedload(TasaYComision.socio_gasto_2),
+        )
     records = query.all()
     data = []
     for r in records:
@@ -241,6 +315,9 @@ def get_aux_table(
             from sqlalchemy import func
             saldo = db.query(func.sum(AnticiposSinAplicar.monto)).filter(AnticiposSinAplicar.socio_id == r.id).scalar() or 0.0
             row_dict["anticipo_vigente"] = float(saldo)
+        elif tabla == "tasas_y_comisiones":
+            row_dict["gasto_1_socio"] = _serialize_gasto_socio(r.socio_gasto_1)
+            row_dict["gasto_2_socio"] = _serialize_gasto_socio(r.socio_gasto_2)
         data.append(row_dict)
     return data
 
@@ -259,6 +336,8 @@ def create_aux_record(
     
     model = AUX_TABLES[tabla]
     payload = _filter_allowed_columns(model, _parse_aux_payload(payload))
+    if tabla == "tasas_y_comisiones":
+        _validate_tasas_comisiones_payload(payload)
     try:
         if tabla == "socios":
             nuevo = SocioComercial.create_socio(db=db, **payload)
@@ -303,6 +382,7 @@ def update_aux_record(
     payload = _filter_allowed_columns(model, _parse_aux_payload(payload))
 
     if tabla == "tasas_y_comisiones":
+        _validate_tasas_comisiones_payload(payload, record=record)
         from src.database.models import Credito
         if db.query(Credito).filter(Credito.comision_id == record_id).first():
             # Check if any structural field is being changed

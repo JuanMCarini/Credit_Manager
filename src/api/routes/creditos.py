@@ -2155,13 +2155,13 @@ async def importacion_masiva_creditos(
             if res_clts.get('errores'):
                 errores_globales.extend([{"Etapa": "Clientes", "Error": err} for err in res_clts['errores']])
                 
-            res_crts_upd = quota.update_clients_from_crts_dataframe(df_crts, db)
-            if res_crts_upd.get('errores'):
-                errores_globales.extend([{"Etapa": "Actualización Clientes", "Error": err} for err in res_crts_upd['errores']])
-                
             quota_socio = db.query(SocioComercial).filter(SocioComercial.razon_social == 'SISTEMA QUOTA').first()
             quota_socio_id = quota_socio.id if quota_socio else 8
             map_socios_quota = Relacion.get_external_mapping_cache(quota_socio_id, "socios_comerciales", db)
+
+            res_crts_upd = quota.update_clients_from_crts_dataframe(df_crts, db, map_socios=map_socios_quota)
+            if res_crts_upd.get('errores'):
+                errores_globales.extend([{"Etapa": "Actualización Clientes", "Error": err} for err in res_crts_upd['errores']])
             
             # Pre-validación de Líneas (Socio Originador)
             lineas_faltantes = set()

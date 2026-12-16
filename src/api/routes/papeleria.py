@@ -50,9 +50,9 @@ def calcular_gastos_credito(credito) -> float:
     # 2. Fallback si no hay transferencias
     gastos = 0.0
     if getattr(credito, 'comision', None):
-        gasto_1 = float(credito.comision.gasto_1_porcentaje or 0.0)
-        gasto_2 = float(credito.comision.gasto_2_porcentaje or 0.0)
-        sellado = float(getattr(credito.comision, 'porcentaje_sellado', 0) or 0.0)
+        gasto_1 = max(0.0, float(credito.comision.gasto_1_porcentaje or 0.0))
+        gasto_2 = max(0.0, float(credito.comision.gasto_2_porcentaje or 0.0))
+        sellado = max(0.0, float(getattr(credito.comision, 'porcentaje_sellado', 0) or 0.0))
         
         total_porcentaje = gasto_1 + gasto_2 + sellado
         # Precaución: si se guardó como > 1 (ej 8.0 en lugar de 0.08), dividimos por 100
@@ -614,7 +614,7 @@ def resolve_system_field(
             if monto_sellado > 0:
                 return format_currency(monto_sellado)
         if getattr(credito, 'comision', None) and getattr(credito.comision, 'porcentaje_sellado', 0):
-            porcentaje = float(credito.comision.porcentaje_sellado)
+            porcentaje = max(0.0, float(credito.comision.porcentaje_sellado))
             if porcentaje >= 1.0: porcentaje /= 100.0
             sellado = float(credito.capital) * porcentaje
             return format_currency(sellado)
@@ -625,7 +625,7 @@ def resolve_system_field(
             if monto_sellado > 0:
                 return monto_a_letras(monto_sellado)
         if getattr(credito, 'comision', None) and getattr(credito.comision, 'porcentaje_sellado', 0):
-            porcentaje = float(credito.comision.porcentaje_sellado)
+            porcentaje = max(0.0, float(credito.comision.porcentaje_sellado))
             if porcentaje >= 1.0: porcentaje /= 100.0
             sellado = float(credito.capital) * porcentaje
             return monto_a_letras(sellado)

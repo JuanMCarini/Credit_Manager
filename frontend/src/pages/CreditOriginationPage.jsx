@@ -16,6 +16,19 @@ const formatCurrency = (value) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(value);
 };
 
+const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
+
+const sanitizeFeeRate = (val) => {
+  const parsed = parseFloat(val || 0);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
+const sanitizeTaxId = (val) => {
+  if (val === null || val === undefined) return '';
+  const str = String(val).trim();
+  return str.toLowerCase() === 'none' || str.toLowerCase() === 'null' ? '' : str;
+};
+
 const CreditOriginationPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -156,9 +169,9 @@ const CreditOriginationPage = () => {
         const matchedSocio = socios.find((s) => s.razon_social === cred['Socio Originador']);
         const matchedTasa = tasasYComisiones.find((t) => String(t.id) === String(cred['ID Tasa Comision']));
 
-        const g1 = parseFloat(matchedTasa?.gasto_1_porcentaje || 0);
-        const g2 = parseFloat(matchedTasa?.gasto_2_porcentaje || 0);
-        const ps = parseFloat(matchedTasa?.porcentaje_sellado || 0);
+        const g1 = sanitizeFeeRate(matchedTasa?.gasto_1_porcentaje);
+        const g2 = sanitizeFeeRate(matchedTasa?.gasto_2_porcentaje);
+        const ps = sanitizeFeeRate(matchedTasa?.porcentaje_sellado);
         const capBruto = parseFloat(cred.Capital || 0);
         const estimatedNeto = matchedTasa && (1 - g1 - g2 - ps) > 0
           ? (capBruto * (1 - g1 - g2 - ps)).toFixed(2)
@@ -328,16 +341,20 @@ const CreditOriginationPage = () => {
     }
     setLoadingSimulation(true);
     try {
-      const g1 = parseFloat(selectedTasa.gasto_1_porcentaje || 0);
-      const g2 = parseFloat(selectedTasa.gasto_2_porcentaje || 0);
-      const ps = parseFloat(selectedTasa.porcentaje_sellado || 0);
-      const capitalNeto = parseFloat(creditoForm.capital_neto);
+      const g1 = sanitizeFeeRate(selectedTasa.gasto_1_porcentaje);
+      const g2 = sanitizeFeeRate(selectedTasa.gasto_2_porcentaje);
+      const ps = sanitizeFeeRate(selectedTasa.porcentaje_sellado);
+      const capitalNeto = round2(parseFloat(creditoForm.capital_neto));
 
       if (1 - g1 - g2 - ps <= 0) {
         throw new Error("Los gastos superan o igualan el 100% del capital. Ajuste la tasa seleccionada.");
       }
 
-      const capitalBruto = capitalNeto / (1 - g1 - g2 - ps);
+      const rawCapitalBruto = capitalNeto / (1 - g1 - g2 - ps);
+      const montoG1 = g1 > 0 ? round2(rawCapitalBruto * g1) : 0;
+      const montoG2 = g2 > 0 ? round2(rawCapitalBruto * g2) : 0;
+      const montoSellado = ps > 0 ? round2(rawCapitalBruto * ps) : 0;
+      const capitalBruto = round2(capitalNeto + montoG1 + montoG2 + montoSellado);
       setComputedCapitalBruto(capitalBruto);
 
       const socioObj = socios.find(s => String(s.id) === String(creditoForm.socio_id));
@@ -356,41 +373,45 @@ const CreditOriginationPage = () => {
       const newTransfers = [];
       newTransfers.push({
         cbu: cliente.cbu || '',
-        cuit: cliente.cuil,
+        cuit: sanitizeTaxId(cliente.cuil),
         razon_social: `${cliente.nombre} ${cliente.apellido}`,
         monto: capitalNeto
       });
 
-      if (g1 > 0 && selectedTasa.gasto_1_socio_id) {
-        const socio1 = socios.find(s => s.id === selectedTasa.gasto_1_socio_id);
-        if (socio1) {
-          newTransfers.push({
-            cbu: socio1.cbu || '',
-            cuit: socio1.cuit,
-            razon_social: socio1.razon_social,
-            monto: capitalBruto * g1
-          });
-        }
+      if (montoG1 > 0) {
+        const socio1 =
+          selectedTasa.gasto_1_socio ||
+          (selectedTasa.gasto_1_socio_id
+            ? socios.find((s) => Number(s.id) === Number(selectedTasa.gasto_1_socio_id))
+            : null);
+        newTransfers.push({
+          cbu: socio1?.cbu || '',
+          cuit: sanitizeTaxId(socio1?.cuit),
+          razon_social: socio1?.razon_social || 'Gasto de Otorgamiento 1',
+          monto: montoG1
+        });
       }
 
-      if (g2 > 0 && selectedTasa.gasto_2_socio_id) {
-        const socio2 = socios.find(s => s.id === selectedTasa.gasto_2_socio_id);
-        if (socio2) {
-          newTransfers.push({
-            cbu: socio2.cbu || '',
-            cuit: socio2.cuit,
-            razon_social: socio2.razon_social,
-            monto: capitalBruto * g2
-          });
-        }
+      if (montoG2 > 0) {
+        const socio2 =
+          selectedTasa.gasto_2_socio ||
+          (selectedTasa.gasto_2_socio_id
+            ? socios.find((s) => Number(s.id) === Number(selectedTasa.gasto_2_socio_id))
+            : null);
+        newTransfers.push({
+          cbu: socio2?.cbu || '',
+          cuit: sanitizeTaxId(socio2?.cuit),
+          razon_social: socio2?.razon_social || 'Gasto de Otorgamiento 2',
+          monto: montoG2
+        });
       }
 
-      if (ps > 0) {
+      if (montoSellado > 0) {
         newTransfers.push({
           cbu: '',
           cuit: '',
           razon_social: 'Sellado',
-          monto: capitalBruto * ps
+          monto: montoSellado
         });
       }
 

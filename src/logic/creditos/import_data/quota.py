@@ -178,18 +178,21 @@ def import_clients_from_dataframe(df: pd.DataFrame, session: Session):
         "errores": errores
     }
 
-def get_or_create_empleador(session: Session, razon_social: str):
+def get_or_create_empleador(session: Session, razon_social: str, socio_comercial_id: int | None = None):
     if pd.isna(razon_social) or not str(razon_social).strip():
         return None
     nombre = str(razon_social).strip().upper()
     empleador = session.query(Empleador).filter_by(razon_social=nombre).first()
     if not empleador:
-        empleador = Empleador(razon_social=nombre)
+        empleador = Empleador(razon_social=nombre, socio_comercial_id=socio_comercial_id)
         session.add(empleador)
+        session.commit()
+    elif empleador.socio_comercial_id is None and socio_comercial_id is not None:
+        empleador.socio_comercial_id = socio_comercial_id
         session.commit()
     return empleador.id
 
-def update_clients_from_crts_dataframe(df: pd.DataFrame, session: Session):
+def update_clients_from_crts_dataframe(df: pd.DataFrame, session: Session, map_socios: dict | None = None):
     """
     Actualiza datos de los clientes (como CBU y Empleador) a partir del DataFrame de créditos.
     Busca a los clientes por su DNI.
@@ -197,6 +200,9 @@ def update_clients_from_crts_dataframe(df: pd.DataFrame, session: Session):
     actualizados = 0
     no_encontrados = 0
     errores = []
+
+    amuf_socio = session.query(SocioComercial).filter(SocioComercial.razon_social.ilike('%AMUF%')).first()
+    amuf_socio_id = amuf_socio.id if amuf_socio else None
 
     for index, row in df.iterrows():
         try:
@@ -222,7 +228,14 @@ def update_clients_from_crts_dataframe(df: pd.DataFrame, session: Session):
             
             # Actualizar Organismo (Empleador) si está presente
             if not pd.isna(row.get('Organismo')):
-                empleador_id = get_or_create_empleador(session, row.get('Organismo'))
+                socio_id = None
+                if map_socios is not None:
+                    linea_val = str(row.get('Línea', row.get('Linea', ''))).strip()
+                    if linea_val and linea_val != 'nan':
+                        socio_id = map_socios.get(linea_val)
+                    else:
+                        socio_id = amuf_socio_id
+                empleador_id = get_or_create_empleador(session, row.get('Organismo'), socio_comercial_id=socio_id)
                 if empleador_id and cliente.empleador_id != empleador_id:
                     cliente.empleador_id = empleador_id
                     modificado = True

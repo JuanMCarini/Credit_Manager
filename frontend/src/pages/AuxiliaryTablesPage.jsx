@@ -196,6 +196,8 @@ const AuxiliaryTablesPage = () => {
           emptyForm[c] = 2;
         } else if (c === 'anticipo_vigente') {
           emptyForm[c] = 0;
+        } else if (percentFields.includes(c)) {
+          emptyForm[c] = 0;
         } else {
           emptyForm[c] = '';
         }
@@ -814,6 +816,8 @@ const AuxiliaryTablesPage = () => {
                         <input
                           type="number"
                           step="any"
+                          min="0"
+                          onWheel={(e) => e.currentTarget.blur()}
                           value={editFormData[col] ?? ''}
                           onChange={(e) => handleEditChange(col, e.target.value)}
                           className="input-field" required

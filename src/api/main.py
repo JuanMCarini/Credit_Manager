@@ -127,6 +127,8 @@ async def lifespan(app: FastAPI):
             ensure_auth_schema(engine)
             from src.database.models.creditos.creditos import ensure_creditos_schema
             ensure_creditos_schema(engine)
+            from src.database.models.creditos.clientes import ensure_empleadores_socio_schema
+            ensure_empleadores_socio_schema(engine)
             from src.database.models.creditos.facturacion import ensure_facturas_schema
             ensure_facturas_schema(engine)
             from src.database.models.socios import ensure_tasas_comisiones_schema, ensure_socios_anticipos_schema

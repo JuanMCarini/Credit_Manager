@@ -139,7 +139,11 @@ def capital_neto_maximo(
         df["cap_bruto_max"] = cupo / df["factor_cuota"]
         
         # Capital Neto Max = Capital Bruto Max * (1 - gastos)
-        gastos = df["porcentaje_sellado"] + df["gasto_1_porcentaje"] + df["gasto_2_porcentaje"]
+        gastos = (
+            df["porcentaje_sellado"].clip(lower=0.0)
+            + df["gasto_1_porcentaje"].clip(lower=0.0)
+            + df["gasto_2_porcentaje"].clip(lower=0.0)
+        )
         df["cap_neto_max"] = df["cap_bruto_max"] * (1 - gastos)
         
         df.sort_values(by=["plazo", "gracia"], inplace=True)
