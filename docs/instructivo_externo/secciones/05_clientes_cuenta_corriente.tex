@@ -1,0 +1,50 @@
+\chapter{Listado de Clientes y Cuenta Corriente en Solo Lectura}
+
+Desde el acceso \menupath{Listado de Clientes} (\texttt{/clientes}) del menú lateral consultás las personas vinculadas con operaciones dentro de tu alcance y revisás el estado de cuenta de los créditos vigentes.
+
+\section{Alcance del padrón y columnas visibles (\texttt{/clientes})}
+
+El subtítulo \textit{``Clientes asociados a tus créditos y operaciones habilitadas.''} recuerda una regla clave de privacidad: en esta grilla ves únicamente a los clientes relacionados con créditos dentro de tu alcance (\texttt{PROPIO}, \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}) y dentro de tus Socios Originadores asignados. Si necesitás evaluar a un solicitante nuevo que aún no tiene operaciones con vos, hacelo desde \menupath{Alta de Crédito} buscando por su DNI o CUIL.
+
+La tabla presenta las columnas \textbf{CUIL}, \textbf{Documento}, \textbf{Apellido}, \textbf{Nombre}, \textbf{Estado}, \textbf{Email}, \textbf{Teléfono} y \textbf{Acciones}, con filtros tipo Excel en cada columna, botón \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} y exportación a \texttt{clientes\_export.xlsx} (\textbf{Vista Actual} o \textbf{Tabla Completa}).
+
+\section{Acciones disponibles por cliente}
+
+En la columna \textbf{Acciones} de cada fila contás con cuatro botones (la eliminación definitiva de clientes no está disponible para perfiles externos):
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{4.3cm}|p{10.9cm}|}
+    \hline
+    \textbf{Botón de Acción} & \textbf{Qué podés hacer} \\
+    \hline
+    \textbf{Ver Detalles} & Abre la ficha informativa de solo lectura (también se abre haciendo clic sobre la insignia de \textbf{Estado}). Tiene dos solapas: \textbf{Datos Generales} (incluye el cálculo de \textbf{Nivel de Riesgo UIF}) e \textbf{Historial de Estados} del cliente. \\
+    \hline
+    \textbf{Créditos} & Te lleva directamente a la \textbf{Bandeja de Créditos y Solicitudes} (\texttt{/creditos?cuil=\textless{}CUIL\textgreater{}}) filtrada automáticamente por ese cliente. \\
+    \hline
+    \textbf{Ver Cuenta Corriente} & Abre la ventana de Cuenta Corriente unificada del cliente en \textbf{modo solo lectura}, mostrando únicamente los créditos dentro de tu alcance. \\
+    \hline
+    \textbf{Editar} & Abre la ventana \textbf{Editar Cliente: \textless{}CUIL\textgreater{}} para actualizar datos personales, de contacto, laborales, bancarios, estado o marca RePET. \\
+    \hline
+  \end{tabular}
+  \caption{Acciones habilitadas por fila en el Listado de Clientes para usuarios externos.}
+\end{table}
+
+\subsection*{Reglas al editar un cliente desde el listado}
+
+Cuando presionás \textbf{Editar} en el Listado de Clientes y luego tocás \botonui{Actualizar Cliente}:
+\begin{itemize}
+  \item El sistema re-ejecuta automáticamente el control contra el registro \textbf{RePET} sobre los datos actualizados.
+  \item Desde esta ventana también podés ajustar manualmente el \textbf{Estado} del cliente (\texttt{ACTIVO}, \texttt{INACTIVO}, \texttt{MOROSO}, \texttt{INCOBRABLE}) y la marca manual de RePET si corresponde. Sin embargo, el servidor impide pasar un cliente a \texttt{INCOBRABLE} si no registra deuda activa.
+\end{itemize}
+
+\section{Consulta de Cuenta Corriente en modo solo lectura}
+
+Tanto desde el botón \textbf{Ver Cuenta Corriente} del Listado de Clientes como desde la Bandeja de Créditos (en créditos que ya cuentan con cuotas generadas), se abre la ventana de Cuenta Corriente en \textbf{modo solo lectura}:
+
+\begin{itemize}
+  \item \textbf{Controles de consulta:} podés elegir la \textbf{Fecha Eval} para evaluar saldos al día deseado, filtrar por cualquier columna (crédito, cuota, vencimiento, estado), usar \botonui{Limpiar Filtros} y descargar el detalle con \botonui{Exportar a Excel} (archivo \texttt{CC\_\textless{}CUIL\textgreater{}.xlsx}).
+  \item \textbf{Información visible por cuota:} número de crédito, número de cuota, fecha de vencimiento, capital, interés, punitorios, IVA, total esperado, total cobrado, saldo pendiente y estado de la cuota.
+  \item \textbf{Operaciones restringidas:} en el portal externo la Cuenta Corriente es estrictamente de consulta; no permite registrar pagos, revertir cobros ni generar cargos adicionales.
+\end{itemize}

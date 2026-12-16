@@ -1,0 +1,97 @@
+\chapter{Referencia Rápida, Checklist Operativo y Glosario}
+
+Este último capítulo reúne en una vista compacta los permisos de los tres perfiles externos, el resumen de requisitos por estado, la rutina recomendada de trabajo y las definiciones clave del portal.
+
+\section{Matriz comparativa de los tres perfiles externos}
+
+\begin{itemize}
+  \item \textbf{L/E:} Lectura y Escritura (puede consultar y ejecutar las acciones habilitadas para su perfil).
+  \item \textbf{L:} Solo Lectura (consulta y exportación a Excel, sin modificaciones).
+  \item \textbf{---:} Sin acceso (opción oculta en menú y bloqueada en el servidor).
+\end{itemize}
+
+{\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{longtable}{|>{\RaggedRight\arraybackslash}p{6.6cm}|>{\RaggedRight\arraybackslash}p{2.7cm}|>{\RaggedRight\arraybackslash}p{2.7cm}|>{\RaggedRight\arraybackslash}p{2.7cm}|}
+\hline
+\textbf{Pantalla / Funcionalidad del Portal Externo} & \textbf{Gerente Ext.} & \textbf{Analista Ext.} & \textbf{Comercializ.} \\
+\hline
+\endfirsthead
+\hline
+\textbf{Pantalla / Funcionalidad del Portal Externo} & \textbf{Gerente Ext.} & \textbf{Analista Ext.} & \textbf{Comercializ.} \\
+\hline
+\endhead
+\hline
+\endfoot
+
+\textbf{Sesión propia} (Descargar \botonui{Instructivo Externo}, \botonui{Cambiar Contraseña}, \botonui{Cerrar Sesión}) & L/E & L/E & L/E \\
+\hline
+\textbf{Simulador de Cuotas} (\texttt{/simulation}, Sistema Francés y Excel) & L & L & L \\
+\hline
+\textbf{Alta de Crédito en 5 pasos} (\texttt{/alta-credito}) & L/E* & L/E* & L/E* \\
+\hline
+\textbf{Edición de Solicitud} (\texttt{?editId=}, en \texttt{CARGANDO} u \texttt{OBSERVADO}) & L/E** & L/E** & L/E** \\
+\hline
+\textbf{Enviar / Reenviar a Análisis} (requiere $\ge 1$ documento) & Pasa a \texttt{ANALIZADO} & Pasa a \texttt{ANALIZADO} & Pasa a \texttt{PENDIENTE\_ANALISIS} \\
+\hline
+\textbf{Cancelar / Rechazar en trámite} (motivo obligatorio) & L/E (hasta \texttt{OBSERVADO}) & L/E (hasta \texttt{OBSERVADO}) & Solo \texttt{CARGANDO} propio \\
+\hline
+\textbf{Observar solicitud en \texttt{PENDIENTE\_ANALISIS}} (motivo obligatorio) & L/E & L/E & --- \\
+\hline
+\textbf{Pasar a \texttt{ANALIZADO} / Subir Legajo Firmado / Pasar a \texttt{FIRMADO}} & L/E & L/E & --- \\
+\hline
+\textbf{Bandeja de Créditos — Legajo y Papelería PDF} & L/E*** & L/E*** & L/E*** \\
+\hline
+\textbf{Listado de Clientes y Edición} (\texttt{/clientes}, dentro del alcance) & L/E* & L/E* & L/E* \\
+\hline
+\textbf{Cuenta Corriente del Cliente} (cuando tiene cuotas generadas) & L (solo lectura) & L (solo lectura) & L (solo lectura) \\
+\hline
+\textbf{Equipo / Usuarios y Organigrama Externo} (\texttt{/usuarios}) & L/E**** & --- & --- \\
+\hline
+\end{longtable}
+}
+
+\noindent\textit{Notas sobre las referencias de la matriz:}
+\begin{itemize}
+  \item \textbf{(*)} Toda operación está acotada a tus \textbf{Socios Originadores asignados} y a tu modo de alcance (\texttt{PROPIO} para \rolbadge{Comercializador}; \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO} para \rolbadge{Analista Externo} y \rolbadge{Gerente Externo}). Si operás con 2 o más socios asignados, recordá elegir un \textbf{Empleador} vinculado a un socio habilitado en el Paso 2 de \menupath{Alta de Crédito}.
+  \item \textbf{(**)} En \texttt{CARGANDO} solo edita el creador de la solicitud; en \texttt{OBSERVADO} pueden editar tanto el creador como un \rolbadge{Analista Externo} o \rolbadge{Gerente Externo}.
+  \item \textbf{(***)} En \texttt{CARGANDO} (creador) y \texttt{OBSERVADO} se pueden subir y eliminar documentos. En \texttt{PENDIENTE\_ANALISIS} y \texttt{ANALIZADO}, el \rolbadge{Comercializador} tiene solo lectura, mientras que el \rolbadge{Analista Externo} y el \rolbadge{Gerente Externo} operan en modo solo subida (pueden agregar archivos y marcar \textbf{Legajo Firmado}, sin eliminar existentes). Desde \texttt{FIRMADO} en adelante todos los perfiles externos ven el legajo en solo lectura.
+  \item \textbf{(****)} El \rolbadge{Gerente Externo} administra únicamente perfiles \rolbadge{Analista Externo} y \rolbadge{Comercializador} dentro de sus mismos socios asignados y de su alcance (\texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}), sin poder editar su propia cuenta ni asignar \texttt{TODO\_SOCIO} si posee alcance \texttt{SUBGRUPO}.
+\end{itemize}
+
+\section{Checklist operativo diario por perfil}
+
+\subsection*{Para el Comercializador}
+\begin{enumerate}
+  \item Simular el plan estimado en \menupath{Simulador de Cuotas} si el interesado pide una referencia previa.
+  \item Iniciar la carga en \menupath{Alta de Crédito} verificando CUIL/DNI, datos laborales, Empleador, Perfil Transaccional y condiciones dentro del cupo de \textbf{Cuota Afectable}.
+  \item Descargar la papelería PDF desde el panel post-creación, recabar la documentación del solicitante, adjuntar al menos 1 archivo en el legajo y presionar \botonui{Enviar a Análisis}.
+  \item Revisar diariamente la píldora \textbf{En Carga / Observados} en \menupath{Listado de Créditos}: si un trámite pasó a \texttt{OBSERVADO}, leer el motivo debajo del estado, corregirlo con \botonui{Editar Solicitud} o actualizar documentos del legajo y presionar \botonui{Reenviar a Análisis}.
+\end{enumerate}
+
+\subsection*{Para el Analista Externo y el Gerente Externo}
+\begin{enumerate}
+  \item Revisar la píldora \textbf{Pendientes de Análisis} en la \textbf{Bandeja de Créditos y Solicitudes} (\texttt{/creditos}).
+  \item Abrir \textbf{Ver Legajo} y \textbf{Ver Transferencias} para corroborar documentación, montos e identidad del solicitante:
+  \begin{itemize}
+    \item Si falta información o hay errores, usar \botonui{Observar} indicando un motivo claro para el comercializador.
+    \item Si la documentación preliminar es correcta, presionar \botonui{Pasar a ANALIZADO}.
+  \end{itemize}
+  \item Una vez recibida la papelería firmada por el cliente, abrir \botonui{Subir Legajo Firmado} sobre el trámite en \texttt{ANALIZADO} y tildar \textbf{Marcar como Legajo Firmado} para que la solicitud pase automáticamente a \texttt{FIRMADO} y quede disponible para la revisión interna de la empresa.
+  \item \textit{Solo \rolbadge{Gerente Externo}:} controlar periódicamente \menupath{Equipo / Usuarios} y la pestaña \textbf{Organigrama Externo} para asegurar que no queden ramas con la alerta \textbf{Inactivo (Revisar rama)}, que cada integrante tenga asignados sus socios correctos y revisar la auditoría de acciones cuando sea necesario.
+\end{enumerate}
+
+\section{Glosario del portal externo}
+
+\begin{itemize}
+  \item \textbf{Socio Originador:} entidad o socio comercial habilitado para tu cuenta bajo el cual se evalúan políticas crediticias, tasas activas y solicitudes de crédito.
+  \item \textbf{Modo de Alcance (\texttt{PROPIO}, \texttt{SUBGRUPO}, \texttt{TODO\_SOCIO}):} regla que determina qué solicitudes y clientes podés visualizar: solo los tuyos (\texttt{PROPIO}), los de tu rama jerárquica más comercializadores compartidos (\texttt{SUBGRUPO}), o toda la cartera de tus socios asignados (\texttt{TODO\_SOCIO}).
+  \item \textbf{Aislamiento \textit{fail-closed}:} medida de seguridad por la cual un usuario externo sin Socios Originadores asignados no puede ver ni originar créditos ni clientes.
+  \item \textbf{Sistema Francés:} esquema de amortización de cuotas mensuales iguales donde al inicio se abona mayor proporción de interés y menor de capital, invirtiéndose esa relación hacia el final del plazo.
+  \item \textbf{Cuota Afectable:} cálculo en vivo de la capacidad máxima de cuota mensual del solicitante a partir de su \textbf{Perfil Transaccional}, descontando las obligaciones vigentes y las solicitudes previas que ya están en pre-aprobación.
+  \item \textbf{PEP / Sujeto Obligado / RePET:} controles regulatorios de prevención de lavado: \textit{Persona Expuesta Políticamente} (PEP), declaración de \textit{Sujeto Obligado} y verificación automática contra el \textit{Registro Público de Personas y Entidades vinculadas a actos de Terrorismo} (RePET).
+  \item \textbf{Flujo de Pre-Aprobación (\texttt{CARGANDO} a \texttt{FIRMADO}):} etapa de carga, análisis externo, observación y firma del legajo previa a la revisión interna de la empresa. Reserva cupo en \textbf{Cuota Afectable} aunque todavía no tenga cuotas definitivas emitidas.
+  \item \textbf{Legajo Firmado:} marca aplicada sobre el documento firmado y escaneado del cliente; es requisito obligatorio para que una solicitud en \texttt{ANALIZADO} avance a \texttt{FIRMADO}.
+  \item \textbf{Organigrama Externo:} vista jerárquica en árbol disponible en \menupath{Equipo / Usuarios} para el \rolbadge{Gerente Externo}, que exhibe supervisores, subordinados, socios asignados, alcances y alertas de ramas inactivas.
+\end{itemize}

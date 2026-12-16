@@ -1,0 +1,83 @@
+\chapter{Equipo, Usuarios y Organigrama (Exclusivo Gerente Externo)}
+
+La sección \menupath{Equipo / Usuarios} (\texttt{/usuarios}), titulada en pantalla \textbf{Mi Equipo y Organigrama}, está habilitada \textbf{exclusivamente para el perfil \rolbadge{Gerente Externo}}. Los usuarios con rol \rolbadge{Analista Externo} o \rolbadge{Comercializador} no ven este acceso en el menú lateral y cualquier intento de ingreso directo por URL los redirige automáticamente a \texttt{/creditos}.
+
+\section{Modelo de alcance jerárquico y reglas de gestión}
+
+La visibilidad de operaciones y la capacidad de administrar cuentas en \texttt{/usuarios} dependen de los \textbf{Socios Originadores asignados} y del \textbf{Modo de Alcance} configurado para cada usuario externo:
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=8.5mm and 5mm]
+    % Nodo raíz: Gerente Externo
+    \node[cmMgrNode, text width=5.2cm] (ge) {\rolbadge{Gerente Externo}\\{\scriptsize Alcance propio: \texttt{TODO\_SOCIO} o \texttt{SUBGRUPO}}\\{\scriptsize Gestiona equipo y Organigrama en \texttt{/usuarios}}};
+
+    % Nivel intermedio: Analista Externo SUBGRUPO y TODO_SOCIO
+    \node[cmNode, below left=10mm and -12mm of ge, text width=4.8cm] (aeSub) {\rolbadge{Analista Externo} (\texttt{SUBGRUPO})\\{\scriptsize Ve: propios + subárbol subordinado}\\{\scriptsize + comercializadores compartidos (N:M)}};
+    \node[cmNode, below right=10mm and -12mm of ge, text width=4.8cm] (aeTodo) {\rolbadge{Analista Externo} (\texttt{TODO\_SOCIO})\\{\scriptsize Ve: toda la cartera de sus socios}\\{\scriptsize (habilitado si Gerente es \texttt{TODO\_SOCIO})}};
+
+    % Nivel operativo: Comercializadores y caja de controles
+    \node[cmSuccessNode, below=10mm of aeSub, xshift=-1.1cm, text width=3.7cm] (c1) {\rolbadge{Comercializador}\\{\scriptsize Alcance fijo: \texttt{PROPIO}}\\ {\scriptsize (Subordinado directo)}};
+    \node[cmSuccessNode, below=10mm of aeTodo, xshift=1.1cm, text width=3.7cm] (c2) {\rolbadge{Comercializador}\\{\scriptsize Alcance fijo: \texttt{PROPIO}}\\ {\scriptsize (Otra rama del socio)}};
+    \node[cmWarnNode, below=10mm of aeSub, xshift=3.4cm, text width=4.0cm] (rules) {\textbf{Controles en \texttt{/usuarios}}\\ {\scriptsize $\bullet$ Solo Analista Ext. / Comerc.}\\ {\scriptsize $\bullet$ Mismos socios que el Gerente}\\ {\scriptsize $\bullet$ Sin ciclos ni auto-edición}};
+
+    % Flechas jerárquicas y compartidas
+    \draw[cmArrow] (ge.south) -- ++(0,-4mm) -| (aeSub.north);
+    \draw[cmArrow] (ge.south) -- ++(0,-4mm) -| (aeTodo.north);
+    \draw[cmArrow] (aeSub.south) -- ++(0,-4mm) -| (c1.north);
+    \draw[cmDashedArrow] (ge.east) -| node[above right, pos=0.25, font=\sffamily\scriptsize]{Supervisión} (c2.north);
+    \draw[cmDashedArrow] (aeSub.south east) -- node[above, font=\sffamily\scriptsize, sloped]{N:M compartido} (c2.north west);
+  \end{tikzpicture}
+  \caption{Modelo de alcance jerárquico (\texttt{PROPIO}, \texttt{SUBGRUPO} con asignación N:M y \texttt{TODO\_SOCIO}) y ámbito de gestión del Gerente Externo en \texttt{/usuarios}.}
+\end{figure}
+
+\subsection*{Límites exactos de gestión para el Gerente Externo}
+
+\begin{itemize}
+  \item \textbf{Roles administrables:} solo podés ver, crear y editar usuarios con rol \rolbadge{Analista Externo} o \rolbadge{Comercializador} dentro de tus mismos \textbf{Socios Originadores asignados}. No podés crear ni editar otros \rolbadge{Gerente Externo}, ni modificarte o eliminarte a vos mismo.
+  \item \textbf{Si tu propio alcance es \texttt{SUBGRUPO}:} ves y gestionás únicamente a los usuarios pertenecientes a tu subárbol jerárquico de subordinados. No podés asignar el modo \texttt{TODO\_SOCIO} a otros usuarios ni dejar vacío el campo \textbf{Supervisor directo} (toda cuenta creada queda dentro de tu rama).
+  \item \textbf{Si tu propio alcance es \texttt{TODO\_SOCIO}:} ves y gestionás a todos los \rolbadge{Analista Externo} y \rolbadge{Comercializador} vinculados a tus socios asignados, y podés asignar tanto \texttt{SUBGRUPO} como \texttt{TODO\_SOCIO} a los analistas externos.
+  \item \textbf{Protección contra ciclos:} el servidor impide asignar como supervisor a un subordinado propio o crear cadenas circulares de supervisión.
+\end{itemize}
+
+\section{Pestaña Listado de Usuarios}
+
+Al ingresar en \menupath{Equipo / Usuarios}, la primera pestaña es \textbf{Listado de Usuarios}. Arriba a la derecha tenés los botones \botonui{Limpiar Filtros}, \botonui{Exportar a Excel} (archivo \texttt{usuarios\_export.xlsx}) y \botonui{Nuevo Usuario}.
+
+La grilla muestra \textbf{10 columnas}: \textbf{ID}, \textbf{Nombre Completo}, \textbf{Email}, \textbf{Rol}, \textbf{Socios}, \textbf{Supervisor}, \textbf{Alcance}, \textbf{Comercializador}, \textbf{Estado} (\texttt{Activo}/\texttt{Inactivo}) y \textbf{Acciones}.
+
+\subsection*{Cómo crear o editar un usuario de tu equipo}
+
+Al hacer clic en \botonui{Nuevo Usuario} (o en \textbf{Editar Usuario} en una fila existente) se abre el formulario con estos campos:
+
+\begin{enumerate}
+  \item \textbf{Datos básicos:} \textbf{Nombre Completo}, \textbf{Email}, \textbf{Rol} (\rolbadge{Analista Externo} o \rolbadge{Comercializador}) y, al crear, \textbf{Contraseña} (debe cumplir \textbf{10 a 128 caracteres}, 1 mayúscula, 1 minúscula y 1 número o símbolo). Al editar, aparece la casilla \textbf{Usuario Activo} para habilitar o desactivar la cuenta.
+  \item \textbf{Socios Originadores asignados *:} tildá al menos un socio entre tus socios habilitados.
+  \item \textbf{Supervisor directo:} al crear un usuario nuevo, el sistema te preasigna automáticamente como supervisor directo; podés elegir otro usuario de tu rama habilitada cuando corresponda.
+  \item \textbf{Modo de Alcance:}
+  \begin{itemize}
+    \item Si elegís \rolbadge{Comercializador}, el alcance queda fijo en \texttt{PROPIO}.
+    \item Si elegís \rolbadge{Analista Externo}, podés elegir \texttt{SUBGRUPO} (y tildar \textbf{Comercializadores compartidos asignados} en relación N:M para que supervise también vendedores fuera de su rama directa) o \texttt{TODO\_SOCIO} (habilitado únicamente si vos como gerente tenés alcance \texttt{TODO\_SOCIO}).
+  \end{itemize}
+  \item \textbf{Comercializador vinculado:} al dar de alta un usuario nuevo podés dejar tildada la opción para \textbf{crear y vincular automáticamente} su registro en Comercializadores, o seleccionar uno ya existente al editar.
+\end{enumerate}
+
+\subsection*{Acciones disponibles por usuario en el listado}
+
+\begin{itemize}
+  \item \textbf{Editar Usuario:} abre el formulario para modificar socios, supervisor, alcance, comercializador o estado \textbf{Usuario Activo}.
+  \item \textbf{Cambiar Contraseña:} abre una ventana para asignar una nueva contraseña al subordinado respetando la política de complejidad (10 a 128 caracteres, mayúscula, minúscula y número o símbolo).
+  \item \textbf{Ver Auditoría:} abre \textbf{Historial de Acciones: \textless{}Nombre\textgreater{}} con las últimas 100 acciones del usuario en la plataforma, detallando \textbf{Fecha y Hora}, \textbf{Acción}, \textbf{Método}, \textbf{Ruta} e \textbf{IP}.
+  \item \textbf{Borrar Usuario:} elimina la cuenta únicamente si \textbf{no posee subordinados ni créditos creados asociados}. Si el usuario ya originó solicitudes o tiene equipo a cargo, el sistema bloquea el borrado e indica utilizar la desactivación (destildar \textbf{Usuario Activo} desde \textbf{Editar Usuario}).
+\end{itemize}
+
+\section{Pestaña Organigrama Externo}
+
+La segunda pestaña, \textbf{Organigrama Externo}, muestra la estructura jerárquica en árbol de tu equipo visible:
+
+\begin{itemize}
+  \item \textbf{Selector superior:} permite \textbf{Filtrar por Socio Originador} (\textit{Todos los Socios} o uno puntual de tus socios asignados) y muestra el contador \textbf{Total nodos visibles: N}.
+  \item \textbf{Tarjetas de cada integrante:} exhiben nombre completo, correo electrónico, insignia de rol, insignia de modo de alcance (\texttt{PROPIO}, \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}), socios asignados, comercializador vinculado, comercializadores compartidos y estado (\textbf{Activo} o \textbf{Inactivo}).
+  \item \textbf{Alerta de rama inconsistente:} si una cuenta superior fue desactivada pero conserva usuarios activos debajo de ella, su tarjeta se destaca con borde rojo y la etiqueta \textbf{Inactivo (Revisar rama)} para que reasignes el supervisor o reactives la cuenta.
+  \item \textbf{Edición directa:} cada tarjeta subordinada incluye el botón \botonui{Editar} para ajustar su configuración sin volver a la pestaña de listado (el botón permanece oculto sobre tu propia tarjeta).
+\end{itemize}

@@ -1,0 +1,106 @@
+\chapter{Introducción, Perfiles Externos y Primer Ingreso}
+
+Bienvenido al portal de usuarios externos de \textbf{Credit Manager}, la plataforma web diseñada para gestionar la originación comercial, el armado y seguimiento de legajos, la evaluación previa de solicitudes y la consulta de tus clientes y operaciones habilitadas.
+
+Este manual está dirigido exclusivamente a quienes operan con perfiles externos. Vas a encontrar instrucciones directas, paso a paso, enfocadas en qué pantalla abrir, qué datos completar, qué botones presionar y qué validaciones automáticas vas a ver en cada etapa del trámite.
+
+\section{Los tres perfiles del portal externo}
+
+Cuando iniciás sesión en \textbf{Credit Manager} con una cuenta externa, la plataforma adapta automáticamente la interfaz para mostrarte únicamente las pantallas de originación y seguimiento correspondientes a tu rol:
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{3.9cm}|p{11.3cm}|}
+    \hline
+    \textbf{Perfil Externo} & \textbf{Qué podés hacer en el portal} \\
+    \hline
+    \rolbadge{Comercializador} & Operás con alcance estrictamente \textbf{PROPIO} dentro de tus Socios Originadores asignados. Podés simular cuotas, cargar nuevas solicitudes de crédito en estado \texttt{CARGANDO}, editar solicitudes propias aún en carga u observadas, descargar la papelería, adjuntar documentos al legajo, enviar o reenviar solicitudes a análisis (\texttt{PENDIENTE\_ANALISIS}), cancelar solicitudes propias en \texttt{CARGANDO} y consultar tus clientes y su cuenta corriente en modo solo lectura. \\
+    \hline
+    \rolbadge{Analista Externo} & Operás con alcance \textbf{SUBGRUPO} (tus solicitudes, las de tu equipo subordinado y comercializadores compartidos) o \textbf{TODO\_SOCIO} (toda la cartera de tus socios asignados). Además de simular y originar solicitudes, revisás trámites en \texttt{PENDIENTE\_ANALISIS}, los observás (\texttt{OBSERVADO}) indicando qué corregir, los pre-aprobás pasando a \texttt{ANALIZADO}, rechazás trámites inválidos (\texttt{RECHAZADO}) y subís el legajo firmado para llevar la solicitud a \texttt{FIRMADO}. \\
+    \hline
+    \rolbadge{Gerente Externo} & Reúne todas las facultades operativas y de revisión previa del \rolbadge{Analista Externo} dentro de su alcance (\textbf{SUBGRUPO} o \textbf{TODO\_SOCIO}) y suma un acceso exclusivo en el menú lateral: \menupath{Equipo / Usuarios} (\texttt{/usuarios}), desde donde administra las cuentas de \rolbadge{Analista Externo} y \rolbadge{Comercializador} de su red, cambia sus contraseñas, consulta su auditoría de acciones y visualiza el \textbf{Organigrama Externo}. \\
+    \hline
+  \end{tabular}
+  \caption{Alcance operativo de los tres perfiles externos habilitados en Credit Manager.}
+\end{table}
+
+\section{Socios Originadores asignados y aislamiento de datos}
+
+Toda cuenta externa opera vinculada a uno o más \textbf{Socios Originadores} asignados al momento del alta. En la parte superior del menú lateral izquierdo vas a ver siempre el recuadro informativo \textbf{Socios habilitados} con los nombres de los socios con los que podés trabajar.
+
+\begin{alerta}[Regla de aislamiento estricto (\textit{fail-closed})]
+Si por algún motivo tu usuario no tuviera ningún Socio Originador asignado, el portal bloquea por seguridad toda visualización y originación de solicitudes o clientes hasta que un supervisor habilitado te asigne al menos un socio. Del mismo modo, en el listado de clientes y en la bandeja de créditos solo ves operaciones pertenecientes a tus socios asignados y dentro de tu modo de alcance (\texttt{PROPIO}, \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}).
+\end{alerta}
+
+\section{Acceso web, seguridad de sesión y menú adaptativo}
+
+No necesitás instalar ningún programa en tu computadora. Abrí un navegador web actualizado (Google Chrome, Microsoft Edge o Mozilla Firefox) e ingresá a la dirección web provista por la empresa o tu supervisor.
+
+\begin{enumerate}
+  \item Al abrir el enlace, accedés a la pantalla de inicio de sesión (\texttt{/login}).
+  \item Completá el campo \textbf{Correo Electrónico} con el mail con el que registraron tu usuario.
+  \item Escribí tu clave en el campo \textbf{Contraseña}.
+  \item Hacé clic en \botonui{Iniciar Sesión}. Si las credenciales son válidas y tu usuario está activo, la plataforma te redirige automáticamente a la \textbf{Bandeja de Créditos y Solicitudes} (\texttt{/creditos}).
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=7.5mm and 5mm]
+    % Fila superior: Login -> Validación -> Redirección
+    \node[cmNode, text width=2.8cm] (login) {Ingreso en \texttt{/login}\\{\scriptsize Email + Contraseña}};
+    \node[cmDecision, right=5.5mm of login, text width=2.1cm] (check) {¿Credenciales\\válidas y activo?};
+    \node[cmErrNode, below=9mm of check, text width=3.8cm] (lock) {Error de acceso\\{\scriptsize Inactivo: \textit{Usuario inactivo}}\\ {\scriptsize 5 fallos $\rightarrow$ bloqueo \textbf{15 min}}};
+
+    \node[cmSuccessNode, right=6mm of check, text width=3.5cm] (home) {Redirección automática\\a \texttt{/creditos}\\{\scriptsize (Bandeja de Solicitudes)}};
+
+    % Bifurcación de menú lateral
+    \node[cmDecision, below=10mm of home, text width=2.3cm] (role) {¿Qué perfil\\externo sos?};
+
+    \node[cmNode, below=10mm of role, xshift=-5.8cm, text width=5.1cm] (menu4) {\textbf{Menú lateral de 4 accesos}\\{\scriptsize (\rolbadge{Comercializador} / \rolbadge{Analista Externo})}\\[2pt]{\scriptsize 1. Alta de Crédito $\cdot$ 2. Simulador de Cuotas}\\{\scriptsize 3. Listado de Créditos $\cdot$ 4. Listado de Clientes}};
+
+    \node[cmMgrNode, right=6mm of menu4, text width=5.1cm] (menu5) {\textbf{Menú lateral de 5 accesos}\\{\scriptsize (\rolbadge{Gerente Externo})}\\[2pt]{\scriptsize Los mismos 4 accesos anteriores}\\{\scriptsize \textbf{+ 5. Equipo / Usuarios} (\texttt{/usuarios})}};
+
+    % Ciclo de sesión debajo de login
+    \node[cmWarnNode, below=19mm of login, text width=3.8cm] (session) {\textbf{Control de Sesión Activa}\\{\scriptsize Renueva cada \textbf{14 min}}\\ {\scriptsize Cierra por inactividad (\textbf{30 min})}};
+
+    % Flechas
+    \draw[cmArrow] (login) -- (check);
+    \draw[cmArrow] (check) -- node[right, font=\sffamily\scriptsize]{No} (lock);
+    \draw[cmArrow] (check) -- node[above, font=\sffamily\scriptsize]{Sí} (home);
+    \draw[cmArrow] (home) -- (role);
+    \draw[cmArrow] (role.south) -- ++(0,-4mm) -| node[above left, pos=0.75, font=\sffamily\scriptsize]{Comerc. / Analista} (menu4.north);
+    \draw[cmArrow] (role.south) -- ++(0,-4mm) -| node[above right, pos=0.75, font=\sffamily\scriptsize]{Gerente Ext.} (menu5.north);
+    \draw[cmDashedArrow] (lock.south west) -- (session.north east);
+    \draw[cmDashedArrow] (session.west) -| node[below left, pos=0.25, font=\sffamily\scriptsize]{Expira} (login.south);
+  \end{tikzpicture}
+  \caption{Flujo de acceso al portal externo, bloqueo preventivo, redirección inicial, menú adaptativo por rol y ciclo de sesión.}
+\end{figure}
+
+\subsection*{Reglas de seguridad al ingresar y durante la jornada}
+
+\begin{itemize}
+  \item \textbf{Bloqueo preventivo ante intentos fallidos:} si ingresás una contraseña incorrecta \textbf{5 veces seguidas}, el sistema bloquea preventivamente nuevos intentos durante \textbf{15 minutos}. Esperá ese lapso antes de volver a intentar o pedile a tu \rolbadge{Gerente Externo} (o a la empresa) que restablezca tu clave.
+  \item \textbf{Usuario desactivado:} si tu cuenta fue dada de baja temporalmente, al intentar ingresar verás el aviso \textit{``Usuario inactivo''}.
+  \item \textbf{Bloqueo de rutas fuera del portal:} si intentás escribir manualmente en el navegador una dirección ajena a tus permisos (por ejemplo, \texttt{/usuarios} siendo \rolbadge{Comercializador} o \rolbadge{Analista Externo}), el portal te redirige automáticamente a \texttt{/creditos}.
+  \item \textbf{Renovación silenciosa e inactividad:} mientras trabajás (moviendo el mouse, escribiendo o haciendo clic), tu sesión se renueva automáticamente cada \textbf{14 minutos}. Si dejás la pantalla sin actividad durante \textbf{30 minutos} seguidos, la plataforma cierra la sesión mostrando el aviso \textit{``Su sesión ha expirado por inactividad. Por favor, vuelva a iniciar sesión.''} y vuelve a \texttt{/login}.
+\end{itemize}
+
+\section{Cómo cambiar tu contraseña propia}
+
+Apenas ingresás por primera vez con la clave provisoria que te entregaron, cambiá tu contraseña por una clave personal segura:
+
+\begin{enumerate}
+  \item En la barra superior derecha, junto a tu nombre y rol, hacé clic en el botón \botonui{Cambiar Contraseña}.
+  \item En la ventana emergente \textbf{Cambiar Contraseña}, completá los tres campos:
+  \begin{itemize}
+    \item \textbf{Contraseña Actual:} escribí tu clave vigente.
+    \item \textbf{Nueva Contraseña:} ingresá tu nueva clave cumpliendo obligatoriamente con la política de seguridad del sistema: entre \textbf{10 y 128 caracteres}, con al menos \textbf{una letra mayúscula}, \textbf{una letra minúscula} y \textbf{un número o carácter especial} (además debe ser distinta a la contraseña actual).
+    \item \textbf{Confirmar Nueva Contraseña:} volvé a escribir exactamente la misma clave nueva.
+  \end{itemize}
+  \item Presioná \botonui{Cambiar Contraseña} para guardar. Si la nueva clave no coincide o no cumple los requisitos de complejidad, verás el detalle del error en pantalla antes de confirmar.
+\end{enumerate}
+
+\begin{consejo}[Descargá siempre este manual desde la barra superior]
+En la esquina superior derecha tenés disponible en todo momento el botón \botonui{Instructivo Externo} (junto a \botonui{Cambiar Contraseña} y \botonui{Cerrar Sesión}). Al hacer clic, descargás automáticamente la versión actualizada en PDF de este manual operativo exclusivo para usuarios externos.
+\end{consejo}

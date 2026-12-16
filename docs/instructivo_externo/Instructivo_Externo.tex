@@ -1,0 +1,550 @@
+\documentclass[11pt,a4paper]{report}
+
+% ==============================================================================
+% 1. CODIFICACIÓN, IDIOMA Y TIPOGRAFÍA (Paquetes verificados en MiKTeX)
+% ==============================================================================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{microtype}
+
+% Tipografía sans-serif moderna acorde a la interfaz web
+\renewcommand{\familydefault}{\sfdefault}
+
+% ==============================================================================
+% 2. DISEÑO DE PÁGINA, COLORES Y ENCABEZADOS
+% ==============================================================================
+\usepackage[margin=20mm,top=24mm,bottom=24mm]{geometry}
+\usepackage[dvipsnames,HTML]{xcolor}
+\usepackage{fancyhdr}
+
+\setlength{\parskip}{6pt}
+\setlength{\parindent}{0pt}
+\setlength{\headheight}{24pt}
+\emergencystretch=2.5em
+\renewcommand{\_}{\textunderscore\allowbreak}
+
+% Paleta oficial de Credit Manager
+\definecolor{cmDarkBg}{HTML}{0B0E14}
+\definecolor{cmSurface}{HTML}{161B22}
+\definecolor{cmPrimary}{HTML}{3B82F6}
+\definecolor{cmPrimaryDark}{HTML}{2563EB}
+\definecolor{cmEmerald}{HTML}{10B981}
+\definecolor{cmError}{HTML}{EF4444}
+\definecolor{cmWarning}{HTML}{F59E0B}
+\definecolor{cmLightText}{HTML}{F8FAFC}
+\definecolor{cmSlate}{HTML}{94A3B8}
+\definecolor{cmMuted}{HTML}{64748B}
+\definecolor{cmCap}{HTML}{4CAF50}
+\definecolor{cmInt}{HTML}{FF9800}
+\definecolor{cmCyan}{HTML}{00BCD4}
+\definecolor{cmPurple}{HTML}{9C27B0}
+\definecolor{cmBlueTab}{HTML}{2196F3}
+\definecolor{cmPink}{HTML}{E91E63}
+
+% Colores semánticos de apoyo para estados y fondos suaves de lectura
+\definecolor{cmBadgeApproved}{HTML}{339AF0}
+\definecolor{cmBadgeSigned}{HTML}{845EF7}
+\definecolor{cmBadgeActive}{HTML}{51CF66}
+\definecolor{cmBadgeMoroso}{HTML}{FCC419}
+\definecolor{cmBadgeBad}{HTML}{FF6B6B}
+\definecolor{cmBadgeRejected}{HTML}{FF922B}
+\definecolor{cmJudicial}{HTML}{CC5DE8}
+
+% ==============================================================================
+% 3. TABLAS, CAJAS VISUALES Y TIKZ
+% ==============================================================================
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{calc}
+\usepackage{ragged2e}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+
+\usetikzlibrary{babel,shapes.geometric,arrows.meta,positioning,calc,fit,backgrounds}
+
+\setlength{\extrarowheight}{3pt}
+\renewcommand{\arraystretch}{1.2}
+
+\captionsetup{
+    font={small,sf},
+    labelfont={bf,color=cmPrimaryDark},
+    textfont={color=cmDarkBg},
+    justification=centering,
+    skip=6pt
+}
+
+% ==============================================================================
+% 4. HIPERVÍNCULOS Y MARCADORES PDF
+% ==============================================================================
+\usepackage{hyperref}
+\usepackage{bookmark}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=cmPrimaryDark,
+    urlcolor=cmPrimary,
+    citecolor=cmEmerald,
+    pdftitle={Credit Manager - Manual Operativo para Usuarios Externos},
+    pdfauthor={Credit Manager},
+    pdfsubject={Portal Externo — Guía Operativa Paso a Paso},
+    bookmarksnumbered=true,
+    bookmarksopen=true
+}
+
+% ==============================================================================
+% 5. ESTILO DE CAPÍTULOS, SECCIONES Y ENCABEZADOS / PIES EJECUTIVOS
+% ==============================================================================
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{2}
+
+\makeatletter
+\renewcommand{\chaptermark}[1]{\markboth{Capítulo \thechapter.\ #1}{}}
+\renewcommand{\sectionmark}[1]{\markright{\thesection\ #1}}
+
+% Estilo para capítulos numerados
+\def\@makechapterhead#1{%
+  \vspace*{4pt}%
+  {\parindent \z@ \raggedright \normalfont\sffamily
+    \begin{tikzpicture}[baseline=(badge.base)]
+      \node[
+        rectangle,
+        rounded corners=3pt,
+        fill=cmPrimary,
+        text=cmLightText,
+        font=\sffamily\footnotesize\bfseries,
+        inner xsep=8pt,
+        inner ysep=3.5pt
+      ] (badge) {CAPÍTULO \thechapter};
+      \draw[cmEmerald, line width=1.8pt]
+        ([xshift=8pt]badge.east) -- ++(28mm,0);
+    \end{tikzpicture}\par\nobreak
+    \vspace{7pt}%
+    \begin{tabular}{@{}!{\color{cmPrimary}\vrule width 3.5pt}@{\hspace{10pt}}p{\dimexpr\textwidth-14pt\relax}@{}}
+      \raggedright\fontsize{22}{26}\selectfont\bfseries\color{cmDarkBg}#1
+    \end{tabular}\par\nobreak
+    \vspace{6pt}%
+    {\color{cmSlate!45}\hrule height 0.8pt}%
+    \vspace{16pt}%
+  }%
+}
+
+% Estilo para capítulos no numerados (Índice General)
+\def\@makeschapterhead#1{%
+  \vspace*{4pt}%
+  {\parindent \z@ \raggedright \normalfont\sffamily
+    \begin{tabular}{@{}!{\color{cmEmerald}\vrule width 3.5pt}@{\hspace{10pt}}p{\dimexpr\textwidth-14pt\relax}@{}}
+      \raggedright\fontsize{20}{24}\selectfont\bfseries\color{cmDarkBg}#1
+    \end{tabular}\par\nobreak
+    \vspace{6pt}%
+    {\color{cmSlate!45}\hrule height 0.8pt}%
+    \vspace{14pt}%
+  }%
+}
+
+% Estilo limpio para secciones y subsecciones
+\renewcommand\section{\@startsection{section}{1}{\z@}%
+  {-16pt \@plus -4pt \@minus -2pt}%
+  {6pt \@plus 2pt}%
+  {\normalfont\sffamily\Large\bfseries\color{cmPrimaryDark}}}
+
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
+  {-12pt \@plus -3pt \@minus -2pt}%
+  {4pt \@plus 2pt}%
+  {\normalfont\sffamily\large\bfseries\color{cmDarkBg}}}
+
+\renewcommand\subsubsection{\@startsection{subsubsection}{3}{\z@}%
+  {-8pt \@plus -2pt \@minus -1pt}%
+  {3pt \@plus 1pt}%
+  {\normalfont\sffamily\normalsize\bfseries\color{cmMuted}}}
+\makeatother
+
+% Configuración fancyhdr
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\footnotesize\color{cmMuted}\textbf{Credit Manager} \textcolor{cmSlate}{|} Manual Operativo para Usuarios Externos}
+\fancyhead[R]{\sffamily\footnotesize\color{cmPrimaryDark}\nouppercase{\leftmark}}
+\fancyfoot[L]{\sffamily\footnotesize\color{cmMuted}Portal Externo — Guía Paso a Paso}
+\fancyfoot[R]{\sffamily\footnotesize\color{cmDarkBg}\textbf{Página \thepage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{cmSlate!40}\leaders\hrule height \headrulewidth\hfill}}
+\renewcommand{\footrule}{\hbox to\headwidth{\color{cmSlate!40}\leaders\hrule height \footrulewidth\hfill}}
+
+% Primera página de cada capítulo (estilo plain limpio)
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[L]{\sffamily\footnotesize\color{cmMuted}Portal Externo — Guía Paso a Paso}%
+  \fancyfoot[R]{\sffamily\footnotesize\color{cmDarkBg}\textbf{Página \thepage}}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0.4pt}%
+  \renewcommand{\footrule}{\hbox to\headwidth{\color{cmSlate!40}\leaders\hrule height \footrulewidth\hfill}}%
+}
+
+% ==============================================================================
+% 6. ENTORNOS Y MACROS COMPARTIDAS DEL MANUAL
+% ==============================================================================
+
+% Ícono vectorial [i] para Consejo práctico
+\newcommand{\cmInfoIcon}{%
+  \begin{tikzpicture}[baseline=-0.55ex]
+    \fill[cmEmerald] (0,0) circle (5.5pt);
+    \node[text=cmLightText, font=\sffamily\scriptsize\bfseries] at (0,0) {i};
+  \end{tikzpicture}%
+}
+
+% Ícono vectorial [!] para Alerta
+\newcommand{\cmWarnIcon}{%
+  \begin{tikzpicture}[baseline=-0.55ex]
+    \fill[cmWarning] (0,0) circle (5.5pt);
+    \node[text=cmDarkBg, font=\sffamily\scriptsize\bfseries] at (0,0) {!};
+  \end{tikzpicture}%
+}
+
+% 6.1 Caja Consejo Práctico
+\newtcolorbox{consejo}[1][Consejo práctico]{%
+  colback=cmEmerald!6,
+  colframe=cmEmerald,
+  colbacktitle=cmEmerald!16,
+  coltitle=cmDarkBg,
+  boxrule=0.8pt,
+  leftrule=3.5pt,
+  arc=4pt,
+  top=7pt,
+  bottom=7pt,
+  left=10pt,
+  right=10pt,
+  before skip=10pt,
+  after skip=10pt,
+  fonttitle=\sffamily\bfseries\small,
+  title={\cmInfoIcon\hspace{6pt}#1}
+}
+
+% 6.2 Caja Alerta
+\newtcolorbox{alerta}[1][¡Atención!]{%
+  colback=cmWarning!8,
+  colframe=cmWarning,
+  colbacktitle=cmWarning!20,
+  coltitle=cmDarkBg,
+  boxrule=0.8pt,
+  leftrule=3.5pt,
+  arc=4pt,
+  top=7pt,
+  bottom=7pt,
+  left=10pt,
+  right=10pt,
+  before skip=10pt,
+  after skip=10pt,
+  fonttitle=\sffamily\bfseries\small,
+  title={\cmWarnIcon\hspace{6pt}#1}
+}
+
+% 6.3 Badges y componentes de interfaz en línea
+\newcommand{\rolbadge}[1]{%
+  \tcbox[
+    on line,
+    arc=3pt,
+    boxrule=0.6pt,
+    boxsep=1.2pt,
+    left=4pt,
+    right=4pt,
+    top=1pt,
+    bottom=1pt,
+    colback=cmPrimary!12,
+    colframe=cmPrimary!75,
+    coltext=cmPrimaryDark,
+    fontupper=\sffamily\footnotesize\bfseries
+  ]{#1}%
+}
+
+\newcommand{\menupath}[1]{%
+  \tcbox[
+    on line,
+    arc=2.5pt,
+    boxrule=0.5pt,
+    boxsep=1.2pt,
+    left=4pt,
+    right=4pt,
+    top=1pt,
+    bottom=1pt,
+    colback=cmSlate!14,
+    colframe=cmSlate!50,
+    coltext=cmDarkBg,
+    fontupper=\sffamily\footnotesize\bfseries
+  ]{#1}%
+}
+
+\newcommand{\botonui}[1]{%
+  \tcbox[
+    on line,
+    arc=3pt,
+    boxrule=0.6pt,
+    boxsep=1.2pt,
+    left=4.5pt,
+    right=4.5pt,
+    top=1pt,
+    bottom=1pt,
+    colback=cmPrimary,
+    colframe=cmPrimaryDark,
+    coltext=cmLightText,
+    fontupper=\sffamily\footnotesize\bfseries
+  ]{#1}%
+}
+
+% ==============================================================================
+% 7. ESTILOS TIKZ COMPARTIDOS PARA DIAGRAMAS DE NEGOCIO
+% ==============================================================================
+\tikzset{
+  cmNode/.style={
+    rectangle,
+    rounded corners=4pt,
+    draw=cmPrimary,
+    line width=1pt,
+    fill=cmLightText,
+    text=cmDarkBg,
+    font=\sffamily\small\bfseries,
+    align=center,
+    inner xsep=7pt,
+    inner ysep=5pt,
+    minimum height=8.5mm,
+    minimum width=22mm
+  },
+  cmMgrNode/.style={
+    rectangle,
+    rounded corners=4pt,
+    draw=cmBadgeSigned,
+    line width=1.1pt,
+    fill=cmBadgeSigned!13,
+    text=cmDarkBg,
+    font=\sffamily\small\bfseries,
+    align=center,
+    inner xsep=7pt,
+    inner ysep=5pt,
+    minimum height=8.5mm,
+    minimum width=22mm
+  },
+  cmSuccessNode/.style={
+    rectangle,
+    rounded corners=4pt,
+    draw=cmEmerald,
+    line width=1.1pt,
+    fill=cmEmerald!13,
+    text=cmDarkBg,
+    font=\sffamily\small\bfseries,
+    align=center,
+    inner xsep=7pt,
+    inner ysep=5pt,
+    minimum height=8.5mm,
+    minimum width=22mm
+  },
+  cmWarnNode/.style={
+    rectangle,
+    rounded corners=4pt,
+    draw=cmWarning,
+    line width=1.1pt,
+    fill=cmWarning!15,
+    text=cmDarkBg,
+    font=\sffamily\small\bfseries,
+    align=center,
+    inner xsep=7pt,
+    inner ysep=5pt,
+    minimum height=8.5mm,
+    minimum width=22mm
+  },
+  cmErrNode/.style={
+    rectangle,
+    rounded corners=4pt,
+    draw=cmError,
+    line width=1.1pt,
+    fill=cmError!12,
+    text=cmDarkBg,
+    font=\sffamily\small\bfseries,
+    align=center,
+    inner xsep=7pt,
+    inner ysep=5pt,
+    minimum height=8.5mm,
+    minimum width=22mm
+  },
+  cmDecision/.style={
+    diamond,
+    aspect=2.1,
+    draw=cmPrimaryDark,
+    line width=1.1pt,
+    fill=cmPrimary!10,
+    text=cmDarkBg,
+    font=\sffamily\footnotesize\bfseries,
+    align=center,
+    inner sep=3.5pt
+  },
+  cmArrow/.style={
+    -{Stealth[length=2.4mm,width=1.7mm]},
+    draw=cmDarkBg!75,
+    line width=0.95pt,
+    rounded corners=3pt
+  },
+  cmDashedArrow/.style={
+    -{Stealth[length=2.3mm,width=1.6mm]},
+    draw=cmMuted,
+    line width=0.9pt,
+    dashed,
+    rounded corners=3pt
+  },
+  cmBadge/.style={
+    rectangle,
+    rounded corners=3pt,
+    fill=cmDarkBg,
+    draw=cmPrimary,
+    line width=0.6pt,
+    text=cmLightText,
+    font=\sffamily\scriptsize\bfseries,
+    inner xsep=5pt,
+    inner ysep=2.5pt
+  }
+}
+
+% ==============================================================================
+% 8. CUERPO DEL DOCUMENTO
+% ==============================================================================
+\begin{document}
+
+% ------------------------------------------------------------------------------
+% PORTADA EJECUTIVA OSCURA
+% ------------------------------------------------------------------------------
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \thispagestyle{empty}
+  \begin{tikzpicture}[remember picture, overlay]
+    % Fondo oscuro principal
+    \fill[cmDarkBg] (current page.south west) rectangle (current page.north east);
+
+    % Acentos geométricos vectoriales superiores e inferiores
+    \fill[cmSurface] ([xshift=-12mm,yshift=12mm]current page.north east)
+      -- ([xshift=-98mm,yshift=12mm]current page.north east)
+      -- ([xshift=-12mm,yshift=-84mm]current page.north east) -- cycle;
+
+    \draw[cmPrimary, line width=1.4pt, opacity=0.45]
+      ([xshift=-115mm]current page.north east) -- ([yshift=-102mm]current page.north east);
+    \draw[cmEmerald, line width=1pt, opacity=0.45]
+      ([xshift=-95mm]current page.north east) -- ([yshift=-82mm]current page.north east);
+
+    % Cuadrícula sutil decorativa en esquina superior derecha
+    \foreach \i in {0,1,2,3,4} {
+      \foreach \j in {0,1,2,3} {
+        \fill[cmPrimary, opacity=0.18]
+          ([xshift={-22mm-\i*9mm},yshift={-22mm-\j*9mm}]current page.north east) circle (1.2pt);
+      }
+    }
+
+    % Geometría inferior izquierda
+    \fill[cmPrimary, opacity=0.85]
+      (current page.south west) rectangle ([xshift=6mm,yshift=34mm]current page.south west);
+    \fill[cmEmerald, opacity=0.9]
+      ([xshift=6mm]current page.south west) rectangle ([xshift=10mm,yshift=34mm]current page.south west);
+
+    % Emblema vectorial geométrico de Credit Manager (arriba izquierda)
+    \begin{scope}[shift={([xshift=22mm,yshift=-34mm]current page.north west)}]
+      \fill[cmSurface, rounded corners=6pt] (0,0) rectangle (18mm,18mm);
+      \draw[cmPrimary, line width=1.2pt, rounded corners=6pt] (0,0) rectangle (18mm,18mm);
+      \fill[cmPrimary, rounded corners=1pt] (3.8mm,4mm) rectangle (6.6mm,9.5mm);
+      \fill[cmEmerald, rounded corners=1pt] (7.8mm,4mm) rectangle (10.6mm,13.5mm);
+      \fill[cmLightText, rounded corners=1pt] (11.8mm,4mm) rectangle (14.6mm,11.5mm);
+    \end{scope}
+
+    % Etiqueta superior derecha de documento
+    \node[
+      anchor=west,
+      rectangle,
+      rounded corners=3pt,
+      fill=cmSurface,
+      draw=cmEmerald,
+      line width=0.8pt,
+      text=cmEmerald,
+      font=\sffamily\footnotesize\bfseries,
+      inner xsep=9pt,
+      inner ysep=4.5pt
+    ] at ([xshift=46mm,yshift=-25mm]current page.north west)
+      {MANUAL OPERATIVO — PORTAL EXTERNO};
+
+    % Título y subtítulo principales
+    \node[anchor=north west, text=cmLightText, font=\sffamily\fontsize{38}{42}\selectfont\bfseries]
+      (mainTitle) at ([xshift=22mm,yshift=-62mm]current page.north west) {Credit Manager};
+
+    \node[anchor=north west, text=cmEmerald, font=\sffamily\fontsize{19}{23}\selectfont\bfseries]
+      (subTitle) at ([xshift=22mm,yshift=-80mm]current page.north west) {Manual Operativo para Usuarios Externos};
+
+    % Barra de acento bicolor
+    \fill[cmPrimary] ([xshift=22mm,yshift=-94mm]current page.north west) rectangle ++(36mm,1.8mm);
+    \fill[cmEmerald] ([xshift=58mm,yshift=-94mm]current page.north west) rectangle ++(18mm,1.8mm);
+
+    % Descripción ejecutiva breve
+    \node[
+      anchor=north west,
+      text=cmSlate,
+      font=\sffamily\normalsize,
+      text width=148mm,
+      align=left
+    ] at ([xshift=22mm,yshift=-103mm]current page.north west)
+      {Guía práctica exclusiva para los perfiles externos de originación delegada (\textbf{Comercializador}, \textbf{Analista Externo} y \textbf{Gerente Externo}): acceso seguro, simulación de cuotas, carga de solicitudes en 5 pasos, gestión de legajos, seguimiento de trámites, padrón de clientes y administración de equipos.};
+
+    % Tarjeta oscura resumen de alcance del manual
+    \node[
+      anchor=north west,
+      rectangle,
+      rounded corners=6pt,
+      fill=cmSurface,
+      draw=cmSlate!30,
+      line width=0.7pt,
+      inner xsep=14pt,
+      inner ysep=14pt,
+      text width=148mm,
+      align=left
+    ] (scopeCard) at ([xshift=22mm,yshift=-135mm]current page.north west) {%
+      {\color{cmLightText}\sffamily\small\bfseries QUÉ VAS A ENCONTRAR EN ESTE MANUAL}\\[8pt]
+      {\color{cmEmerald}\sffamily\small\bfseries 01.}\hspace{5pt}{\color{cmLightText}\sffamily\small Primer ingreso, roles externos, socios habilitados y seguridad de sesión}\\[5pt]
+      {\color{cmEmerald}\sffamily\small\bfseries 02.}\hspace{5pt}{\color{cmLightText}\sffamily\small Navegación, filtros avanzados tipo Excel y Simulador de Cuotas}\\[5pt]
+      {\color{cmEmerald}\sffamily\small\bfseries 03.}\hspace{5pt}{\color{cmLightText}\sffamily\small Asistente de Alta de Crédito en 5 pasos, validaciones y corrección de observados}\\[5pt]
+      {\color{cmEmerald}\sffamily\small\bfseries 04.}\hspace{5pt}{\color{cmLightText}\sffamily\small Bandeja de Créditos, flujo de pre-aprobación, papelería y legajos firmados}\\[5pt]
+      {\color{cmEmerald}\sffamily\small\bfseries 05.}\hspace{5pt}{\color{cmLightText}\sffamily\small Listado de Clientes, Cuenta Corriente en solo lectura y Equipo / Organigrama}
+    };
+
+    % Barra vertical de acento sobre la tarjeta
+    \fill[cmPrimary]
+      (scopeCard.north west) rectangle ([xshift=3.5pt]scopeCard.south west);
+
+    % Pie institucional genérico de portada
+    \draw[cmSlate!30, line width=0.6pt]
+      ([xshift=22mm,yshift=38mm]current page.south west) -- ([xshift=-22mm,yshift=38mm]current page.south east);
+
+    \node[anchor=west, text=cmLightText, font=\sffamily\normalsize\bfseries]
+      at ([xshift=22mm,yshift=26mm]current page.south west)
+      {Portal Externo — Guía Paso a Paso};
+
+    \node[anchor=east, text=cmSlate, font=\sffamily\small]
+      at ([xshift=-22mm,yshift=26mm]current page.south east)
+      {Plataforma Web Credit Manager};
+  \end{tikzpicture}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+\pagenumbering{arabic}
+
+% ------------------------------------------------------------------------------
+% ÍNDICE GENERAL
+% ------------------------------------------------------------------------------
+\tableofcontents
+\newpage
+
+% ------------------------------------------------------------------------------
+% CAPÍTULOS MODULARES DEL INSTRUCTIVO EXTERNO
+% ------------------------------------------------------------------------------
+\input{secciones/01_introduccion_acceso_portal}
+\input{secciones/02_navegacion_filtros_simulador}
+\input{secciones/03_alta_edicion_solicitudes}
+\input{secciones/04_bandeja_creditos_flujo_legajos}
+\input{secciones/05_clientes_cuenta_corriente}
+\input{secciones/06_equipo_usuarios_organigrama}
+\input{secciones/07_referencia_rapida_checklist}
+
+\end{document}

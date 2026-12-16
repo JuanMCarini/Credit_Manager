@@ -21,6 +21,12 @@ PUBLIC_ASSETS_DIR = (ROOT_DIR / "data" / "public").resolve()
 UPLOADS_BASE_DIR = (ROOT_DIR / "data" / "uploads").resolve()
 INSTRUCTIVO_PDF_PATH = (ROOT_DIR / "docs" / "instructivo" / "Instructivo.pdf").resolve()
 INSTRUCTIVO_FALLBACK_PDF_PATH = (PUBLIC_ASSETS_DIR / "Instructivo.pdf").resolve()
+INSTRUCTIVO_EXTERNO_PDF_PATH = (
+    ROOT_DIR / "docs" / "instructivo_externo" / "Instructivo_Externo.pdf"
+).resolve()
+INSTRUCTIVO_EXTERNO_FALLBACK_PDF_PATH = (
+    PUBLIC_ASSETS_DIR / "Instructivo_Externo.pdf"
+).resolve()
 ALLOWED_UPLOAD_CATEGORIES = {"legajos", "contratos_carteras", "comprobantes", "cheques"}
 
 _LAST_SYNC_DATE = None
@@ -257,9 +263,22 @@ def get_favicon_asset():
     return Response(status_code=204)
 
 
+def _serve_instructivo_externo() -> FileResponse:
+    for candidate in (INSTRUCTIVO_EXTERNO_PDF_PATH, INSTRUCTIVO_EXTERNO_FALLBACK_PDF_PATH):
+        if candidate.is_file():
+            return FileResponse(
+                path=str(candidate),
+                media_type="application/pdf",
+                filename="Instructivo_Externo_Credit_Manager.pdf",
+            )
+    raise HTTPException(status_code=404, detail="Instructivo externo no encontrado.")
+
+
 @router.get("/instructivo")
 def download_instructivo(current_user: Usuario = Depends(get_current_user)):
-    """Descarga autenticada del manual de usuario (Instructivo.pdf) para cualquier rol."""
+    """Descarga autenticada del manual de usuario según perfil (interno o externo)."""
+    if isinstance(current_user, Usuario) and is_external_user(current_user):
+        return _serve_instructivo_externo()
     for candidate in (INSTRUCTIVO_PDF_PATH, INSTRUCTIVO_FALLBACK_PDF_PATH):
         if candidate.is_file():
             return FileResponse(
@@ -268,6 +287,12 @@ def download_instructivo(current_user: Usuario = Depends(get_current_user)):
                 filename="Instructivo_Credit_Manager.pdf",
             )
     raise HTTPException(status_code=404, detail="Instructivo no encontrado.")
+
+
+@router.get("/instructivo-externo")
+def download_instructivo_externo(current_user: Usuario = Depends(get_current_user)):
+    """Descarga autenticada del manual operativo para usuarios externos."""
+    return _serve_instructivo_externo()
 
 
 @router.post("/favicon", dependencies=[Depends(admin_only)])

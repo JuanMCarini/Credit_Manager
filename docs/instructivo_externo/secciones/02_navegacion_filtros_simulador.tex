@@ -1,0 +1,68 @@
+\chapter{Navegación, Herramientas de Tabla y Simulador de Cuotas}
+
+Antes de cargar tu primera solicitud o gestionar clientes, conviene conocer los controles comunes de la interfaz y cómo funciona la calculadora previa de cuotas.
+
+\section{Barra superior, menú lateral y estado de conexión}
+
+En cualquier pantalla del portal externo encontrás tres zonas fijas:
+
+\begin{itemize}
+  \item \textbf{Botón de menú (\texttt{Ocultar menú} / \texttt{Mostrar menú}):} ubicado arriba a la izquierda. Hacé clic para plegar la barra lateral cuando necesites más ancho de pantalla para revisar tablas extensas, y volvé a tocarlo para desplegarla.
+  \item \textbf{Menú lateral izquierdo:} muestra el logo institucional arriba, la tarjeta azul de \textbf{Socios habilitados} debajo, los accesos propios de tu perfil (\menupath{Alta de Crédito}, \menupath{Simulador de Cuotas}, \menupath{Listado de Créditos}, \menupath{Listado de Clientes} y, si sos \rolbadge{Gerente Externo}, \menupath{Equipo / Usuarios}) y, en el borde inferior izquierdo, el indicador de conexión (\textbf{Conectado} en verde).
+  \item \textbf{Barra superior derecha:} muestra tu nombre completo, tu rol, y los tres botones globales: \botonui{Instructivo Externo}, \botonui{Cambiar Contraseña} y \botonui{Cerrar Sesión}.
+\end{itemize}
+
+\section{Ordenamiento, filtros tipo Excel y exportación}
+
+Todas las grillas operativas del portal (\textbf{Bandeja de Créditos y Solicitudes}, \textbf{Listado de Clientes}, \textbf{Cuenta Corriente} y \textbf{Listado de Usuarios}) comparten el mismo sistema de ordenamiento y filtrado por columna:
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{4.4cm}|p{10.8cm}|}
+    \hline
+    \textbf{Herramienta} & \textbf{Cómo se usa en cualquier grilla} \\
+    \hline
+    \textbf{Ordenamiento tri-estado} & Hacé clic sobre el título de una columna para alternar en tres pasos entre orden ascendente ($\uparrow$), descendente ($\downarrow$) y sin ordenamiento. \\
+    \hline
+    \textbf{Filtro de Texto} & Buscá por cualquier fragmento de palabra, CUIL, apellido o código sin distinguir mayúsculas ni acentos; permite tildar \textbf{(Vacíos)} cuando hay celdas sin dato. \\
+    \hline
+    \textbf{Filtro de Lista Múltiple} & Desplegá la lista de valores únicos con buscador interno, casilla \textbf{(Seleccionar todos)}, opción \textbf{(Vacíos)} y tildes individuales para combinar varios criterios (por ejemplo, filtrar \texttt{CARGANDO} y \texttt{OBSERVADO} juntos). \\
+    \hline
+    \textbf{Filtro Jerárquico de Fechas} & Agrupa las fechas automáticamente por \textbf{Año $\rightarrow$ Mes $\rightarrow$ Día} para seleccionar meses enteros o fechas puntuales sin tipear. \\
+    \hline
+    \textbf{Filtro de Rango Numérico} & Ingresá un valor \textbf{Mín...} y/o \textbf{Máx...} para acotar importes, plazos o días de mora. \\
+    \hline
+    \textbf{Limpiar Filtros} & Botón superior con contador de filtros activos; cuando una columna tiene un filtro aplicado, su ícono de embudo se resalta en verde. \\
+    \hline
+    \textbf{Exportar a Excel} & Descarga un archivo \texttt{.xlsx}. Podés elegir entre exportar únicamente la \textbf{Vista Actual} (filas visibles tras filtrar y ordenar) o la \textbf{Tabla Completa}. \\
+    \hline
+  \end{tabular}
+  \caption{Controles estándar de ordenamiento, filtrado y exportación en las tablas del portal externo.}
+\end{table}
+
+\section{Simulador de Cuotas (\texttt{/simulation})}
+
+Si un cliente te consulta cuánto abonaría por mes antes de iniciar la carga formal, entrá en \menupath{Simulador de Cuotas} (\texttt{/simulation}). El simulador calcula cronogramas estimativos bajo \textbf{Sistema Francés} sin guardar ningún registro en la plataforma.
+
+\subsection*{Paso a paso para simular un plan}
+
+\begin{enumerate}
+  \item En el panel izquierdo, completá los parámetros del préstamo:
+  \begin{itemize}
+    \item \textbf{Capital a financiar (\$):} monto base sobre el cual se calculan las cuotas (valor inicial de referencia: \texttt{100000}).
+    \item \textbf{Plazo (Cuotas):} cantidad total de cuotas mensuales (valor inicial: \texttt{12}).
+    \item \textbf{TNA c/IVA (\%):} tasa nominal anual expresada en porcentaje con IVA incluido (valor inicial: \texttt{105}).
+    \item \textbf{Fecha Emisión:} fecha estimada de emisión del crédito (por defecto, la fecha del día).
+    \item \textbf{Día Vencimiento:} día del mes en que vencerán las cuotas (por defecto: \texttt{28}).
+    \item \textbf{Meses Gracia:} meses hasta el primer vencimiento (por defecto: \texttt{2}).
+    \item \textbf{Alícuota IVA:} alícuota decimal aplicada sobre los intereses (por defecto: \texttt{0.21}).
+  \end{itemize}
+  \item Hacé clic en \botonui{Generar Cronograma} (mientras calcula muestra \textit{Calculando...}).
+  \item En el panel derecho \textbf{Cronograma Resultante} aparecen dos píldoras resumen (\textbf{Cuotas: N} y \textbf{Total a Pagar: \$...}) y la tabla completa con columnas \textbf{Nro}, \textbf{Vencimiento}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total Cuota} y una fila final de \textbf{TOTALES}.
+  \item Si querés compartir el detalle con el interesado, hacé clic en \botonui{Exportar a Excel} para descargar el archivo \texttt{simulacion\_export.xlsx} (\textbf{Vista Actual} o \textbf{Tabla Completa}).
+\end{enumerate}
+
+\begin{consejo}[Diferencia entre el Simulador libre y el Alta de Crédito]
+El \menupath{Simulador de Cuotas} te permite probar cualquier combinación libre de capital, plazo y tasa para dar una orientación rápida. En cambio, cuando iniciás una solicitud real en \menupath{Alta de Crédito}, el sistema aplica automáticamente las tasas activas del Socio Originador elegido, los gastos configurados y el tope de \textbf{Cuota Afectable} del cliente.
+\end{consejo}

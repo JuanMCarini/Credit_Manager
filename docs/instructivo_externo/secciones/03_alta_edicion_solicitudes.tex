@@ -1,0 +1,157 @@
+\chapter{Alta de Crédito y Edición de Solicitudes}
+
+El asistente de \menupath{Alta de Crédito} (\texttt{/alta-credito}) guía la carga de una nueva solicitud en \textbf{5 pasos obligatorios}, ejecutando en línea las validaciones regulatorias, de políticas crediticias y de capacidad de pago del solicitante. El mismo asistente se reutiliza cuando necesitás corregir una solicitud en estado \texttt{CARGANDO} u \texttt{OBSERVADO} mediante el botón \botonui{Editar Solicitud}.
+
+\section{Esquema general del asistente en 5 pasos y corrección}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=6mm and 4mm]
+    % Fila 1: Pasos 1 a 3 + Validaciones
+    \node[cmNode, text width=2.4cm] (p1) {\textbf{Paso 1}\\Buscar Cliente\\{\scriptsize DNI o CUIL}};
+    \node[cmNode, right=4.5mm of p1, text width=3.1cm] (p2) {\textbf{Paso 2}\\Alta / Actualización\\{\scriptsize Datos, Empleador, PEP}};
+    \node[cmDecision, right=4.5mm of p2, text width=2.1cm] (val) {¿RePET,\\Políticas y\\Socio OK?};
+    \node[cmErrNode, below=9mm of val, text width=3.6cm] (blk) {Bloqueo de avance\\{\scriptsize RePET, edad/antigüedad o}\\{\scriptsize falta Empleador (multi-socio)}};
+
+    % Fila 2: Pasos 3, 4, 5
+    \node[cmNode, right=5.5mm of val, text width=2.8cm] (p3) {\textbf{Paso 3}\\Perfil Transaccional\\{\scriptsize Bruto, Neto, Restas}};
+    \node[cmNode, below=14mm of p3, text width=3.2cm] (p4) {\textbf{Paso 4}\\Condiciones Crédito\\{\scriptsize 4 paneles + Socio, Tasa}};
+    \node[cmNode, left=5.5mm of p4, text width=3.3cm] (p5) {\textbf{Paso 5}\\Simulación y Transf.\\{\scriptsize Cuotas, CBU y terceros}};
+
+    % Post-creación y Edición
+    \node[cmSuccessNode, left=5.5mm of p5, text width=3.4cm] (post) {\textbf{Panel Post-Creación}\\{\scriptsize Estado \texttt{CARGANDO}}\\ {\scriptsize Papelería $\cdot$ Legajo $\cdot$ Enviar}};
+    \node[cmWarnNode, below=10mm of p4, text width=4.4cm] (edit) {\textbf{Bucle de Edición (\texttt{?editId=})}\\{\scriptsize Desde \texttt{CARGANDO} u \texttt{OBSERVADO}}\\ {\scriptsize Abre en Paso 4 con banner de motivo}};
+
+    % Flechas
+    \draw[cmArrow] (p1) -- (p2);
+    \draw[cmArrow] (p2) -- (val);
+    \draw[cmArrow] (val) -- node[right, font=\sffamily\scriptsize]{No} (blk);
+    \draw[cmArrow] (val) -- node[above, font=\sffamily\scriptsize]{Sí} (p3);
+    \draw[cmArrow] (p3) -- (p4);
+    \draw[cmArrow] (p4) -- node[above, font=\sffamily\scriptsize]{Simular} (p5);
+    \draw[cmArrow] (p5) -- node[above, font=\sffamily\scriptsize]{Crear} (post);
+    \draw[cmDashedArrow] (post.south) |- node[below left, pos=0.75, font=\sffamily\scriptsize]{Corregir} (edit.west);
+    \draw[cmDashedArrow] (edit.north) -- (p4.south);
+  \end{tikzpicture}
+  \caption{Flujo del asistente de Alta de Crédito en 5 pasos, controles de validación, panel post-creación y bucle de edición.}
+\end{figure}
+
+\section{Paso 1: Buscar Cliente}
+
+Al abrir \menupath{Alta de Crédito}, el sistema inicia en \textbf{Paso 1: Buscar Cliente}:
+\begin{enumerate}
+  \item Escribí el número en el campo \textbf{CUIL o Documento} (sin guiones ni puntos).
+  \item Hacé clic en \botonui{Buscar}.
+  \item Si la persona ya existe en la base, el sistema carga automáticamente sus datos y avanza al Paso 2 en modo \textbf{Actualización Obligatoria: \textless{}Nombre\textgreater{} \textless{}Apellido\textgreater{}}.
+  \item Si la persona aún no está registrada, pasa al Paso 2 en modo \textbf{Alta de Nuevo Cliente}, precargando el número en el campo \textbf{Documento (DNI)} (si ingresaste hasta 8 dígitos) o en \textbf{CUIL (Sin guiones)} (si ingresaste más de 8 dígitos).
+\end{enumerate}
+
+\section{Paso 2: Alta de Nuevo Cliente o Actualización Obligatoria}
+
+Tanto para solicitantes nuevos como existentes, es obligatorio revisar, completar y guardar la ficha del cliente antes de evaluar su capacidad de pago (podés regresar con \botonui{Volver a la búsqueda} si te equivocaste de DNI/CUIL).
+
+\subsection*{Bloques de información del formulario}
+
+\begin{itemize}
+  \item \textbf{Datos Personales:} \textbf{CUIL (Sin guiones) *} (11 dígitos; queda bloqueado si el cliente ya existía), \textbf{Documento (DNI) *} (máximo 10 caracteres; debe estar contenido dentro del CUIL), \textbf{Nombre *}, \textbf{Apellido *}, \textbf{Fecha Nacimiento}, \textbf{Sexo} (\textit{Masculino}, \textit{Femenino}, \textit{Otro}), \textbf{Estado Civil} (\textit{Soltero/a}, \textit{Casado/a}, \textit{Divorciado/a}, \textit{Viudo/a}, \textit{Unión Convivencial}) y \textbf{Nacionalidad}.
+  \item \textbf{Contacto y Domicilio:} \textbf{Teléfono Principal}, \textbf{Teléfono Secundario}, \textbf{Email}, \textbf{Calle}, \textbf{Nro}, \textbf{Piso}, \textbf{Depto}, \textbf{Localidad}, \textbf{Código Postal} y \textbf{Provincia}.
+  \item \textbf{Laboral y Financiero:} \textbf{Fecha Ingreso}, \textbf{Remuneración Declarada (\$)}, \textbf{Nro. Legajo Laboral}, \textbf{Cargo}, \textbf{Empleador} (desplegable acotado a los empleadores de tus socios habilitados), \textbf{CBU / CVU Bancario} (hasta 22 dígitos), \textbf{Nro. de Cuenta Bancaria}, \textbf{Banco} y \textbf{Estado} (\texttt{ACTIVO}, \texttt{INACTIVO}, \texttt{MOROSO}, \texttt{INCOBRABLE}; en clientes nuevos inicia en \texttt{ACTIVO} y, en clientes existentes sin deuda activa, la opción \texttt{INCOBRABLE} permanece deshabilitada).
+  \item \textbf{Declaraciones y Referidos:} interruptores \textbf{¿Es Sujeto Obligado?} (\texttt{SÍ}/\texttt{NO}) y \textbf{¿Es Persona Expuesta Políticamente (PEP)?} (\texttt{SÍ}/\texttt{NO}), además de la grilla dinámica de \textbf{Referidos} (\textbf{Nombre *}, \textbf{Apellido *}, \textbf{Teléfono}, \textbf{Email}, con botones \botonui{+ Agregar Referido} y \botonui{X} para quitar filas).
+\end{itemize}
+
+\subsection*{Validaciones automáticas al presionar Continuar}
+
+Al hacer clic en \botonui{Crear Cliente y Continuar} (o \botonui{Actualizar Datos y Continuar}), el sistema verifica cuatro controles antes de habilitar el Paso 3:
+
+\begin{enumerate}
+  \item \textbf{Coincidencia DNI / CUIL:} si el documento ingresado no coincide con los dígitos centrales del CUIL, muestra \textit{``El Documento (DNI) no coincide con el CUIL.''}
+  \item \textbf{Control RePET:} consulta automáticamente el registro RePET. Si existe coincidencia, bloquea el avance mostrando \textit{``Operación denegada: El cliente se encuentra registrado en el RePET.''}
+  \item \textbf{Políticas Crediticias del Socio:} exige \textbf{Fecha Nacimiento} completa, verifica que la edad esté dentro del rango admitido (según género o condición de jubilado/pasivo del empleador) y controla la \textbf{antigüedad laboral mínima} en meses a partir de \textbf{Fecha Ingreso}.
+  \item \textbf{Regla clave para usuarios con múltiples Socios Originadores:}
+\end{enumerate}
+
+\begin{alerta}[Obligatorio elegir Empleador cuando operás con 2 o más socios]
+Si tu usuario tiene un solo Socio Originador asignado, el sistema lo selecciona automáticamente al pasar al Paso 3. En cambio, si tenés \textbf{2 o más Socios Originadores asignados}, al enviar el Paso 2 el sistema toma el socio vinculado al \textbf{Empleador} elegido. Si dejás el campo \textbf{Empleador} vacío (o elegís un empleador sin socio habilitado), la validación de políticas contra el servidor falla por falta de socio asignado. Verificá siempre elegir el \textbf{Empleador} correspondiente antes de continuar.
+\end{alerta}
+
+\section{Paso 3: Perfil Transaccional}
+
+En el \textbf{Paso 3: Perfil Transaccional de \textless{}Nombre\textgreater{} \textless{}Apellido\textgreater{}} (podés retroceder con \botonui{Volver a los datos}) cargás los importes del último recibo de haberes:
+
+\begin{itemize}
+  \item \textbf{Sueldo Bruto *} y \textbf{Sueldo Neto *}: campos monetarios obligatorios (al guardar, el sistema actualiza también la remuneración declarada del cliente con el sueldo bruto).
+  \item \textbf{Conceptos a Restar del Recibo de Sueldo:} \textbf{Asignación Familiar}, \textbf{Horas Extras}, \textbf{Vacaciones}, \textbf{Otros Conceptos} y \textbf{Descuentos Voluntarios}.
+\end{itemize}
+
+Presioná \botonui{Guardar Perfil y Continuar} para pasar al cálculo en vivo de condiciones.
+
+\section{Paso 4: Condiciones del Crédito y Paneles de Evaluación en Vivo}
+
+En el \textbf{Paso 4} (\textbf{Condiciones del Crédito}, donde podés regresar con \botonui{Volver al perfil transaccional}) visualizás primero cuatro paneles informativos de solo lectura y luego el formulario de selección del plan:
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{4.6cm}|p{10.6cm}|}
+    \hline
+    \textbf{Panel en vivo (solo lectura)} & \textbf{Información que muestra para decidir el monto y plazo} \\
+    \hline
+    \textbf{Situación BCRA (Central de Deudores)} & Estado general (\textit{Sin Deudas} u otro), denominación del titular y detalle histórico por \textbf{Período}, \textbf{Entidad}, \textbf{Situación} (1 a 5), \textbf{Monto} y \textbf{Días Atraso}. \\
+    \hline
+    \textbf{Perfil de Riesgo UIF} & \textbf{Puntaje Total}, insignia de nivel (\texttt{RIESGO BAJO}, \texttt{MEDIO}, \texttt{ALTO}, etc.), advertencias regulatorias y tabla de factores (\textbf{Factor}, \textbf{Peso Base}, \textbf{Mult.}, \textbf{Puntaje}). \\
+    \hline
+    \textbf{Cuota Afectable} & Muestra \textbf{Sueldo Base (Afectable)}, \textbf{Cupo Máximo} y la tabla por plan (\textbf{Plazo}, \textbf{Gracia}, \textbf{TNA}, \textbf{Cap. Neto Máx}). Las solicitudes previas del cliente que aún están en etapa de pre-aprobación ya descuentan cupo aquí. Si el cupo resulta en \texttt{\$0}, advierte que no hay reglas configuradas para ese socio o que el sueldo base es cero. \\
+    \hline
+    \textbf{Situación Crediticia con la Empresa} & Lista los créditos previos del cliente (\textbf{Crédito}, \textbf{Tipo}, \textbf{Emisión}, \textbf{Plazo}, \textbf{Estado}, \textbf{Cuotas Ad.}, \textbf{Cap. Ad.} y \textbf{Total Deuda}), resguardando la privacidad al ocultar la identidad de comercializadores externos de terceros. \\
+    \hline
+  \end{tabular}
+  \caption{Los cuatro paneles de evaluación en vivo disponibles en el Paso 4 de Alta de Crédito.}
+\end{table}
+
+Debajo de los cuatro paneles completás el formulario del préstamo:
+
+\begin{enumerate}
+  \item \textbf{Socio Originador:} elegí uno de tus socios habilitados. \textit{Importante:} aunque la lista incluya la opción genérica \textit{(Ninguno / Directo)}, como usuario externo \textbf{debés seleccionar siempre un Socio Originador asignado}; de lo contrario el servidor rechazará la operación.
+  \item \textbf{Capital Neto (Mano) *:} ingresá el importe neto que va a recibir el solicitante en mano.
+  \item \textbf{Condiciones (Plazo y TNA) *:} el desplegable filtra automáticamente las tasas activas del socio elegido cuyo capital neto máximo alcance para el monto ingresado (ordenadas por plazo y meses de gracia).
+  \item \textbf{Tipo de Crédito *:} \textit{Sistema Francés}.
+  \item \textbf{Fecha de Emisión} e \textbf{ID Externo} (opcional; identificador propio que debe ser único dentro de ese socio originador).
+  \item Hacé clic en \botonui{Simular Crédito}. El sistema verifica que la suma de porcentajes de gastos y sellado no iguale o supere el 100\% del capital y calcula el capital bruto correspondiente.
+\end{enumerate}
+
+\section{Paso 5: Simulación, Transferencias y Panel Post-Creación}
+
+En el \textbf{Paso 5: Simulación y Transferencias} (podés volver con \botonui{Volver a condiciones}) revisás dos bloques:
+
+\begin{itemize}
+  \item \textbf{Tabla de cuotas simuladas:} columnas \textbf{Cuota}, \textbf{Vencimiento}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA} y \textbf{Total}.
+  \item \textbf{Detalle de Transferencias:} resume \textbf{Capital del Crédito}, \textbf{Neto al Cliente} (primera fila titular al CBU del solicitante) y \textbf{Terceros} (gastos y sellado previstos por la tasa elegida). Si necesitás derivar parte del neto a un tercero (por ejemplo, cancelación de deuda previa), completá el bloque \textbf{Agregar Transferencia a Terceros} (\textbf{CBU / CVU *} de 22 dígitos, \textbf{CUIT *} de 11 dígitos sin guiones, \textbf{Razón Social / Titular *} y \textbf{Monto *}) y tocá \botonui{+ Agregar Transferencia}. Si eliminás una transferencia secundaria con \botonui{Eliminar}, su monto vuelve automáticamente a la transferencia del titular. La suma total debe coincidir con el capital del crédito (tolerancia de \texttt{\$0,05}).
+\end{itemize}
+
+Un cartel azul informativo recuerda que la solicitud nacerá en estado \texttt{CARGANDO} (sin generar cuotas definitivas todavía). Tenés dos botones al pie:
+
+\begin{itemize}
+  \item \botonui{Descargar Legajo (Borrador)}: genera y descarga el PDF borrador con la papelería del crédito sin guardar aún la solicitud.
+  \item \botonui{Crear Solicitud (CARGANDO)}: valida nuevamente RePET, políticas crediticias y el límite de capital neto máximo del socio (computando solicitudes previas en trámite) y registra la solicitud en estado \texttt{CARGANDO}.
+\end{itemize}
+
+\subsection*{Panel Post-Creación de Solicitud}
+
+Inmediatamente después de crear la solicitud (o de guardar cambios al editarla), aparece el resumen \textbf{Solicitud \#\textless{}ID\textgreater{} — \textless{}Cliente\textgreater{}} con su estado actual, el contador de documentos cargados y cuatro acciones directas:
+
+\begin{enumerate}
+  \item \botonui{Descargar Papelería PDF}: genera la documentación lista para imprimir y hacer firmar por el cliente.
+  \item \botonui{Cargar Documentos del Legajo (N)}: abre la ventana de legajo para adjuntar DNI, recibo de sueldo y documentación firmada.
+  \item \botonui{Enviar a Análisis}: permanece deshabilitado hasta que cargues \textbf{al menos 1 documento} en el legajo. Si sos \rolbadge{Comercializador}, envía la solicitud a \texttt{PENDIENTE\_ANALISIS}; si sos \rolbadge{Analista Externo} o \rolbadge{Gerente Externo}, la envía directamente a \texttt{ANALIZADO}.
+  \item \botonui{Ir al Listado de Créditos}: te lleva a la bandeja general (\texttt{/creditos}).
+\end{enumerate}
+
+\section{Modo Edición de Solicitud (\texttt{?editId=<ID>})}
+
+Si una solicitud sigue en estado \texttt{CARGANDO} (y sos quien la creó) o pasó a \texttt{OBSERVADO} (para el creador o para un \rolbadge{Analista Externo} / \rolbadge{Gerente Externo}), podés corregirla desde la bandeja presionando \botonui{Editar Solicitud}:
+
+\begin{itemize}
+  \item Se abre \texttt{/alta-credito?editId=<ID>} con el título \textbf{Edición de Solicitud \#\textless{}ID\textgreater{}} y un cartel superior ámbar que muestra el estado actual y el texto de \textbf{Motivo / Observación} cargado por quien observó el trámite.
+  \item El asistente posiciona la vista directamente en el \textbf{Paso 4} con los datos actuales precargados, permitiéndote retroceder al Paso 3 o Paso 2 si necesitás ajustar el perfil transaccional o los datos del cliente.
+  \item Al llegar al Paso 5, el botón de confirmación cambia a \botonui{Guardar Cambios en Solicitud}. Al guardar, volvés a ver el panel post-edición para descargar la papelería actualizada, adjuntar nuevos documentos si hiciera falta y reenviar la solicitud a análisis.
+\end{itemize}

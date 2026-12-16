@@ -1,0 +1,144 @@
+\chapter{Bandeja de Créditos, Flujo de Pre-Aprobación y Legajos}
+
+Cada vez que iniciás sesión con un perfil externo, ingresás directamente en \menupath{Listado de Créditos} (\texttt{/creditos}), presentado como \textbf{Bandeja de Créditos y Solicitudes}. Desde aquí seguís el estado de cada trámite, descargás la papelería, administrás los documentos del legajo y ejecutás las transiciones habilitadas para tu rol.
+
+\section{Vista de la Bandeja de Créditos y Solicitudes (\texttt{/creditos})}
+
+La pantalla adapta su subtítulo y sus accesos rápidos según el rol con el que ingresaste:
+\begin{itemize}
+  \item \rolbadge{Comercializador}: muestra el subtítulo \textit{``Seguimiento de tus solicitudes en carga, observadas y enviadas a análisis.''}
+  \item \rolbadge{Analista Externo} y \rolbadge{Gerente Externo}: muestran \textit{``Supervisión, análisis previo y firma de legajos de tus socios asignados.''}
+\end{itemize}
+
+\subsection*{Controles superiores y píldoras de filtro rápido}
+
+En el encabezado tenés disponibles cuatro herramientas generales:
+\begin{itemize}
+  \item \textbf{Fecha Corte:} selector de fecha (por defecto hoy) que recalcula en vivo \textbf{Saldo Mora} y \textbf{Días Mora} al día elegido.
+  \item \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} (con contador de filtros activos) y \botonui{Exportar a Excel} (\textbf{Vista Actual} o \textbf{Tabla Completa}, descarga \texttt{creditos\_export.xlsx}).
+\end{itemize}
+
+Justo encima de la tabla aparecen las \textbf{píldoras de filtro rápido por rol} con contadores en tiempo real:
+\begin{itemize}
+  \item \rolbadge{Comercializador}: \textbf{Todos}, \textbf{En Carga / Observados} (\texttt{CARGANDO}, \texttt{OBSERVADO}) y \textbf{En Análisis} (\texttt{PENDIENTE\_ANALISIS}, \texttt{ANALIZADO}, \texttt{FIRMADO}).
+  \item \rolbadge{Analista Externo} y \rolbadge{Gerente Externo}: \textbf{Todos}, \textbf{Pendientes de Análisis} (\texttt{PENDIENTE\_ANALISIS}), \textbf{En Carga} (\texttt{CARGANDO}, \texttt{OBSERVADO}) y \textbf{Analizados / Firmados} (\texttt{ANALIZADO}, \texttt{FIRMADO}).
+\end{itemize}
+
+\subsection*{Columnas de la grilla}
+
+La tabla muestra \textbf{17 columnas} (todas con ordenamiento tri-estado y filtros tipo Excel, excepto \textbf{Legajo} y \textbf{Acciones}):
+
+\textbf{ID}, \textbf{ID Externo}, \textbf{Originador}, \textbf{Comercializador}, \textbf{Cliente CUIL}, \textbf{Capital Originado}, \textbf{Plazo}, \textbf{TNA}, \textbf{ID Tasa}, \textbf{Tipo Crédito}, \textbf{Estado}, \textbf{Legajo}, \textbf{Saldo Mora}, \textbf{Días Mora}, \textbf{Fecha Emisión}, \textbf{1er Vencimiento} y \textbf{Acciones}.
+
+\begin{consejo}[Lectura rápida de Estado, Último Motivo y Legajo]
+\begin{itemize}
+  \item Al hacer clic sobre la insignia de \textbf{Estado} se abre el historial cronológico de cambios del crédito. Cuando el estado es \texttt{OBSERVADO} o \texttt{RECHAZADO}, debajo de la insignia aparece un resumen del \textbf{Último Motivo} cargado.
+  \item La columna \textbf{Legajo} muestra la cantidad de archivos adjuntos y agrega la insignia \textbf{Firmado} cuando al menos uno fue marcado como legajo firmado.
+  \item En solicitudes en pre-aprobación (sin cuotas definitivas aún) y en operaciones en estado \texttt{RECHAZADO}, \textbf{Saldo Mora} y \textbf{Días Mora} figuran en \texttt{0}, y \textbf{1er Vencimiento} aparece como \texttt{-}.
+\end{itemize}
+\end{consejo}
+
+\section{Máquina de estados de pre-aprobación y permisos por rol}
+
+El circuito externo abarca desde la carga inicial (\texttt{CARGANDO}) hasta la entrega del legajo firmado (\texttt{FIRMADO}), momento en que el trámite queda listo para la \textbf{revisión interna de la empresa}. El siguiente diagrama resume todas las transiciones permitidas, qué perfil las ejecuta y qué condición exige cada paso:
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=9mm and 5mm]
+    % Fila superior: flujo principal
+    \node[cmNode, fill=cmSlate!18, draw=cmMuted, text width=2.2cm] (car) {\texttt{CARGANDO}\\{\scriptsize (Sin cuotas)}};
+    \node[cmWarnNode, right=8mm of car, text width=2.7cm] (pen) {\texttt{PENDIENTE\_}\\ \texttt{ANALISIS}};
+    \node[cmNode, fill=cmBadgeApproved!18, draw=cmBadgeApproved, right=8mm of pen, text width=2.3cm] (ana) {\texttt{ANALIZADO}};
+    \node[cmNode, fill=cmBadgeSigned!18, draw=cmBadgeSigned, right=8mm of ana, text width=2.4cm] (fir) {\texttt{FIRMADO}\\{\scriptsize (Leg. firmado)}};
+
+    % Fila media: OBSERVADO y Revisión Interna
+    \node[cmWarnNode, fill=cmWarning!22, below=13mm of pen, text width=2.7cm] (obs) {\texttt{OBSERVADO}\\{\scriptsize (Motivo oblig.)}};
+    \node[cmSuccessNode, below=13mm of fir, text width=2.9cm] (emp) {\textbf{Revisión interna}\\ \textbf{de la empresa}\\{\scriptsize (Fin circuito externo)}};
+
+    % Fila inferior: RECHAZADO y Nota Edición
+    \node[cmErrNode, fill=cmBadgeRejected!16, draw=cmBadgeRejected, below=14mm of car, text width=2.7cm] (rec) {\texttt{RECHAZADO}\\{\scriptsize (Motivo oblig.)}};
+    \node[cmNode, fill=cmPrimary!6, draw=cmMuted, below=9mm of ana, text width=3.1cm] (edNote) {\scriptsize \textbf{Edición (\texttt{?editId=}):}\\ \scriptsize Desde \texttt{CARGANDO} u \texttt{OBSERVADO}};
+
+    % Flechas principales
+    \draw[cmArrow] (car) -- node[above, font=\sffamily\scriptsize, align=center]{Comerc.\\($\ge 1$ doc)} (pen);
+    \draw[cmDashedArrow] (car.north) to[out=25, in=155] node[above, font=\sffamily\scriptsize]{Analista / Gerente Ext. ($\ge 1$ doc)} (ana.north);
+    \draw[cmArrow] (pen) -- node[above, font=\sffamily\scriptsize, align=center]{Sup. Ext.\\($\ge 1$ doc)} (ana);
+    \draw[cmArrow] (ana) -- node[above, font=\sffamily\scriptsize, align=center]{Sup. Ext.\\(Firmado*)} (fir);
+    \draw[cmArrow] (fir) -- node[right, font=\sffamily\scriptsize, align=left]{Entrega a\\la empresa} (emp);
+
+    % Bucle OBSERVADO
+    \draw[cmArrow] ([xshift=-4mm]pen.south) -- node[left, font=\sffamily\scriptsize, align=right]{Sup. Ext.\\(Observar)} ([xshift=-4mm]obs.north);
+    \draw[cmArrow] ([xshift=4mm]obs.north) -- node[right, font=\sffamily\scriptsize, align=left]{Comerc.\\(Reenvío)} ([xshift=4mm]pen.south);
+    \draw[cmDashedArrow] (obs.east) -| node[below right, pos=0.22, font=\sffamily\scriptsize]{Sup. Ext.} (ana.south);
+
+    % Flechas hacia RECHAZADO
+    \draw[cmDashedArrow] (car.south) -- node[left, font=\sffamily\scriptsize, align=right]{Comerc. o\\Sup. Ext.} (rec.north);
+    \draw[cmDashedArrow] (pen.south west) -- node[above left, pos=0.6, font=\sffamily\scriptsize]{Sup. Ext.} (rec.north east);
+    \draw[cmDashedArrow] (obs.west) -| ([xshift=4mm]rec.north);
+  \end{tikzpicture}
+  \caption{Máquina de estados de pre-aprobación para usuarios externos. \textit{*Nota:} subir un archivo en \texttt{ANALIZADO} marcando \textbf{Marcar como Legajo Firmado} promueve automáticamente el trámite a \texttt{FIRMADO}.}
+\end{figure}
+
+\begin{alerta}[Límite del alcance externo al llegar a \texttt{FIRMADO}]
+Ningún perfil externo puede aprobar definitivamente un crédito ni registrar desembolsos o pagos. Una vez que el \rolbadge{Analista Externo} o el \rolbadge{Gerente Externo} pasa la solicitud a \texttt{FIRMADO}, la evaluación final y posterior gestión continúan exclusivamente bajo \textbf{revisión interna de la empresa}.
+\end{alerta}
+
+\subsection*{Botones contextuales de flujo según tu rol y el estado}
+
+Debajo de los íconos de consulta de cada fila aparecen los botones de flujo disponibles para tu rol:
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|>{\RaggedRight\arraybackslash}p{3.0cm}|>{\RaggedRight\arraybackslash}p{3.1cm}|>{\RaggedRight\arraybackslash}p{9.1cm}|}
+    \hline
+    \textbf{Estado actual} & \textbf{Rol habilitado} & \textbf{Botones contextuales y reglas} \\
+    \hline
+    \texttt{CARGANDO} & \rolbadge{Comercializador} (solo creador) & \botonui{Editar Solicitud}, \botonui{Enviar a Análisis} (pasa a \texttt{PENDIENTE\_ANALISIS}; deshabilitado si no hay al menos 1 documento cargado) y \botonui{Cancelar Solicitud} (pasa a \texttt{RECHAZADO} exigiendo motivo obligatorio). \\
+    \hline
+    \texttt{CARGANDO} & \rolbadge{Analista Externo} / \rolbadge{Gerente Externo} & \botonui{Editar Solicitud} (solo si sos el creador), \botonui{Enviar a Análisis} (pasa directamente a \texttt{ANALIZADO}; requiere $\ge 1$ documento), \botonui{Pasar a ANALIZADO} (requiere $\ge 1$ documento) y \botonui{Rechazar} (exige motivo obligatorio). \\
+    \hline
+    \texttt{PENDIENTE\_ANALISIS} & \rolbadge{Comercializador} & Sin botones de cambio de estado (solo consulta y descarga de documentos/papelería). \\
+    \hline
+    \texttt{PENDIENTE\_ANALISIS} & \rolbadge{Analista Externo} / \rolbadge{Gerente Externo} & \botonui{Pasar a ANALIZADO} (requiere $\ge 1$ documento), \botonui{Observar} (pasa a \texttt{OBSERVADO} con motivo obligatorio para que el comercializador corrija) y \botonui{Rechazar} (con motivo obligatorio). \\
+    \hline
+    \texttt{OBSERVADO} & \rolbadge{Comercializador} & \botonui{Editar Solicitud} (abre \texttt{?editId=} mostrando el motivo de observación) y \botonui{Reenviar a Análisis} (pasa a \texttt{PENDIENTE\_ANALISIS}; requiere $\ge 1$ documento). \\
+    \hline
+    \texttt{OBSERVADO} & \rolbadge{Analista Externo} / \rolbadge{Gerente Externo} & \botonui{Editar Solicitud}, \botonui{Reenviar a Análisis} (pasa a \texttt{ANALIZADO}, requiere $\ge 1$ doc), \botonui{Pasar a ANALIZADO} (requiere $\ge 1$ doc) y \botonui{Rechazar} (con motivo obligatorio). \\
+    \hline
+    \texttt{ANALIZADO} & \rolbadge{Analista Externo} / \rolbadge{Gerente Externo} & \botonui{Subir Legajo Firmado} (abre el legajo en modo solo subida) y \botonui{Pasar a FIRMADO} (deshabilitado hasta que exista al menos 1 documento marcado como legajo firmado). \\
+    \hline
+    \texttt{FIRMADO}, \texttt{RECHAZADO} y créditos vigentes & Todos los perfiles externos & Sin botones de cambio de estado; solo consulta de legajo, historial, transferencias y Cuenta Corriente en modo solo lectura (si ya tiene cuotas generadas). \\
+    \hline
+  \end{tabular}
+  \caption{Acciones de flujo habilitadas en la Bandeja de Créditos y Solicitudes por estado y perfil externo.}
+\end{table}
+
+\section{Acciones de consulta por fila y gestión del Legajo}
+
+En la columna \textbf{Acciones} de cada crédito tenés hasta cinco íconos operativos disponibles para perfiles externos:
+
+\begin{enumerate}
+  \item \textbf{Ver Cuenta Corriente:} aparece únicamente cuando el crédito \textbf{ya posee cuotas generadas} (permanece oculto durante la etapa de pre-aprobación sin cuotas). Abre la Cuenta Corriente en modo \textbf{solo lectura}.
+  \item \textbf{Ver Historial de Estados:} muestra la línea de tiempo cronológica con estado anterior $\rightarrow$ estado nuevo, origen del cambio, fecha/hora, motivo u observación y usuario responsable.
+  \item \textbf{Ver Transferencias:} abre una ventana de solo lectura con el detalle de las transferencias registradas (\textbf{ID}, \textbf{CBU}, \textbf{CUIT}, \textbf{Razón Social} y \textbf{Monto}).
+  \item \textbf{Ver Legajo:} abre la ventana del legajo documental del crédito con permisos diferenciados según rol y estado.
+  \item \textbf{Descargar Papelería PDF:} visible en estados \texttt{CARGANDO}, \texttt{OBSERVADO}, \texttt{PENDIENTE\_ANALISIS}, \texttt{ANALIZADO} y \texttt{FIRMADO}. Genera en el momento el PDF unificado con las plantillas de la operación.
+\end{enumerate}
+
+\subsection*{Reglas exactas dentro de la ventana de Legajo}
+
+Al abrir \textbf{Ver Legajo} (o \botonui{Cargar Documentos del Legajo} / \botonui{Subir Legajo Firmado}), tené en cuenta cómo operan las herramientas disponibles:
+
+\begin{itemize}
+  \item \textbf{Consulta y descargas:} podés ver el listado de archivos (\textbf{Archivo}, \textbf{Fecha Subida} e insignia \textbf{Legajo Firmado}), bajar cada archivo por separado o hacer clic en \botonui{Descargar Legajo Completo (PDF)} para unir automáticamente PDFs e imágenes en un único archivo.
+  \item \textbf{Generador de Papelería:} en los estados habilitados podés presionar \botonui{Generar y Descargar Papelería} dentro del mismo modal.
+  \item \textbf{Formatos admitidos y marca de firma:} podés seleccionar archivos \texttt{.pdf}, \texttt{.png}, \texttt{.jpg} o \texttt{.jpeg}. En los estados \texttt{CARGANDO}, \texttt{OBSERVADO}, \texttt{PENDIENTE\_ANALISIS} y \texttt{ANALIZADO} aparece la casilla \textbf{Marcar como Legajo Firmado}.
+  \item \textbf{Promoción automática a \texttt{FIRMADO}:} si el crédito está en estado \texttt{ANALIZADO} y un \rolbadge{Analista Externo} o \rolbadge{Gerente Externo} sube un archivo tildando \textbf{Marcar como Legajo Firmado}, el sistema actualiza automáticamente el estado de la solicitud a \texttt{FIRMADO}.
+  \item \textbf{Cuándo podés subir o eliminar archivos:}
+  \begin{itemize}
+    \item \rolbadge{Comercializador}: puede subir y eliminar documentos únicamente cuando la solicitud es propia y está en \texttt{CARGANDO}, o cuando está en \texttt{OBSERVADO}. En \texttt{PENDIENTE\_ANALISIS}, \texttt{ANALIZADO}, \texttt{FIRMADO} y estados posteriores la ventana pasa a \textbf{modo solo lectura} (sin subida ni eliminación).
+    \item \rolbadge{Analista Externo} y \rolbadge{Gerente Externo}: pueden subir y eliminar documentos en \texttt{CARGANDO} (si son creadores de la solicitud) y en \texttt{OBSERVADO}. En \texttt{PENDIENTE\_ANALISIS} y \texttt{ANALIZADO} operan en \textbf{modo solo subida} (pueden adjuntar nuevos archivos y marcar \textbf{Legajo Firmado}, pero no eliminar documentos previos). Desde \texttt{FIRMADO} en adelante pasan a \textbf{modo solo lectura}.
+  \end{itemize}
+  \item \textbf{Documentación exclusivamente del legajo:} los usuarios externos no tienen habilitada la carga ni vinculación de constancias bancarias de desembolso.
+\end{itemize}

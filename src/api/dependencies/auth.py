@@ -616,7 +616,10 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
     }:
         return current_user
 
-    if request.method == "GET" and path == "/api/v1/system/instructivo":
+    if request.method == "GET" and path in {
+        "/api/v1/system/instructivo",
+        "/api/v1/system/instructivo-externo",
+    }:
         return current_user
 
     rol = current_user.rol.nombre

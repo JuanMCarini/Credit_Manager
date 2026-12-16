@@ -23,6 +23,7 @@ const MainLayout = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [arcaAlertData, setArcaAlertData] = useState(null);
   const [downloadingInstructivo, setDownloadingInstructivo] = useState(false);
+  const isExternal = isExternalUser(user);
 
   const timeoutRef = useRef(null);
   const intervalRef = useRef(null);
@@ -100,15 +101,21 @@ const MainLayout = () => {
 
   const handleDownloadInstructivo = async () => {
     setDownloadingInstructivo(true);
+    const endpoint = isExternal
+      ? '/api/v1/system/instructivo-externo'
+      : '/api/v1/system/instructivo';
+    const downloadFilename = isExternal
+      ? 'Instructivo_Externo_Credit_Manager.pdf'
+      : 'Instructivo_Credit_Manager.pdf';
     try {
-      const response = await axiosClient.get('/api/v1/system/instructivo', {
+      const response = await axiosClient.get(endpoint, {
         responseType: 'blob',
       });
       const blob = new Blob([response.data], { type: 'application/pdf' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', 'Instructivo_Credit_Manager.pdf');
+      link.setAttribute('download', downloadFilename);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -186,11 +193,19 @@ const MainLayout = () => {
               className="btn-secondary"
               onClick={handleDownloadInstructivo}
               disabled={downloadingInstructivo}
-              title="Descargar Instructivo (PDF)"
+              title={
+                isExternal
+                  ? 'Descargar Instructivo para Usuarios Externos (PDF)'
+                  : 'Descargar Instructivo (PDF)'
+              }
               style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <BookOpen size={16} />
-              {downloadingInstructivo ? 'Descargando...' : 'Instructivo'}
+              {downloadingInstructivo
+                ? 'Descargando...'
+                : isExternal
+                  ? 'Instructivo Externo'
+                  : 'Instructivo'}
             </button>
             <button className="btn-secondary" onClick={() => setShowPasswordModal(true)}>
               Cambiar Contraseña
