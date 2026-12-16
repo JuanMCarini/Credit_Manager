@@ -19,6 +19,8 @@ router = APIRouter(prefix="/api/v1/system", tags=["System"])
 
 PUBLIC_ASSETS_DIR = (ROOT_DIR / "data" / "public").resolve()
 UPLOADS_BASE_DIR = (ROOT_DIR / "data" / "uploads").resolve()
+INSTRUCTIVO_PDF_PATH = (ROOT_DIR / "docs" / "instructivo" / "Instructivo.pdf").resolve()
+INSTRUCTIVO_FALLBACK_PDF_PATH = (PUBLIC_ASSETS_DIR / "Instructivo.pdf").resolve()
 ALLOWED_UPLOAD_CATEGORIES = {"legajos", "contratos_carteras", "comprobantes", "cheques"}
 
 _LAST_SYNC_DATE = None
@@ -253,6 +255,19 @@ def get_favicon_asset():
         if candidate.is_file():
             return FileResponse(path=str(candidate), media_type=media)
     return Response(status_code=204)
+
+
+@router.get("/instructivo")
+def download_instructivo(current_user: Usuario = Depends(get_current_user)):
+    """Descarga autenticada del manual de usuario (Instructivo.pdf) para cualquier rol."""
+    for candidate in (INSTRUCTIVO_PDF_PATH, INSTRUCTIVO_FALLBACK_PDF_PATH):
+        if candidate.is_file():
+            return FileResponse(
+                path=str(candidate),
+                media_type="application/pdf",
+                filename="Instructivo_Credit_Manager.pdf",
+            )
+    raise HTTPException(status_code=404, detail="Instructivo no encontrado.")
 
 
 @router.post("/favicon", dependencies=[Depends(admin_only)])

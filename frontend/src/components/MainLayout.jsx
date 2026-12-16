@@ -4,7 +4,7 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import useAppStore from '../store/useAppStore';
 import { useNavigate } from 'react-router-dom';
-import { Menu } from 'lucide-react';
+import { Menu, BookOpen } from 'lucide-react';
 import ChangeMyPasswordModal from './ChangeMyPasswordModal';
 import { useAuthStore } from '../store/useAuthStore';
 import axiosClient from '../api/axiosClient';
@@ -22,6 +22,7 @@ const MainLayout = () => {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [arcaAlertData, setArcaAlertData] = useState(null);
+  const [downloadingInstructivo, setDownloadingInstructivo] = useState(false);
 
   const timeoutRef = useRef(null);
   const intervalRef = useRef(null);
@@ -97,6 +98,38 @@ const MainLayout = () => {
     navigate('/configuracion/arca');
   };
 
+  const handleDownloadInstructivo = async () => {
+    setDownloadingInstructivo(true);
+    try {
+      const response = await axiosClient.get('/api/v1/system/instructivo', {
+        responseType: 'blob',
+      });
+      const blob = new Blob([response.data], { type: 'application/pdf' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', 'Instructivo_Credit_Manager.pdf');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      let detail = error.response?.data?.detail;
+      if (!detail && error.response?.data instanceof Blob) {
+        try {
+          const text = await error.response.data.text();
+          const parsed = JSON.parse(text);
+          detail = parsed?.detail;
+        } catch {
+          // ignore non-JSON blob error bodies
+        }
+      }
+      alert('Error al descargar el instructivo: ' + (detail || error.message));
+    } finally {
+      setDownloadingInstructivo(false);
+    }
+  };
+
   useEffect(() => {
     const events = ['mousemove', 'keydown', 'click', 'scroll'];
     const onActivity = () => resetInactivityTimer(false);
@@ -148,6 +181,17 @@ const MainLayout = () => {
                 </span>
               </div>
             )}
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleDownloadInstructivo}
+              disabled={downloadingInstructivo}
+              title="Descargar Instructivo (PDF)"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <BookOpen size={16} />
+              {downloadingInstructivo ? 'Descargando...' : 'Instructivo'}
+            </button>
             <button className="btn-secondary" onClick={() => setShowPasswordModal(true)}>
               Cambiar Contraseña
             </button>
