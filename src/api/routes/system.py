@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
@@ -8,10 +9,11 @@ from sqlalchemy import func
 from datetime import date
 
 from src.config import ROOT_DIR
-from src.database import get_db
-from src.database.models import Cuota, Credito, Cliente, EstadoCredito, EstadoClienteEnum, Cobranza
+from src.database import get_db, SessionLocal
+from src.database.models import Cuota, Credito, Cliente, DocumentoLegajo, EstadoCredito, EstadoClienteEnum, Cobranza
 from src.database.models.auth import Usuario, TipoRolEnum
 from src.api.dependencies.auth import get_current_user, admin_only
+from src.services.external_scope import assert_can_access_credito, is_external_user
 
 router = APIRouter(prefix="/api/v1/system", tags=["System"])
 
@@ -287,6 +289,7 @@ async def upload_favicon(file: UploadFile = File(...)):
 def download_uploaded_file(
     categoria: str,
     filename: str,
+    db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """
@@ -298,6 +301,35 @@ def download_uploaded_file(
 
     if not filename or Path(filename).name != filename or ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Nombre de archivo inválido.")
+
+    if isinstance(current_user, Usuario) and is_external_user(current_user):
+        if categoria != "legajos":
+            raise HTTPException(status_code=403, detail="Los usuarios externos no pueden descargar archivos de esta categoría.")
+        own_session = not isinstance(db, Session)
+        db_sess = SessionLocal() if own_session else db
+        try:
+            credito = None
+            match_id = re.match(r"^(\d+)_", filename)
+            if match_id:
+                credito = db_sess.query(Credito).filter(Credito.id == int(match_id.group(1))).first()
+            if not credito:
+                doc_match = (
+                    db_sess.query(DocumentoLegajo)
+                    .filter(
+                        (DocumentoLegajo.nombre_archivo == filename)
+                        | (DocumentoLegajo.ruta_archivo.endswith(f"/{filename}"))
+                        | (DocumentoLegajo.ruta_archivo.endswith(f"\\{filename}"))
+                    )
+                    .first()
+                )
+                if doc_match:
+                    credito = db_sess.query(Credito).filter(Credito.id == doc_match.credito_id).first()
+            if not credito:
+                raise HTTPException(status_code=403, detail="Acceso denegado: no se pudo verificar el crédito asociado al archivo.")
+            assert_can_access_credito(db_sess, current_user, credito)
+        finally:
+            if own_session:
+                db_sess.close()
 
     category_dir = (UPLOADS_BASE_DIR / categoria).resolve()
     target_path = (category_dir / filename).resolve()

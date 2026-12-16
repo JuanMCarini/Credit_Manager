@@ -596,6 +596,13 @@ const CreditListPage = () => {
 
                   const isBusy = actionLoadingId === c.ID;
 
+                  const hasWorkflowActions =
+                    canEditRequest ||
+                    canSendAnalysis ||
+                    (isComercializador && estado === 'CARGANDO' && isCreator) ||
+                    (isExtSupervisor && ['CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO'].includes(estado)) ||
+                    (!isAuditor && !isExternal && ['PENDIENTE_ANALISIS', 'ANALIZADO', 'FIRMADO'].includes(estado));
+
                   return (
                     <tr key={c.ID}>
                       <td>{c.ID}</td>
@@ -650,145 +657,113 @@ const CreditListPage = () => {
                       <td style={{ whiteSpace: 'nowrap' }}>{c['Fecha Emisión']}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>{c['Primer Vencimiento'] || '-'}</td>
                       <td>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', maxWidth: '280px' }}>
-                          {!isExternal && (
-                            <button
-                              className="btn-secondary"
-                              onClick={() => navigate(`/dashboard-clientes?cuil=${c['Cliente CUIL']}&credito_id=${c.ID}`)}
-                              style={{ padding: '4px 8px', fontSize: '14px' }}
-                              title="Dashboard de Cliente"
-                            >
-                              📊
-                            </button>
-                          )}
-
-                          {!isPreApprovalNoCuotas && (
-                            <button
-                              className="btn-secondary"
-                              onClick={() => setCcCuil(c['Cliente CUIL'])}
-                              style={{ padding: '4px 8px', fontSize: '14px' }}
-                              title="Ver Cuenta Corriente"
-                            >
-                              👁️
-                            </button>
-                          )}
-
-                          <button
-                            className="btn-secondary"
-                            onClick={() => setViewHistorialCredito(c.ID)}
-                            style={{ padding: '4px 8px', fontSize: '14px' }}
-                            title="Ver Historial de Estados"
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px' }}>
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(4, max-content)',
+                              gap: '6px',
+                              justifyContent: 'center',
+                              alignItems: 'center',
+                            }}
                           >
-                            🕒
-                          </button>
+                            {!isExternal && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => navigate(`/dashboard-clientes?cuil=${c['Cliente CUIL']}&credito_id=${c.ID}`)}
+                                style={{ padding: '4px 8px', fontSize: '14px' }}
+                                title="Dashboard de Cliente"
+                              >
+                                📊
+                              </button>
+                            )}
 
-                          <button
-                            className="btn-secondary"
-                            onClick={() => setViewTransfersCredito(c.ID)}
-                            style={{ padding: '4px 8px', fontSize: '14px' }}
-                            title="Ver Transferencias"
-                          >
-                            💸
-                          </button>
+                            {!isPreApprovalNoCuotas && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => setCcCuil(c['Cliente CUIL'])}
+                                style={{ padding: '4px 8px', fontSize: '14px' }}
+                                title="Ver Cuenta Corriente"
+                              >
+                                👁️
+                              </button>
+                            )}
 
-                          <button
-                            className="btn-secondary"
-                            onClick={() =>
-                              setViewLegajoCredito({
-                                id: c.ID,
-                                estado,
-                                readOnly: legajoReadOnly,
-                                allowUploadOnly: legajoAllowUploadOnly,
-                              })
-                            }
-                            style={{ padding: '4px 8px', fontSize: '14px' }}
-                            title="Ver Legajo"
-                          >
-                            📁
-                          </button>
-
-                          {PAPELERIA_STATES.includes(estado) && (
                             <button
                               className="btn-secondary"
-                              onClick={() => handleDownloadPapeleria(c.ID)}
-                              disabled={isBusy}
+                              onClick={() => setViewHistorialCredito(c.ID)}
                               style={{ padding: '4px 8px', fontSize: '14px' }}
-                              title="Descargar Papelería PDF"
+                              title="Ver Historial de Estados"
                             >
-                              🖨️
+                              🕒
                             </button>
-                          )}
 
-                          {canEditRequest && (
                             <button
                               className="btn-secondary"
-                              onClick={() => navigate(`/alta-credito?editId=${c.ID}`)}
-                              style={{ padding: '4px 8px', fontSize: '12px' }}
-                              title="Editar Solicitud"
+                              onClick={() => setViewTransfersCredito(c.ID)}
+                              style={{ padding: '4px 8px', fontSize: '14px' }}
+                              title="Ver Transferencias"
                             >
-                              Editar Solicitud
+                              💸
                             </button>
-                          )}
 
-                          {canSendAnalysis && (
-                            <button
-                              className="btn-primary"
-                              onClick={() => handleSendToAnalysis(c)}
-                              disabled={docsCount === 0 || isBusy}
-                              style={{ padding: '4px 8px', fontSize: '12px', width: 'auto', opacity: docsCount === 0 ? 0.5 : 1 }}
-                              title={
-                                docsCount === 0
-                                  ? 'Subí al menos 1 documento en el legajo antes de enviar a análisis'
-                                  : estado === 'OBSERVADO'
-                                    ? 'Reenviar a Análisis'
-                                    : 'Enviar a Análisis'
-                              }
-                            >
-                              {estado === 'OBSERVADO' ? 'Reenviar a Análisis' : 'Enviar a Análisis'}
-                            </button>
-                          )}
-
-                          {isComercializador && estado === 'CARGANDO' && isCreator && (
                             <button
                               className="btn-secondary"
                               onClick={() =>
-                                setEditCredito({
+                                setViewLegajoCredito({
                                   id: c.ID,
                                   estado,
-                                  docsCount,
-                                  hasSignedDoc,
-                                  initialTargetEstado: 'RECHAZADO',
+                                  readOnly: legajoReadOnly,
+                                  allowUploadOnly: legajoAllowUploadOnly,
                                 })
                               }
-                              style={{ padding: '4px 8px', fontSize: '12px', color: 'var(--error)' }}
-                              title="Cancelar Solicitud"
+                              style={{ padding: '4px 8px', fontSize: '14px' }}
+                              title="Ver Legajo"
                             >
-                              Cancelar Solicitud
+                              📁
                             </button>
-                          )}
 
-                          {isExtSupervisor && ['CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO'].includes(estado) && (
-                            <>
+                            {PAPELERIA_STATES.includes(estado) && (
                               <button
                                 className="btn-secondary"
-                                onClick={() =>
-                                  handleQuickTransition(
-                                    c,
-                                    'ANALIZADO',
-                                    `¿Confirmar pre-aprobación (ANALIZADO) para el crédito #${c.ID}?`
-                                  )
-                                }
-                                disabled={docsCount === 0 || isBusy}
-                                style={{ padding: '4px 8px', fontSize: '12px', opacity: docsCount === 0 ? 0.5 : 1 }}
-                                title={
-                                  docsCount === 0
-                                    ? 'Debe cargar al menos un documento antes de pasar a ANALIZADO'
-                                    : 'Pasar a ANALIZADO'
-                                }
+                                onClick={() => handleDownloadPapeleria(c.ID)}
+                                disabled={isBusy}
+                                style={{ padding: '4px 8px', fontSize: '14px' }}
+                                title="Descargar Papelería PDF"
                               >
-                                Pasar a ANALIZADO
+                                🖨️
                               </button>
-                              {estado === 'PENDIENTE_ANALISIS' && (
+                            )}
+
+                            {!isAuditor && !isExternal && (
+                              <>
+                                <button
+                                  className="btn-secondary"
+                                  onClick={() =>
+                                    setShiftVencimientosCredito({
+                                      id: c.ID,
+                                      estado,
+                                      diaVto: c['Día Vto'],
+                                    })
+                                  }
+                                  disabled={['CANCELADO', 'RECHAZADO', ...ESTADOS_TRAMITE_EXTERNO].includes(estado)}
+                                  style={{
+                                    padding: '4px 8px',
+                                    fontSize: '14px',
+                                    opacity: ['CANCELADO', 'RECHAZADO', ...ESTADOS_TRAMITE_EXTERNO].includes(estado) ? 0.4 : 1,
+                                  }}
+                                  title={
+                                    estado === 'CANCELADO'
+                                      ? 'Crédito cancelado'
+                                      : estado === 'RECHAZADO'
+                                        ? 'No disponible para créditos en estado RECHAZADO'
+                                        : ESTADOS_TRAMITE_EXTERNO.includes(estado)
+                                          ? 'Sin cuotas generadas todavía'
+                                          : 'Correr Vencimientos'
+                                  }
+                                >
+                                  📅
+                                </button>
                                 <button
                                   className="btn-secondary"
                                   onClick={() =>
@@ -797,73 +772,189 @@ const CreditListPage = () => {
                                       estado,
                                       docsCount,
                                       hasSignedDoc,
-                                      initialTargetEstado: 'OBSERVADO',
                                     })
                                   }
-                                  style={{ padding: '4px 8px', fontSize: '12px' }}
+                                  style={{ padding: '4px 8px', fontSize: '14px' }}
+                                  title="Editar Estado"
                                 >
-                                  Observar
+                                  ✏️
+                                </button>
+                                <button
+                                  className="btn-secondary"
+                                  onClick={() => handleDelete(c.ID)}
+                                  disabled={!['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado)}
+                                  style={{
+                                    padding: '4px 8px',
+                                    fontSize: '14px',
+                                    color: 'var(--error)',
+                                    opacity: ['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado) ? 1 : 0.4,
+                                  }}
+                                  title={
+                                    ['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado)
+                                      ? 'Eliminar'
+                                      : 'Solo se puede eliminar en estado APROBADO, FIRMADO o RECHAZADO'
+                                  }
+                                >
+                                  🗑️
+                                </button>
+                              </>
+                            )}
+                          </div>
+
+                          {hasWorkflowActions && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                gap: '6px',
+                                justifyContent: 'center',
+                                alignItems: 'center',
+                                maxWidth: '240px',
+                              }}
+                            >
+                              {canEditRequest && (
+                                <button
+                                  className="btn-secondary"
+                                  onClick={() => navigate(`/alta-credito?editId=${c.ID}`)}
+                                  style={{ padding: '4px 8px', fontSize: '12px' }}
+                                  title="Editar Solicitud"
+                                >
+                                  Editar Solicitud
                                 </button>
                               )}
-                              <button
-                                className="btn-secondary"
-                                onClick={() =>
-                                  setEditCredito({
-                                    id: c.ID,
-                                    estado,
-                                    docsCount,
-                                    hasSignedDoc,
-                                    initialTargetEstado: 'RECHAZADO',
-                                  })
-                                }
-                                style={{ padding: '4px 8px', fontSize: '12px', color: 'var(--error)' }}
-                              >
-                                Rechazar
-                              </button>
-                            </>
-                          )}
 
-                          {isExtSupervisor && estado === 'ANALIZADO' && (
-                            <>
-                              <button
-                                className="btn-secondary"
-                                onClick={() =>
-                                  setViewLegajoCredito({
-                                    id: c.ID,
-                                    estado,
-                                    readOnly: false,
-                                    allowUploadOnly: true,
-                                  })
-                                }
-                                style={{ padding: '4px 8px', fontSize: '12px' }}
-                              >
-                                Subir Legajo Firmado
-                              </button>
-                              <button
-                                className="btn-primary"
-                                onClick={() =>
-                                  handleQuickTransition(
-                                    c,
-                                    'FIRMADO',
-                                    `¿Pasar el crédito #${c.ID} a FIRMADO?`
-                                  )
-                                }
-                                disabled={!hasSignedDoc || isBusy}
-                                style={{ padding: '4px 8px', fontSize: '12px', width: 'auto', opacity: !hasSignedDoc ? 0.5 : 1 }}
-                                title={
-                                  !hasSignedDoc
-                                    ? 'Requiere al menos un documento marcado como legajo firmado'
-                                    : 'Pasar a FIRMADO'
-                                }
-                              >
-                                Pasar a FIRMADO
-                              </button>
-                            </>
-                          )}
+                              {canSendAnalysis && (
+                                <button
+                                  className="btn-primary"
+                                  onClick={() => handleSendToAnalysis(c)}
+                                  disabled={docsCount === 0 || isBusy}
+                                  style={{ padding: '4px 8px', fontSize: '12px', width: 'auto', opacity: docsCount === 0 ? 0.5 : 1 }}
+                                  title={
+                                    docsCount === 0
+                                      ? 'Subí al menos 1 documento en el legajo antes de enviar a análisis'
+                                      : estado === 'OBSERVADO'
+                                        ? 'Reenviar a Análisis'
+                                        : 'Enviar a Análisis'
+                                  }
+                                >
+                                  {estado === 'OBSERVADO' ? 'Reenviar a Análisis' : 'Enviar a Análisis'}
+                                </button>
+                              )}
 
-                          {!isAuditor && !isExternal && (
-                            <>
-                              {['PENDIENTE_ANALISIS', 'ANALIZADO', 'FIRMADO'].includes(estado) && (
+                              {isComercializador && estado === 'CARGANDO' && isCreator && (
+                                <button
+                                  className="btn-secondary"
+                                  onClick={() =>
+                                    setEditCredito({
+                                      id: c.ID,
+                                      estado,
+                                      docsCount,
+                                      hasSignedDoc,
+                                      initialTargetEstado: 'RECHAZADO',
+                                    })
+                                  }
+                                  style={{ padding: '4px 8px', fontSize: '12px', color: 'var(--error)' }}
+                                  title="Cancelar Solicitud"
+                                >
+                                  Cancelar Solicitud
+                                </button>
+                              )}
+
+                              {isExtSupervisor && ['CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO'].includes(estado) && (
+                                <>
+                                  <button
+                                    className="btn-secondary"
+                                    onClick={() =>
+                                      handleQuickTransition(
+                                        c,
+                                        'ANALIZADO',
+                                        `¿Confirmar pre-aprobación (ANALIZADO) para el crédito #${c.ID}?`
+                                      )
+                                    }
+                                    disabled={docsCount === 0 || isBusy}
+                                    style={{ padding: '4px 8px', fontSize: '12px', opacity: docsCount === 0 ? 0.5 : 1 }}
+                                    title={
+                                      docsCount === 0
+                                        ? 'Debe cargar al menos un documento antes de pasar a ANALIZADO'
+                                        : 'Pasar a ANALIZADO'
+                                    }
+                                  >
+                                    Pasar a ANALIZADO
+                                  </button>
+                                  {estado === 'PENDIENTE_ANALISIS' && (
+                                    <button
+                                      className="btn-secondary"
+                                      onClick={() =>
+                                        setEditCredito({
+                                          id: c.ID,
+                                          estado,
+                                          docsCount,
+                                          hasSignedDoc,
+                                          initialTargetEstado: 'OBSERVADO',
+                                        })
+                                      }
+                                      style={{ padding: '4px 8px', fontSize: '12px' }}
+                                    >
+                                      Observar
+                                    </button>
+                                  )}
+                                  <button
+                                    className="btn-secondary"
+                                    onClick={() =>
+                                      setEditCredito({
+                                        id: c.ID,
+                                        estado,
+                                        docsCount,
+                                        hasSignedDoc,
+                                        initialTargetEstado: 'RECHAZADO',
+                                      })
+                                    }
+                                    style={{ padding: '4px 8px', fontSize: '12px', color: 'var(--error)' }}
+                                  >
+                                    Rechazar
+                                  </button>
+                                </>
+                              )}
+
+                              {isExtSupervisor && estado === 'ANALIZADO' && (
+                                <>
+                                  <button
+                                    className="btn-secondary"
+                                    onClick={() =>
+                                      setViewLegajoCredito({
+                                        id: c.ID,
+                                        estado,
+                                        readOnly: false,
+                                        allowUploadOnly: true,
+                                      })
+                                    }
+                                    style={{ padding: '4px 8px', fontSize: '12px' }}
+                                  >
+                                    Subir Legajo Firmado
+                                  </button>
+                                  <button
+                                    className="btn-primary"
+                                    onClick={() =>
+                                      handleQuickTransition(
+                                        c,
+                                        'FIRMADO',
+                                        `¿Pasar el crédito #${c.ID} a FIRMADO?`
+                                      )
+                                    }
+                                    disabled={!hasSignedDoc || isBusy}
+                                    style={{ padding: '4px 8px', fontSize: '12px', width: 'auto', opacity: !hasSignedDoc ? 0.5 : 1 }}
+                                    title={
+                                      !hasSignedDoc
+                                        ? 'Requiere al menos un documento marcado como legajo firmado'
+                                        : 'Pasar a FIRMADO'
+                                    }
+                                  >
+                                    Pasar a FIRMADO
+                                  </button>
+                                </>
+                              )}
+
+                              {!isAuditor && !isExternal && ['PENDIENTE_ANALISIS', 'ANALIZADO', 'FIRMADO'].includes(estado) && (
                                 <>
                                   {estado === 'PENDIENTE_ANALISIS' && (
                                     <button
@@ -955,68 +1046,7 @@ const CreditListPage = () => {
                                   </button>
                                 </>
                               )}
-
-                              <button
-                                className="btn-secondary"
-                                onClick={() =>
-                                  setShiftVencimientosCredito({
-                                    id: c.ID,
-                                    estado,
-                                    diaVto: c['Día Vto'],
-                                  })
-                                }
-                                disabled={['CANCELADO', 'RECHAZADO', ...ESTADOS_TRAMITE_EXTERNO].includes(estado)}
-                                style={{
-                                  padding: '4px 8px',
-                                  fontSize: '14px',
-                                  opacity: ['CANCELADO', 'RECHAZADO', ...ESTADOS_TRAMITE_EXTERNO].includes(estado) ? 0.4 : 1,
-                                }}
-                                title={
-                                  estado === 'CANCELADO'
-                                    ? 'Crédito cancelado'
-                                    : estado === 'RECHAZADO'
-                                      ? 'No disponible para créditos en estado RECHAZADO'
-                                      : ESTADOS_TRAMITE_EXTERNO.includes(estado)
-                                        ? 'Sin cuotas generadas todavía'
-                                        : 'Correr Vencimientos'
-                                }
-                              >
-                                📅
-                              </button>
-                              <button
-                                className="btn-secondary"
-                                onClick={() =>
-                                  setEditCredito({
-                                    id: c.ID,
-                                    estado,
-                                    docsCount,
-                                    hasSignedDoc,
-                                  })
-                                }
-                                style={{ padding: '4px 8px', fontSize: '14px' }}
-                                title="Editar Estado"
-                              >
-                                ✏️
-                              </button>
-                              <button
-                                className="btn-secondary"
-                                onClick={() => handleDelete(c.ID)}
-                                disabled={!['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado)}
-                                style={{
-                                  padding: '4px 8px',
-                                  fontSize: '14px',
-                                  color: 'var(--error)',
-                                  opacity: ['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado) ? 1 : 0.4,
-                                }}
-                                title={
-                                  ['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado)
-                                    ? 'Eliminar'
-                                    : 'Solo se puede eliminar en estado APROBADO, FIRMADO o RECHAZADO'
-                                }
-                              >
-                                🗑️
-                              </button>
-                            </>
+                            </div>
                           )}
                         </div>
                       </td>

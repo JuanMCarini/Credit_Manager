@@ -613,11 +613,17 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
         "/api/usuarios/me/password",
         "/api/auth/logout",
         "/api/auth/refresh",
-        "/api/v1/system/arca/status",
     }:
         return current_user
 
     rol = current_user.rol.nombre
+
+    if path == "/api/v1/system/arca/status" and rol not in (
+        TipoRolEnum.COMERCIALIZADOR,
+        TipoRolEnum.ANALISTA_EXTERNO,
+        TipoRolEnum.GERENTE_EXTERNO,
+    ):
+        return current_user
 
     # Gestión de usuarios permitida para ADMINISTRADOR, GERENTE interno y GERENTE_EXTERNO
     # (el alcance específico por rol se valida en src/api/routes/usuarios.py)

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 # Import routers
 from src.api.routes.reportes import router as reportes_router
@@ -37,7 +38,7 @@ from src.api.routes.posicion_iva import router as posicion_iva_router
 from src.api.routes.inversores import router as inversores_router
 from src.api.routes.posicion_iibb import router as posicion_iibb_router
 from src.config import API_SETTINGS, COMPANY_DATA
-from src.database import Base, engine, SessionLocal
+from src.database import Base, engine, SessionLocal, get_db
 from src.database.models.socios import SocioComercial
 
 # -------------------------------------------------------------------
@@ -242,13 +243,14 @@ def get_favicon():
 def get_uploaded_file(
     categoria: str,
     filename: str,
+    db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """
     Descarga autenticada de documentos en data/uploads/{categoria}/{filename}
     con validación estricta contra Path Traversal.
     """
-    return download_uploaded_file(categoria=categoria, filename=filename, current_user=current_user)
+    return download_uploaded_file(categoria=categoria, filename=filename, db=db, current_user=current_user)
 
 # -------------------------------------------------------------------
 # Registro de Routers
