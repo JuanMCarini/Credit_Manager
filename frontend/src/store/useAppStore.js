@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import axiosClient from '../api/axiosClient';
+import { useAuthStore } from './useAuthStore';
+import { isExternalUser } from '../utils/roles';
 
 const useAppStore = create((set) => ({
   nacionalidades: [],
@@ -29,7 +31,46 @@ const useAppStore = create((set) => ({
 
   fetchAuxiliares: async () => {
     set({ isLoadingAuxiliares: true, error: null });
+    const currentUser = useAuthStore.getState().user;
+    const isExt = isExternalUser(currentUser);
+
     try {
+      if (isExt) {
+        const [provRes, empRes, sociosRes, tasasRes, comerRes, nacRes, reglasRes, politicasRes] = await Promise.all([
+          axiosClient.get('/api/v1/auxiliares/provincias').catch(() => ({ data: [] })),
+          axiosClient.get('/api/v1/auxiliares/empleadores').catch(() => ({ data: [] })),
+          axiosClient.get('/api/v1/auxiliares/socios').catch(() => ({ data: [] })),
+          axiosClient.get('/api/v1/auxiliares/tasas_y_comisiones').catch(() => ({ data: [] })),
+          axiosClient.get('/api/v1/auxiliares/comercializadores').catch(() => ({ data: [] })),
+          axiosClient.get('/api/v1/auxiliares/nacionalidades').catch(() => ({ data: [] })),
+          axiosClient.get('/api/v1/auxiliares/reglas_perfiles_transaccionales').catch(() => ({ data: [] })),
+          axiosClient.get('/api/v1/auxiliares/politicas_crediticias').catch(() => ({ data: [] })),
+        ]);
+
+        set({
+          provincias: provRes.data,
+          empleadores: empRes.data,
+          socios: sociosRes.data,
+          tasasYComisiones: tasasRes.data,
+          comercializadores: comerRes.data,
+          nacionalidades: nacRes.data,
+          reglasPerfilesTransaccionales: reglasRes.data,
+          politicasCrediticias: politicasRes.data,
+          operadores: [],
+          relaciones: [],
+          bancos: [],
+          cuentas: [],
+          conceptos: [],
+          clasificaciones: [],
+          comisionesDeuda: [],
+          factoresRiesgo: [],
+          multiplicadoresRiesgo: [],
+          penalties: [],
+          isLoadingAuxiliares: false,
+        });
+        return;
+      }
+
       const [provRes, empRes, sociosRes, operadoresRes, tasasRes, relacionesRes, comerRes, bancosRes, cuentasRes, conceptosRes, subRes, comDeudaRes, nacRes, factoresRes, multsRes, reglasRes, penaltiesRes, politicasRes] = await Promise.all([
         axiosClient.get('/api/v1/auxiliares/provincias').catch(() => ({ data: [] })),
         axiosClient.get('/api/v1/auxiliares/empleadores').catch(() => ({ data: [] })),

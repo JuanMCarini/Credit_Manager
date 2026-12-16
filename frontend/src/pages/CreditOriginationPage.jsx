@@ -1,19 +1,30 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import useAppStore from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 import ClientForm from '../components/ClientForm';
 import ClientCCModal from '../components/ClientCCModal';
 import TransfersForm from '../components/TransfersForm';
 import PerfilTransaccionalForm from '../components/PerfilTransaccionalForm';
 import CurrencyInput from '../components/CurrencyInput';
+import LegajoModal from '../components/LegajoModal';
 import { getLocalDateISO } from '../utils/dates';
+import { isExternalUser } from '../utils/roles';
 
 const formatCurrency = (value) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(value);
 };
 
 const CreditOriginationPage = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { empleadores, socios, tasasYComisiones } = useAppStore();
+  const { user } = useAuthStore();
+  const isExternal = isExternalUser(user);
+
+  const searchParams = new URLSearchParams(location.search);
+  const editIdParam = searchParams.get('editId') || location.state?.editCredito?.ID || null;
 
   const [step, setStep] = useState(1); // 1: Search, 2: ClientForm, 3: PerfilTransaccional, 4: CreditForm, 5: Simulation
   const [searchCuil, setSearchCuil] = useState('');
@@ -54,6 +65,19 @@ const CreditOriginationPage = () => {
     id_externo: ''
   });
 
+  const [editMeta, setEditMeta] = useState(null);
+  const [loadingEditInit, setLoadingEditInit] = useState(false);
+  const [createdExternalCredito, setCreatedExternalCredito] = useState(null);
+  const [showExternalLegajoModal, setShowExternalLegajoModal] = useState(false);
+  const [downloadingPapeleria, setDownloadingPapeleria] = useState(false);
+  const [sendingToAnalysis, setSendingToAnalysis] = useState(false);
+
+  useEffect(() => {
+    if (isExternal && !editMeta && socios.length === 1 && !creditoForm.socio_id) {
+      setCreditoForm((prev) => ({ ...prev, socio_id: String(socios[0].id) }));
+    }
+  }, [isExternal, editMeta, socios, creditoForm.socio_id]);
+
   useEffect(() => {
     const mainContent = document.querySelector('.main-content');
     if (mainContent) {
@@ -90,55 +114,89 @@ const CreditOriginationPage = () => {
     }
   };
 
-  const fetchEmpresaCredits = async (cuil) => {
+  const fetchEmpresaCredits = useCallback(async (cuil) => {
     setLoadingEmpresaCredits(true);
     setEmpresaCredits(null);
     try {
-      const [resCreditos, resCC] = await Promise.all([
-        axiosClient.get(`/api/v1/creditos?cuil=${cuil}`),
-        axiosClient.get(`/api/v1/clientes/${cuil}/cuenta_corriente`)
-      ]);
-      const creditos = resCreditos.data.items || [];
-      const ccData = resCC.data || [];
-      
-      const merged = creditos.map(cred => {
-        const isRechazado = (cred.Estado || '').toUpperCase() === 'RECHAZADO';
-        const cuotasCredito = isRechazado
-          ? []
-          : ccData.filter(
-              c =>
-                c.credito_id === cred.ID &&
-                !['CANCELADA', 'NO COMPRADA', 'ANULADA'].includes((c.estado || '').toUpperCase()) &&
-                (c.estado_credito || '').toUpperCase() !== 'RECHAZADO'
-            );
-        const cuotasAdeudadas = cuotasCredito.filter(c => c.saldo_pendiente > 0).length;
-        const montoTotalDeuda = cuotasCredito.reduce((acc, curr) => acc + (curr.saldo_pendiente || 0), 0);
-        
-        const capitalAdeudado = cuotasCredito.reduce((acc, curr) => {
-          const capEsperado = curr.capital || 0;
-          const capCobrado = curr.detalle_cobranzas ? curr.detalle_cobranzas.reduce((sum, cob) => sum + (cob.capital || 0), 0) : 0;
-          const capPendiente = Math.max(0, capEsperado - capCobrado);
-          return acc + capPendiente;
-        }, 0);
-
-        return {
-          id: cred.ID,
-          tipo_credito: cred["Tipo Crédito"],
-          fecha_emision: cred["Fecha Emisión"],
-          estado: cred.Estado,
-          plazo: cred.Plazo,
-          cuotas_adeudadas: cuotasAdeudadas,
-          capital_adeudado: capitalAdeudado,
-          monto_total: montoTotalDeuda
-        };
-      });
-      setEmpresaCredits(merged);
+      const resHist = await axiosClient.get(`/api/v1/clientes/${cuil}/historial-creditos`);
+      const items = resHist.data?.items || [];
+      setEmpresaCredits(items);
     } catch (error) {
       console.error("Error fetching empresa credits", error);
+      setEmpresaCredits([]);
     } finally {
       setLoadingEmpresaCredits(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!editIdParam) {
+      setEditMeta(null);
+      return;
+    }
+    let cancelled = false;
+    const loadForEdit = async () => {
+      setLoadingEditInit(true);
+      try {
+        const resCred = await axiosClient.get('/api/v1/creditos', { params: { id: editIdParam } });
+        const cred = (resCred.data?.items || []).find((item) => String(item.ID) === String(editIdParam));
+        if (!cred) {
+          throw new Error('No se encontró la solicitud a editar.');
+        }
+        const cuil = cred['Cliente CUIL'];
+        const [resCli] = await Promise.all([
+          axiosClient.get(`/api/v1/clientes/${cuil}`),
+        ]);
+        if (cancelled) return;
+
+        const cliData = resCli.data;
+        setCliente(cliData);
+        setIsClientNew(false);
+
+        const matchedSocio = socios.find((s) => s.razon_social === cred['Socio Originador']);
+        const matchedTasa = tasasYComisiones.find((t) => String(t.id) === String(cred['ID Tasa Comision']));
+
+        const g1 = parseFloat(matchedTasa?.gasto_1_porcentaje || 0);
+        const g2 = parseFloat(matchedTasa?.gasto_2_porcentaje || 0);
+        const ps = parseFloat(matchedTasa?.porcentaje_sellado || 0);
+        const capBruto = parseFloat(cred.Capital || 0);
+        const estimatedNeto = matchedTasa && (1 - g1 - g2 - ps) > 0
+          ? (capBruto * (1 - g1 - g2 - ps)).toFixed(2)
+          : String(capBruto);
+
+        setCreditoForm({
+          capital_neto: estimatedNeto,
+          tasa_id: matchedTasa ? String(matchedTasa.id) : (cred['ID Tasa Comision'] ? String(cred['ID Tasa Comision']) : ''),
+          tipo: cred['Tipo Crédito'] || 'SISTEMA FRANCES',
+          socio_id: matchedSocio ? String(matchedSocio.id) : (socios.length === 1 ? String(socios[0].id) : ''),
+          fecha_emision: cred['Fecha Emisión'] && cred['Fecha Emisión'] !== '-' ? cred['Fecha Emisión'] : getLocalDateISO(),
+          id_externo: cred['ID Externo'] && cred['ID Externo'] !== '-' ? cred['ID Externo'] : '',
+        });
+
+        setEditMeta({
+          id: cred.ID,
+          estado: cred.Estado,
+          ultimoMotivo: cred['Ultimo Motivo'] || null,
+          docsCount: cred['Documentos Count'] ?? 0,
+        });
+
+        fetchBcraData(cuil);
+        fetchRiesgoData(cuil);
+        fetchEmpresaCredits(cuil);
+        setStep(4);
+      } catch (err) {
+        if (!cancelled) {
+          alert('Error cargando solicitud para edición: ' + (err.response?.data?.detail || err.message));
+        }
+      } finally {
+        if (!cancelled) setLoadingEditInit(false);
+      }
+    };
+    loadForEdit();
+    return () => {
+      cancelled = true;
+    };
+  }, [editIdParam, socios, tasasYComisiones, fetchEmpresaCredits]);
 
   useEffect(() => {
     const fetchCuota = async () => {
@@ -217,13 +275,16 @@ const CreditOriginationPage = () => {
         throw new Error("Operación denegada: El cliente se encuentra registrado en el RePET.");
       }
 
-      // Auto-select Socio Originador if Empleador has one
+      // Auto-select Socio Originador if Empleador has one, or single external socio
       let defaultSocioId = '';
       if (cleanData.empleador_id) {
         const emp = empleadores.find(e => e.id === cleanData.empleador_id);
         if (emp && emp.socio_comercial_id) {
           defaultSocioId = String(emp.socio_comercial_id);
         }
+      }
+      if (!defaultSocioId && isExternal && socios.length === 1) {
+        defaultSocioId = String(socios[0].id);
       }
 
       setCreditoForm(prev => ({
@@ -403,15 +464,59 @@ const CreditOriginationPage = () => {
         transferencias: transfers
       };
 
-      const res = await axiosClient.post('/api/v1/creditos/originacion', payload);
-      alert(`Crédito originado con éxito.`);
+      if (editMeta) {
+        const updatePayload = {
+          capital: computedCapitalBruto,
+          tna_c_iva: parseFloat(selectedTasa.tna_c_iva),
+          plazo: selectedTasa.plazo,
+          tipo_credito: creditoForm.tipo,
+          socio_originador_id: creditoForm.socio_id ? parseInt(creditoForm.socio_id, 10) : null,
+          comision_id: selectedTasa.id,
+          fecha_emision: creditoForm.fecha_emision || null,
+          id_externo: creditoForm.id_externo || null,
+          transferencias: transfers,
+        };
+        const resUpd = await axiosClient.put(`/api/v1/creditos/${editMeta.id}/solicitud`, updatePayload);
+        const updatedEstado = resUpd.data?.estado || editMeta.estado;
+        if (isExternal) {
+          const docsRes = await axiosClient.get(`/api/v1/creditos/${editMeta.id}/documentos`).catch(() => ({ data: [] }));
+          setCreatedExternalCredito({
+            id: editMeta.id,
+            estado: updatedEstado,
+            clienteNombre: `${cliente.nombre} ${cliente.apellido}`,
+            docsCount: Array.isArray(docsRes.data) ? docsRes.data.length : (editMeta.docsCount ?? 0),
+          });
+        } else {
+          alert(`Solicitud #${editMeta.id} actualizada con éxito.`);
+          navigate('/creditos');
+        }
+        return;
+      }
 
-      setCcModalData({ cuil: cliente.cuil, clientName: `${cliente.nombre} ${cliente.apellido}`, creditoId: res.data.credito_id });
+      const res = await axiosClient.post('/api/v1/creditos/originacion', payload);
+      if (isExternal) {
+        setCreatedExternalCredito({
+          id: res.data.credito_id,
+          estado: res.data.estado || 'CARGANDO',
+          clienteNombre: `${cliente.nombre} ${cliente.apellido}`,
+          docsCount: 0,
+        });
+      } else {
+        alert(`Crédito originado con éxito.`);
+        setCcModalData({ cuil: cliente.cuil, clientName: `${cliente.nombre} ${cliente.apellido}`, creditoId: res.data.credito_id });
+      }
 
       setStep(1);
       setCliente(null);
       setSearchCuil('');
-      setCreditoForm({ capital_neto: '', tasa_id: '', tipo: 'SISTEMA FRANCES', socio_id: '', fecha_emision: getLocalDateISO(), id_externo: '' });
+      setCreditoForm({
+        capital_neto: '',
+        tasa_id: '',
+        tipo: 'SISTEMA FRANCES',
+        socio_id: isExternal && socios.length === 1 ? String(socios[0].id) : '',
+        fecha_emision: getLocalDateISO(),
+        id_externo: ''
+      });
       setComputedCapitalBruto(0);
       setSimulation(null);
       setTransfers([]);
@@ -422,16 +527,159 @@ const CreditOriginationPage = () => {
     }
   };
 
+  const refreshExternalDocsCount = async (credId) => {
+    try {
+      const res = await axiosClient.get(`/api/v1/creditos/${credId}/documentos`);
+      const docs = Array.isArray(res.data) ? res.data : [];
+      setCreatedExternalCredito((prev) =>
+        prev && prev.id === credId ? { ...prev, docsCount: docs.length } : prev
+      );
+      const credRes = await axiosClient.get('/api/v1/creditos', { params: { id: credId } }).catch(() => null);
+      const row = (credRes?.data?.items || []).find((r) => r.ID === credId);
+      if (row) {
+        setCreatedExternalCredito((prev) =>
+          prev && prev.id === credId ? { ...prev, estado: row.Estado } : prev
+        );
+      }
+    } catch {
+      // ignore refresh errors
+    }
+  };
+
+  const handleDownloadPapeleriaCreated = async (credId) => {
+    setDownloadingPapeleria(true);
+    try {
+      const response = await axiosClient.post(
+        `/api/v1/papeleria/generar_por_credito/${credId}`,
+        {},
+        { responseType: 'blob' }
+      );
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Papeleria_Credito_${credId}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      alert('Error al descargar papelería PDF: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setDownloadingPapeleria(false);
+    }
+  };
+
+  const handleEnviarAnalisisCreated = async () => {
+    if (!createdExternalCredito) return;
+    setSendingToAnalysis(true);
+    try {
+      const res = await axiosClient.post(`/api/v1/creditos/${createdExternalCredito.id}/enviar-analisis`);
+      setCreatedExternalCredito((prev) =>
+        prev ? { ...prev, estado: res.data?.estado || 'PENDIENTE_ANALISIS' } : prev
+      );
+      alert(`Solicitud #${createdExternalCredito.id} enviada a análisis (${res.data?.estado || 'OK'}).`);
+    } catch (err) {
+      alert('Error al enviar a análisis: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSendingToAnalysis(false);
+    }
+  };
+
   return (
     <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>
       <header className="section-header">
-        <h2>Originación de Crédito</h2>
+        <h2>{editMeta ? `Edición de Solicitud #${editMeta.id}` : 'Originación de Crédito'}</h2>
         <p>Busque un cliente, confirme o actualice sus datos y proceda a dar de alta un nuevo crédito.</p>
       </header>
 
+      {editMeta && (
+        <div
+          role="status"
+          className="glass-panel"
+          style={{
+            padding: '14px 18px',
+            marginBottom: '20px',
+            borderLeft: '4px solid #f59e0b',
+            background: 'rgba(245, 158, 11, 0.1)',
+          }}
+        >
+          <div style={{ fontWeight: 600 }}>
+            Editando Solicitud #{editMeta.id} (Estado: {editMeta.estado})
+          </div>
+          {editMeta.ultimoMotivo && (
+            <div style={{ marginTop: '4px', fontSize: '0.9em', color: '#fbbf24' }}>
+              Motivo / Observación: {editMeta.ultimoMotivo}
+            </div>
+          )}
+        </div>
+      )}
+
+      {loadingEditInit && (
+        <div className="glass-panel" style={{ padding: '24px', marginBottom: '20px' }}>
+          Cargando datos de la solicitud #{editIdParam}...
+        </div>
+      )}
+
+      {createdExternalCredito && (
+        <div className="glass-panel fade-in" style={{ padding: '24px', marginBottom: '24px' }}>
+          <h3 style={{ marginTop: 0, fontFamily: 'var(--font-heading)' }}>
+            Solicitud #{createdExternalCredito.id} — {createdExternalCredito.clienteNombre}
+          </h3>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: '16px' }}>
+            Estado actual:{' '}
+            <span className={`status-badge status-${String(createdExternalCredito.estado || 'cargando').toLowerCase()}`}>
+              {createdExternalCredito.estado}
+            </span>
+            {' · '}Documentos cargados en legajo: <strong>{createdExternalCredito.docsCount}</strong>
+          </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => handleDownloadPapeleriaCreated(createdExternalCredito.id)}
+              disabled={downloadingPapeleria}
+            >
+              {downloadingPapeleria ? 'Generando PDF...' : '🖨️ Descargar Papelería PDF'}
+            </button>
+
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowExternalLegajoModal(true)}
+            >
+              📁 Cargar Documentos del Legajo ({createdExternalCredito.docsCount})
+            </button>
+
+            {['CARGANDO', 'OBSERVADO'].includes(createdExternalCredito.estado) && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleEnviarAnalisisCreated}
+                disabled={createdExternalCredito.docsCount < 1 || sendingToAnalysis}
+                title={
+                  createdExternalCredito.docsCount < 1
+                    ? 'Subí al menos 1 documento en el legajo antes de enviar a análisis'
+                    : 'Enviar solicitud a análisis'
+                }
+              >
+                {sendingToAnalysis ? 'Enviando...' : '📤 Enviar a Análisis'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => navigate('/creditos')}
+            >
+              Ir al Listado de Créditos
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="content-grid" style={{ gridTemplateColumns: '1fr' }}>
 
-        {step === 1 && (
+        {step === 1 && !createdExternalCredito && (
           <div className="glass-panel" style={{ padding: '20px', marginBottom: '24px' }}>
             <h3 style={{ marginBottom: '12px', fontFamily: 'var(--font-heading)', fontSize: '16px' }}>Paso 1: Buscar Cliente</h3>
             <form onSubmit={handleSearch} style={{ display: 'flex', gap: '12px', alignItems: 'flex-end' }}>
@@ -888,7 +1136,22 @@ const CreditOriginationPage = () => {
               totalRequired={computedCapitalBruto}
             />
 
-            <div className="form-actions" style={{ marginTop: '32px', display: 'flex', gap: '15px' }}>
+            {isExternal && !editMeta && (
+              <div
+                style={{
+                  marginTop: '20px',
+                  padding: '12px 14px',
+                  borderRadius: '8px',
+                  background: 'rgba(59, 130, 246, 0.12)',
+                  border: '1px solid rgba(59, 130, 246, 0.35)',
+                  fontSize: '0.9em',
+                }}
+              >
+                La solicitud se creará en estado <strong>CARGANDO</strong> para que puedas descargar la papelería, adjuntar los documentos del legajo y enviarla a análisis.
+              </div>
+            )}
+
+            <div className="form-actions" style={{ marginTop: '24px', display: 'flex', gap: '15px' }}>
               <button
                 type="button"
                 className="btn-secondary"
@@ -905,12 +1168,26 @@ const CreditOriginationPage = () => {
                 disabled={loadingCredit || loadingPreview || Math.abs(computedCapitalBruto - transfers.reduce((sum, t) => sum + parseFloat(t.monto || 0), 0)) > 0.05}
                 style={{ flex: 1, fontSize: '16px', padding: '14px' }}
               >
-                {loadingCredit ? "Procesando Originación..." : "Confirmar y Originar"}
+                {loadingCredit
+                  ? (editMeta ? "Guardando Solicitud..." : "Procesando Originación...")
+                  : (editMeta ? "Guardar Cambios en Solicitud" : isExternal ? "Crear Solicitud (CARGANDO)" : "Confirmar y Originar")}
               </button>
             </div>
           </div>
         )}
       </div>
+
+      {showExternalLegajoModal && createdExternalCredito && (
+        <LegajoModal
+          creditoId={createdExternalCredito.id}
+          creditoEstado={createdExternalCredito.estado}
+          onDocumentsChanged={() => refreshExternalDocsCount(createdExternalCredito.id)}
+          onClose={() => {
+            setShowExternalLegajoModal(false);
+            refreshExternalDocsCount(createdExternalCredito.id);
+          }}
+        />
+      )}
 
       {ccModalData && (
         <ClientCCModal

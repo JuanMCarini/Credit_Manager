@@ -9,12 +9,16 @@ import { ClearFiltersButton, SortIcon } from './TableFilterControls';
 import { useTableFilters } from '../hooks/useTableFilters';
 import CobranzaPreviewModal from './CobranzaPreviewModal';
 import { getLocalDateISO } from '../utils/dates';
+import { useAuthStore } from '../store/useAuthStore';
+import { getUserRole, isExternalUser } from '../utils/roles';
 
 const formatCurrency = (num) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(num);
 };
 
-const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', isModal = true }) => {
+const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', isModal = true, readOnly = false }) => {
+  const { user } = useAuthStore();
+  const isReadOnlyMode = readOnly || isExternalUser(user) || getUserRole(user) === 'Auditor / Solo Lectura';
   const queryClient = useQueryClient();
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -328,33 +332,37 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
             </div>
             <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} />
             <ExportExcelButton data={exportAllData} filteredData={exportFilteredData} filename={`CC_${cuil}`} />
-            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-              <div className="toggle-switch">
-                <input type="checkbox" checked={anticipadaMode} onChange={(e) => setAnticipadaMode(e.target.checked)} />
-                <span className="slider"></span>
-              </div>
-              <span style={{ fontSize: '13px', fontWeight: 'bold' }}>Cancelación Anticipada</span>
-            </label>
-            
-            {!anticipadaMode && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', borderLeft: '1px solid rgba(255,255,255,0.1)', paddingLeft: '16px' }}>
-                <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Fecha Pago:</span>
-                <input 
-                  type="date" 
-                  value={fechaPago} 
-                  onChange={(e) => setFechaPago(e.target.value)}
-                  style={{ padding: '4px 8px', fontSize: '12px', width: 'auto' }}
-                />
-                <span style={{ fontSize: '12px', color: 'var(--text-secondary)', marginLeft: '8px' }}>Tipo:</span>
-                <select 
-                  value={tipoCobranza} 
-                  onChange={(e) => setTipoCobranza(e.target.value)}
-                  style={{ padding: '4px 8px', fontSize: '12px', width: 'auto' }}
-                >
-                  <option value="COMUN">COMUN</option>
-                  <option value="AJUSTE">AJUSTE</option>
-                </select>
-              </div>
+            {!isReadOnlyMode && (
+              <>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                  <div className="toggle-switch">
+                    <input type="checkbox" checked={anticipadaMode} onChange={(e) => setAnticipadaMode(e.target.checked)} />
+                    <span className="slider"></span>
+                  </div>
+                  <span style={{ fontSize: '13px', fontWeight: 'bold' }}>Cancelación Anticipada</span>
+                </label>
+
+                {!anticipadaMode && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', borderLeft: '1px solid rgba(255,255,255,0.1)', paddingLeft: '16px' }}>
+                    <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Fecha Pago:</span>
+                    <input 
+                      type="date" 
+                      value={fechaPago} 
+                      onChange={(e) => setFechaPago(e.target.value)}
+                      style={{ padding: '4px 8px', fontSize: '12px', width: 'auto' }}
+                    />
+                    <span style={{ fontSize: '12px', color: 'var(--text-secondary)', marginLeft: '8px' }}>Tipo:</span>
+                    <select 
+                      value={tipoCobranza} 
+                      onChange={(e) => setTipoCobranza(e.target.value)}
+                      style={{ padding: '4px 8px', fontSize: '12px', width: 'auto' }}
+                    >
+                      <option value="COMUN">COMUN</option>
+                      <option value="AJUSTE">AJUSTE</option>
+                    </select>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -546,7 +554,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                             </span>
                           </td>
                           <td>
-                            {!['CANCELADA', 'NO COMPRADA', 'PENALTY', 'ANULADA'].includes(c.estado) && (
+                            {!isReadOnlyMode && !['CANCELADA', 'NO COMPRADA', 'PENALTY', 'ANULADA'].includes(c.estado) && (
                               <button 
                                 onClick={() => handleCobrar(c)} 
                                 disabled={processingCobranza}
@@ -563,7 +571,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                                 💲
                               </button>
                             )}
-                            {c.estado === 'PENALTY' && (
+                            {!isReadOnlyMode && c.estado === 'PENALTY' && (
                               <button
                                 onClick={() => handleCrearPenalty(c)}
                                 disabled={processingCobranza}
@@ -595,21 +603,23 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                             <td>{formatCurrency(0)}</td>
                             <td colSpan="1"></td>
                             <td style={{ textAlign: 'center' }}>
-                              <button
-                                onClick={() => handleDeleteCobranza(cob.id)}
-                                disabled={processingCobranza}
-                                className="btn-secondary"
-                                style={{
-                                  padding: '4px 8px',
-                                  fontSize: '14px',
-                                  cursor: processingCobranza ? 'not-allowed' : 'pointer',
-                                  opacity: processingCobranza ? 0.5 : 1,
-                                  color: 'var(--error)'
-                                }}
-                                title="Eliminar Cobranza"
-                              >
-                                🗑️
-                              </button>
+                              {!isReadOnlyMode && (
+                                <button
+                                  onClick={() => handleDeleteCobranza(cob.id)}
+                                  disabled={processingCobranza}
+                                  className="btn-secondary"
+                                  style={{
+                                    padding: '4px 8px',
+                                    fontSize: '14px',
+                                    cursor: processingCobranza ? 'not-allowed' : 'pointer',
+                                    opacity: processingCobranza ? 0.5 : 1,
+                                    color: 'var(--error)'
+                                  }}
+                                  title="Eliminar Cobranza"
+                                >
+                                  🗑️
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}

@@ -320,10 +320,9 @@ describe('UsersListPage, UserFormModal y OrganigramaExternoView', () => {
     expect(screen.getByLabelText('Email')).toHaveValue('ana@amuf.com');
   });
 
-  it('muestra enlace Mi Equipo en Sidebar para Gerente Externo y oculta Usuarios para Comercializador', async () => {
-    const user = userEvent.setup();
+  it('muestra enlace Equipo / Usuarios en Sidebar para Gerente Externo y oculta Usuarios para Comercializador', () => {
     useAuthStore.setState({
-      user: { id: 50, nombre: 'Gerente Ext', rol: 'Gerente Externo' },
+      user: { id: 50, nombre: 'Gerente Ext', rol: 'Gerente Externo', socios_asignados: [{ id: 10, razon_social: 'Mutual AMUF' }] },
       token: 'fake-token',
     });
     const { rerender } = render(
@@ -331,11 +330,11 @@ describe('UsersListPage, UserFormModal y OrganigramaExternoView', () => {
         <Sidebar />
       </MemoryRouter>
     );
-    await user.click(screen.getByText('Configuración'));
-    expect(screen.getByText('Mi Equipo')).toBeInTheDocument();
+    expect(screen.getByText('Equipo / Usuarios')).toBeInTheDocument();
+    expect(screen.queryByText('Configuración')).not.toBeInTheDocument();
 
     useAuthStore.setState({
-      user: { id: 52, nombre: 'Comercializador', rol: 'Comercializador' },
+      user: { id: 52, nombre: 'Comercializador', rol: 'Comercializador', socios_asignados: [{ id: 10, razon_social: 'Mutual AMUF' }] },
       token: 'fake-token',
     });
     rerender(
@@ -343,7 +342,7 @@ describe('UsersListPage, UserFormModal y OrganigramaExternoView', () => {
         <Sidebar />
       </MemoryRouter>
     );
-    expect(screen.queryByText('Mi Equipo')).not.toBeInTheDocument();
+    expect(screen.queryByText('Equipo / Usuarios')).not.toBeInTheDocument();
     expect(screen.queryByText('Usuarios y Organigrama')).not.toBeInTheDocument();
   });
 });

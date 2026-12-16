@@ -481,8 +481,10 @@ const DashboardCarteraPage = () => {
     grupos[key].Cobrado += totCobrado;
 
     const rawEstado = (row['Estado Credito'] || row.Estado || '').toUpperCase();
+    const isFirmadoConCuotas = rawEstado.includes('FIRMADO') && (cap + int > 0);
     let normalizedEstado = 'OTRO';
-    if (rawEstado.includes('APROBADO') || rawEstado.includes('FIRMADO')) normalizedEstado = 'APROBADO';
+    if (['CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO'].includes(rawEstado)) normalizedEstado = 'OTRO';
+    else if (rawEstado.includes('APROBADO') || isFirmadoConCuotas) normalizedEstado = 'APROBADO';
     else if (rawEstado.includes('ACTIVO') || rawEstado === 'PENDIENTE' || rawEstado === '') normalizedEstado = 'ACTIVO';
     else if (rawEstado.includes('MOROS')) normalizedEstado = 'MOROSO';
     else if (rawEstado.includes('INCOBRABLE')) normalizedEstado = 'INCOBRABLE';
@@ -768,8 +770,10 @@ const DashboardCarteraPage = () => {
     // de cada cuota. La mora es una propiedad del crédito.
     data.forEach(row => {
       const rawEstado = (row['Estado Credito'] || row.Estado || '').toUpperCase();
+      const hasBalance = ((row.Capital || 0) + (row['Interés'] || 0) + (row.IVA || 0)) > 0;
       let normalizedEstado = 'OTRO';
-      if (rawEstado.includes('APROBADO') || rawEstado.includes('FIRMADO')) normalizedEstado = 'APROBADO';
+      if (['CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO'].includes(rawEstado)) normalizedEstado = 'OTRO';
+      else if (rawEstado.includes('APROBADO') || (rawEstado.includes('FIRMADO') && hasBalance)) normalizedEstado = 'APROBADO';
       else if (rawEstado.includes('ACTIVO') || rawEstado === 'PENDIENTE' || rawEstado === '') normalizedEstado = 'ACTIVO';
       else if (rawEstado.includes('MOROS')) normalizedEstado = 'MOROSO';
       else if (rawEstado.includes('INCOBRABLE')) normalizedEstado = 'INCOBRABLE';
@@ -811,8 +815,10 @@ const DashboardCarteraPage = () => {
       if (!matchDueño || !matchOriginador) return;
 
       const rawEstado = (row['Estado Credito'] || row.Estado || '').toUpperCase();
+      const hasBalance = ((row.Capital || 0) + (row['Interés'] || 0) + (row.IVA || 0)) > 0;
       let normalizedEstado = 'OTRO';
-      if (rawEstado.includes('APROBADO') || rawEstado.includes('FIRMADO')) normalizedEstado = 'APROBADO';
+      if (['CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO'].includes(rawEstado)) normalizedEstado = 'OTRO';
+      else if (rawEstado.includes('APROBADO') || (rawEstado.includes('FIRMADO') && hasBalance)) normalizedEstado = 'APROBADO';
       else if (rawEstado.includes('ACTIVO') || rawEstado === 'PENDIENTE' || rawEstado === '') normalizedEstado = 'ACTIVO';
       else if (rawEstado.includes('MOROS')) normalizedEstado = 'MOROSO';
       else if (rawEstado.includes('INCOBRABLE')) normalizedEstado = 'INCOBRABLE';

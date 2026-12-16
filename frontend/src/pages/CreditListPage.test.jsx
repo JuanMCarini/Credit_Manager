@@ -10,6 +10,10 @@ import CreditListPage from './CreditListPage';
 import LegajoModal from '../components/LegajoModal';
 import ClientCCModal from '../components/ClientCCModal';
 import CreditShiftVencimientosModal from '../components/CreditShiftVencimientosModal';
+import Sidebar from '../components/Sidebar';
+import ProtectedRoute from '../components/ProtectedRoute';
+import { INTERNAL_ROLES } from '../utils/roles';
+import { Routes, Route } from 'react-router-dom';
 
 vi.mock('../api/axiosClient', () => ({
   default: {
@@ -351,5 +355,215 @@ describe('CreditShiftVencimientosModal ANULADA defensive exclusion', () => {
       await screen.findByText(/Este crédito no tiene cuotas pendientes o en mora para modificar/i)
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Confirmar Corrimiento/i })).toBeDisabled();
+  });
+});
+
+describe('External portal isolation and review inbox (Stage 6)', () => {
+  const workflowCreditos = [
+    {
+      ID: 201,
+      'ID Externo': 'SOL-01',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 10,
+      'Cliente CUIL': '20301112223',
+      Capital: 50000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'CARGANDO',
+      'Documentos Count': 0,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-01',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 202,
+      'ID Externo': 'SOL-02',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 10,
+      'Cliente CUIL': '20301112223',
+      Capital: 70000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'CARGANDO',
+      'Documentos Count': 2,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-02',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 203,
+      'ID Externo': 'SOL-03',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 10,
+      'Cliente CUIL': '20301112223',
+      Capital: 80000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'ANALIZADO',
+      'Documentos Count': 2,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-03',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 204,
+      'ID Externo': 'SOL-04',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 10,
+      'Cliente CUIL': '20301112223',
+      Capital: 90000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'FIRMADO',
+      'Documentos Count': 3,
+      'Tiene Legajo Firmado': true,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-04',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    axiosClient.get.mockImplementation((url) => {
+      if (url === '/api/v1/creditos') {
+        return Promise.resolve({ data: { items: workflowCreditos, total: workflowCreditos.length } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    axiosClient.post.mockResolvedValue({ data: { status: 'success', estado: 'PENDIENTE_ANALISIS' } });
+    axiosClient.patch.mockResolvedValue({ data: { status: 'success' } });
+  });
+
+  it('Sidebar externo muestra exactamente 4 ítems para Comercializador/Analista y 5 para Gerente Externo', () => {
+    useAuthStore.setState({ user: { id: 10, rol: 'Comercializador', es_externo: true }, token: 't' });
+    const { rerender } = render(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>
+    );
+    let navLinks = screen.getAllByRole('link').filter((el) => el.classList.contains('nav-item'));
+    expect(navLinks).toHaveLength(4);
+
+    useAuthStore.setState({ user: { id: 11, rol: 'Analista Externo', es_externo: true }, token: 't' });
+    rerender(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>
+    );
+    navLinks = screen.getAllByRole('link').filter((el) => el.classList.contains('nav-item'));
+    expect(navLinks).toHaveLength(4);
+
+    useAuthStore.setState({ user: { id: 12, rol: 'Gerente Externo', es_externo: true }, token: 't' });
+    rerender(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>
+    );
+    navLinks = screen.getAllByRole('link').filter((el) => el.classList.contains('nav-item'));
+    expect(navLinks).toHaveLength(5);
+    expect(screen.getByText('Equipo / Usuarios')).toBeInTheDocument();
+  });
+
+  it('redirecciona rutas internas para usuarios externos y permite rutas habilitadas', () => {
+    useAuthStore.setState({ user: { id: 10, rol: 'Comercializador', es_externo: true }, token: 't' });
+    render(
+      <MemoryRouter initialEntries={['/balances']}>
+        <Routes>
+          <Route path="/" element={<div>Home Redirected</div>} />
+          <Route element={<ProtectedRoute allowedRoles={INTERNAL_ROLES} />}>
+            <Route path="/balances" element={<div>Balances Internos</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.queryByText('Balances Internos')).not.toBeInTheDocument();
+    expect(screen.getByText('Home Redirected')).toBeInTheDocument();
+  });
+
+  it('habilita Enviar a Análisis solo cuando Documentos Count >= 1 y oculta acciones destructivas para externos', async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+
+    useAuthStore.setState({ user: { id: 10, rol: 'Comercializador', es_externo: true }, token: 't' });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <CreditListPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const rowNoDocs = (await screen.findByText('SOL-01')).closest('tr');
+    const rowWithDocs = screen.getByText('SOL-02').closest('tr');
+
+    expect(within(rowNoDocs).getByRole('button', { name: 'Enviar a Análisis' })).toBeDisabled();
+    expect(within(rowWithDocs).getByRole('button', { name: 'Enviar a Análisis' })).not.toBeDisabled();
+    expect(within(rowWithDocs).queryByTitle('Eliminar')).not.toBeInTheDocument();
+    expect(within(rowWithDocs).queryByTitle(/Correr Vencimientos/i)).not.toBeInTheDocument();
+
+    await user.click(within(rowWithDocs).getByRole('button', { name: 'Enviar a Análisis' }));
+    await waitFor(() => {
+      expect(axiosClient.post).toHaveBeenCalledWith('/api/v1/creditos/202/enviar-analisis');
+    });
+
+    confirmSpy.mockRestore();
+    alertSpy.mockRestore();
+  });
+
+  it('muestra acciones por rol para Analista Externo vs Oficial de Crédito sobre ANALIZADO y FIRMADO', async () => {
+    useAuthStore.setState({ user: { id: 11, rol: 'Analista Externo', es_externo: true }, token: 't' });
+    const qc = createQueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <CreditListPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const analizadoRowExt = (await screen.findByText('SOL-03')).closest('tr');
+    expect(within(analizadoRowExt).getByRole('button', { name: 'Subir Legajo Firmado' })).toBeInTheDocument();
+    expect(within(analizadoRowExt).getByRole('button', { name: 'Pasar a FIRMADO' })).toBeDisabled();
+    expect(within(analizadoRowExt).queryByRole('button', { name: 'Aprobar Definitivo' })).not.toBeInTheDocument();
+
+    useAuthStore.setState({ user: { id: 2, rol: 'Oficial de Crédito', es_externo: false }, token: 't' });
+    rerender(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <CreditListPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const analizadoRowOfi = (await screen.findByText('SOL-03')).closest('tr');
+    const firmadoRowOfi = screen.getByText('SOL-04').closest('tr');
+    expect(within(analizadoRowOfi).getByRole('button', { name: 'Aprobar Definitivo' })).toBeDisabled();
+    expect(within(firmadoRowOfi).getByRole('button', { name: 'Aprobar Definitivo' })).not.toBeDisabled();
   });
 });

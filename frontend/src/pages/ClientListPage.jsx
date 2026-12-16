@@ -11,12 +11,14 @@ import ExcelTextFilter from '../components/ExcelTextFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { useTableFilters } from '../hooks/useTableFilters';
 import { useAuthStore } from '../store/useAuthStore';
+import { isExternalUser } from '../utils/roles';
 
 const ClientListPage = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
   const isAuditor = user?.rol === 'Auditor / Solo Lectura';
+  const isExternal = isExternalUser(user);
 
   const [editCuil, setEditCuil] = useState(null);
   const [ccCuil, setCcCuil] = useState(null);
@@ -87,7 +89,11 @@ const ClientListPage = () => {
       <header className="section-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
         <div>
           <h2>Listado de Clientes</h2>
-          <p>Visualización de la cartera completa de clientes.</p>
+          <p>
+            {isExternal
+              ? 'Clientes asociados a tus créditos y operaciones habilitadas.'
+              : 'Visualización de la cartera completa de clientes.'}
+          </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <button className="btn-primary" onClick={() => queryClient.invalidateQueries({ queryKey: ['clientes'] })} disabled={loading || isFetching} style={{ width: 'auto' }}>
@@ -229,9 +235,11 @@ const ClientListPage = () => {
                     <td>{c["Teléfono"]}</td>
                     <td>
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap', alignItems: 'center' }}>
-                        <button className="btn-secondary" onClick={() => navigate(`/dashboard-clientes?cuil=${c.CUIL}`)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Dashboard de Cliente">
-                          📊
-                        </button>
+                        {!isExternal && (
+                          <button className="btn-secondary" onClick={() => navigate(`/dashboard-clientes?cuil=${c.CUIL}`)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Dashboard de Cliente">
+                            📊
+                          </button>
+                        )}
                         <button className="btn-secondary" onClick={() => setViewClient(c)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Ver Detalles">
                           ℹ️
                         </button>
@@ -246,9 +254,11 @@ const ClientListPage = () => {
                             <button className="btn-secondary" onClick={() => setEditCuil(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
                               ✏️
                             </button>
-                            <button className="btn-secondary" onClick={() => handleDelete(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
-                              🗑️
-                            </button>
+                            {!isExternal && (
+                              <button className="btn-secondary" onClick={() => handleDelete(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
+                                🗑️
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
@@ -269,7 +279,7 @@ const ClientListPage = () => {
       </div>
       
       {editCuil && <ClientEditModal cuil={editCuil} onClose={() => setEditCuil(null)} onSuccess={() => queryClient.invalidateQueries({ queryKey: ['clientes'] })} />}
-      {ccCuil && <ClientCCModal cuil={ccCuil} clientName={clients.find(c => c.CUIL === ccCuil)?.["Apellido y Nombre"]} onClose={() => setCcCuil(null)} />}
+      {ccCuil && <ClientCCModal cuil={ccCuil} clientName={clients.find(c => c.CUIL === ccCuil)?.["Apellido y Nombre"]} readOnly={isExternal} onClose={() => setCcCuil(null)} />}
       {viewClient && <ClientViewModal client={viewClient} onClose={() => setViewClient(null)} />}
     </section>
   );

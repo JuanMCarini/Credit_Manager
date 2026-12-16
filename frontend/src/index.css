@@ -537,7 +537,11 @@ input:focus, select:focus {
     text-transform: uppercase;
 }
 .status-aprobado { background-color: rgba(51, 154, 240, 0.15); color: #339af0; border: 1px solid rgba(51, 154, 240, 0.3); } /* Azul */
-.status-firmado { background-color: rgba(132, 94, 247, 0.15); color: #845ef7; border: 1px solid rgba(132, 94, 247, 0.3); } /* Morado */
+.status-cargando { background-color: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.4); } /* Gris azulado informativo */
+.status-pendiente_analisis { background-color: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); } /* Ámbar */
+.status-observado { background-color: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); } /* Rojo alerta */
+.status-analizado { background-color: rgba(139, 92, 246, 0.18); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.4); } /* Violeta listo para firma */
+.status-firmado { background-color: rgba(20, 184, 166, 0.18); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.4); } /* Turquesa firmado previo a aprobación */
 .status-rechazado { background-color: rgba(255, 146, 43, 0.15); color: #ff922b; border: 1px solid rgba(255, 146, 43, 0.3); } /* Naranja */
 .status-activo { background-color: rgba(81, 207, 102, 0.15); color: #51cf66; border: 1px solid rgba(81, 207, 102, 0.3); } /* Verde */
 .status-inactivo { background-color: rgba(148, 163, 184, 0.15); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3); } /* Gris */

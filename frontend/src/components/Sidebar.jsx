@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import useAppStore from '../store/useAppStore';
 import { useAuthStore } from '../store/useAuthStore';
+import { getUserRole, isExternalUser } from '../utils/roles';
 
 const NavGroup = ({ title, icon, children }) => {
   const [isOpen, setIsOpen] = React.useState(false);
@@ -26,25 +27,29 @@ const Sidebar = () => {
   const { user } = useAuthStore();
 
   const isOnline = apiStatus.includes('Conectado');
-  const userRole = typeof user?.rol === 'object' ? user?.rol?.nombre : user?.rol;
+  const userRole = getUserRole(user);
   const isAdmin = userRole === 'Administrador';
+  const isExternal = isExternalUser(user);
   const isGerenteExterno = userRole === 'Gerente Externo';
   const canManageUsers = isAdmin || userRole === 'Gerente' || isGerenteExterno;
+  const assignedSocios = Array.isArray(user?.socios_asignados) ? user.socios_asignados : [];
 
   const showCreditos = systemModules?.creditos !== false;
-  const showCheques = systemModules?.cheques !== false;
-  const showInversores = systemModules?.inversores !== false;
-  const showFinanzas = systemModules?.finanzas !== false;
+  const showCheques = !isExternal && systemModules?.cheques !== false;
+  const showInversores = !isExternal && systemModules?.inversores !== false;
+  const showFinanzas = !isExternal && systemModules?.finanzas !== false;
 
-  const defaultHome = showCreditos 
-    ? "/dashboard-cartera" 
-    : showCheques 
-      ? "/cheques" 
-      : showInversores 
-        ? "/inversores" 
-        : showFinanzas 
-          ? "/finanzas" 
-          : "/auxiliares";
+  const defaultHome = isExternal
+    ? "/creditos"
+    : showCreditos
+      ? "/dashboard-cartera"
+      : showCheques
+        ? "/cheques"
+        : showInversores
+          ? "/inversores"
+          : showFinanzas
+            ? "/finanzas"
+            : "/auxiliares";
 
   const [logoError, setLogoError] = React.useState(false);
 
@@ -71,6 +76,78 @@ const Sidebar = () => {
       </NavLink>
 
       <nav className="nav-menu">
+        {isExternal ? (
+          <>
+            {assignedSocios.length > 0 && (
+              <div
+                style={{
+                  padding: '8px 14px',
+                  marginBottom: '10px',
+                  borderRadius: '8px',
+                  background: 'rgba(59, 130, 246, 0.1)',
+                  border: '1px solid rgba(59, 130, 246, 0.25)',
+                  fontSize: '0.78em',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: '2px' }}>
+                  Socios habilitados
+                </div>
+                <div>{assignedSocios.map((s) => s.razon_social).join(', ')}</div>
+              </div>
+            )}
+
+            <NavLink to="/alta-credito" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+                <path d="M12 14v4" />
+                <path d="M10 16h4" />
+              </svg>
+              Alta de Crédito
+            </NavLink>
+
+            <NavLink to="/simulation" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+              </svg>
+              Simulador de Cuotas
+            </NavLink>
+
+            <NavLink to="/creditos" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="2" y="5" width="20" height="14" rx="2" ry="2" />
+                <line x1="2" y1="10" x2="22" y2="10" />
+              </svg>
+              Listado de Créditos
+            </NavLink>
+
+            <NavLink to="/clientes" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              Listado de Clientes
+            </NavLink>
+
+            {isGerenteExterno && (
+              <NavLink to="/usuarios" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+                Equipo / Usuarios
+              </NavLink>
+            )}
+          </>
+        ) : (
+          <>
         {showCreditos && (
           <NavLink to="/dashboard-cartera" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -419,6 +496,8 @@ const Sidebar = () => {
             </NavGroup>
           )}
         </NavGroup>
+          </>
+        )}
       </nav>
 
       <div className="sidebar-footer" style={{ marginTop: 'auto' }}>

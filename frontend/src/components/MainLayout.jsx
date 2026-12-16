@@ -1,18 +1,21 @@
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import { useEffect, useRef, useCallback, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import useAppStore from '../store/useAppStore';
 import { useNavigate } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import ChangeMyPasswordModal from './ChangeMyPasswordModal';
 import { useAuthStore } from '../store/useAuthStore';
 import axiosClient from '../api/axiosClient';
+import { isExternalUser } from '../utils/roles';
 
 const INACTIVITY_TIME = 30 * 60 * 1000; // 30 minutes
 const REFRESH_INTERVAL = 14 * 60 * 1000; // 14 minutes (before backend expiration)
 const ACTIVITY_THROTTLE_MS = 1000; // Throttle timer resets for high-frequency events
 
 const MainLayout = () => {
+  const queryClient = useQueryClient();
   const { fetchAuxiliares, checkApiStatus, fetchSystemModules } = useAppStore();
   const { user, login, logout } = useAuthStore();
   const navigate = useNavigate();
@@ -35,11 +38,12 @@ const MainLayout = () => {
       console.error('Logout failed', e);
     }
     logout();
+    queryClient.clear();
     if (auto) {
       alert("Su sesión ha expirado por inactividad. Por favor, vuelva a iniciar sesión.");
     }
     navigate('/login');
-  }, [logout, navigate]);
+  }, [logout, navigate, queryClient]);
 
   useEffect(() => {
     handleLogoutRef.current = handleLogout;
@@ -62,6 +66,11 @@ const MainLayout = () => {
     fetchAuxiliares();
     fetchSystemModules();
 
+    if (isExternalUser(user)) {
+      setArcaAlertData(null);
+      return;
+    }
+
     const dismissed = sessionStorage.getItem('arca_cert_alert_dismissed');
     if (dismissed !== 'true') {
       axiosClient
@@ -75,7 +84,7 @@ const MainLayout = () => {
           // Ignorar errores silenciosamente al verificar estado de certificado
         });
     }
-  }, [checkApiStatus, fetchAuxiliares, fetchSystemModules]);
+  }, [checkApiStatus, fetchAuxiliares, fetchSystemModules, user?.id]);
 
   const handleDismissArcaAlert = () => {
     sessionStorage.setItem('arca_cert_alert_dismissed', 'true');

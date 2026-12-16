@@ -3,6 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom
 import ProtectedRoute from './components/ProtectedRoute';
 import MainLayout from './components/MainLayout';
 import useAppStore from './store/useAppStore';
+import { useAuthStore } from './store/useAuthStore';
+import { EXTERNAL_ROLES, INTERNAL_ROLES, isExternalUser } from './utils/roles';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const DashboardCarteraPage = lazy(() => import('./pages/DashboardCarteraPage'));
@@ -41,6 +43,10 @@ const ArcaConfigPage = lazy(() => import('./pages/ArcaConfigPage'));
 
 const IndexRedirect = () => {
   const { systemModules } = useAppStore();
+  const { user } = useAuthStore();
+  if (isExternalUser(user)) {
+    return <Navigate to="/creditos" replace />;
+  }
   if (systemModules?.creditos !== false) return <Navigate to="/dashboard-cartera" replace />;
   if (systemModules?.cheques !== false) return <Navigate to="/cheques" replace />;
   if (systemModules?.inversores !== false) return <Navigate to="/inversores" replace />;
@@ -63,61 +69,63 @@ function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
 
-          {/* Rutas protegidas genéricas (cualquier rol) */}
-          <Route element={<ProtectedRoute allowedRoles={['Auditor / Solo Lectura', 'Operador de Cobranzas', 'Oficial de Crédito', 'Gerente', 'Operador de Inversiones', 'Responsable de Finanzas', 'Gerente Externo']} />}>
+          {/* Rutas protegidas genéricas (cualquier rol autenticado, interno o externo) */}
+          <Route element={<ProtectedRoute allowedRoles={[...INTERNAL_ROLES, ...EXTERNAL_ROLES]} />}>
             <Route path="/" element={<MainLayout />}>
               <Route index element={<IndexRedirect />} />
 
               {/* Rutas de Cartera de Créditos */}
               <Route element={<ModuleGuard moduleKey="creditos" />}>
-                <Route path="dashboard-cartera" element={<DashboardCarteraPage />} />
-                <Route path="dashboard-clientes" element={<DashboardClientesPage />} />
                 <Route path="simulation" element={<SimulationPage />} />
-                <Route path="balances" element={<BalancesPage />} />
                 <Route path="clientes" element={<ClientListPage />} />
                 <Route path="creditos" element={<CreditListPage />} />
-                <Route path="alta-cliente" element={<ClientRegistrationPage />} />
                 <Route path="alta-credito" element={<CreditOriginationPage />} />
-                <Route path="creditos-procesos" element={<CreditProcessesPage />} />
-                <Route path="cobranzas" element={<CollectionsListPage />} />
-                <Route path="procesamiento-cobranzas" element={<CollectionsProcessingPage />} />
-                <Route path="operaciones-cartera" element={<PortfolioOperationsPage />} />
-                <Route path="liquidaciones-cartera" element={<PortfolioLiquidationsPage />} />
-                <Route path="procesar-liquidaciones" element={<PortfolioLiquidationsProcessingPage />} />
-                <Route path="nueva-operacion-cartera" element={<PortfolioOriginationPage />} />
-                <Route path="papeleria/creditos" element={<PapeleriaPage categoria="creditos" />} />
-                <Route path="papeleria/ventas" element={<PapeleriaPage categoria="ventas_cartera" />} />
-                <Route path="reportes/bcra" element={<BcraReportsPage />} />
-                <Route path="facturacion" element={<FacturacionPage />} />
+
+                <Route element={<ProtectedRoute allowedRoles={INTERNAL_ROLES} />}>
+                  <Route path="dashboard-cartera" element={<DashboardCarteraPage />} />
+                  <Route path="dashboard-clientes" element={<DashboardClientesPage />} />
+                  <Route path="balances" element={<BalancesPage />} />
+                  <Route path="alta-cliente" element={<ClientRegistrationPage />} />
+                  <Route path="creditos-procesos" element={<CreditProcessesPage />} />
+                  <Route path="cobranzas" element={<CollectionsListPage />} />
+                  <Route path="procesamiento-cobranzas" element={<CollectionsProcessingPage />} />
+                  <Route path="operaciones-cartera" element={<PortfolioOperationsPage />} />
+                  <Route path="liquidaciones-cartera" element={<PortfolioLiquidationsPage />} />
+                  <Route path="procesar-liquidaciones" element={<PortfolioLiquidationsProcessingPage />} />
+                  <Route path="nueva-operacion-cartera" element={<PortfolioOriginationPage />} />
+                  <Route path="papeleria/creditos" element={<PapeleriaPage categoria="creditos" />} />
+                  <Route path="papeleria/ventas" element={<PapeleriaPage categoria="ventas_cartera" />} />
+                  <Route path="reportes/bcra" element={<BcraReportsPage />} />
+                  <Route path="facturacion" element={<FacturacionPage />} />
+                </Route>
               </Route>
 
-              {/* Rutas de Cartera de Cheques */}
-              <Route element={<ModuleGuard moduleKey="cheques" />}>
-                <Route path="cheques" element={<ChequesPage />} />
-              </Route>
+              {/* Rutas internas exclusivas (Cheques, Inversores, Finanzas, Configuración) */}
+              <Route element={<ProtectedRoute allowedRoles={INTERNAL_ROLES} />}>
+                <Route element={<ModuleGuard moduleKey="cheques" />}>
+                  <Route path="cheques" element={<ChequesPage />} />
+                </Route>
 
-              {/* Rutas de Inversores */}
-              <Route element={<ModuleGuard moduleKey="inversores" />}>
-                <Route path="inversores" element={<InversoresPage />} />
-                <Route path="cuentas-comitentes" element={<CuentasComitentesPage />} />
-                <Route path="series" element={<SeriesPage />} />
-                <Route path="movimientos-deuda" element={<MovimientosDeudaPage />} />
-              </Route>
+                <Route element={<ModuleGuard moduleKey="inversores" />}>
+                  <Route path="inversores" element={<InversoresPage />} />
+                  <Route path="cuentas-comitentes" element={<CuentasComitentesPage />} />
+                  <Route path="series" element={<SeriesPage />} />
+                  <Route path="movimientos-deuda" element={<MovimientosDeudaPage />} />
+                </Route>
 
-              {/* Rutas de Finanzas */}
-              <Route element={<ModuleGuard moduleKey="finanzas" />}>
-                <Route path="finanzas" element={<FinanzasPage />} />
-                <Route path="finanzas/facturacion-arca" element={<FacturacionArcaFinanzasPage />} />
-                <Route path="bancos" element={<BancosPage />} />
-                <Route path="comprobantes" element={<ComprobantesPage />} />
-                <Route path="posicion-iva" element={<PosicionIvaPage />} />
-                <Route path="posicion-iibb" element={<PosicionIibbPage />} />
-              </Route>
+                <Route element={<ModuleGuard moduleKey="finanzas" />}>
+                  <Route path="finanzas" element={<FinanzasPage />} />
+                  <Route path="finanzas/facturacion-arca" element={<FacturacionArcaFinanzasPage />} />
+                  <Route path="bancos" element={<BancosPage />} />
+                  <Route path="comprobantes" element={<ComprobantesPage />} />
+                  <Route path="posicion-iva" element={<PosicionIvaPage />} />
+                  <Route path="posicion-iibb" element={<PosicionIibbPage />} />
+                </Route>
 
-              {/* Configuración y comunes */}
-              <Route path="auxiliares" element={<AuxiliaryTablesPage />} />
-              <Route path="acciones" element={<SystemActionsPage />} />
-              <Route path="configuracion/arca" element={<ArcaConfigPage />} />
+                <Route path="auxiliares" element={<AuxiliaryTablesPage />} />
+                <Route path="acciones" element={<SystemActionsPage />} />
+                <Route path="configuracion/arca" element={<ArcaConfigPage />} />
+              </Route>
 
               {/* Rutas de gestión de usuarios y organigrama (Administrador, Gerente y Gerente Externo) */}
               <Route element={<ProtectedRoute allowedRoles={['Gerente', 'Gerente Externo']} />}>
