@@ -705,10 +705,14 @@ def _make_fake_pg_engine(
     tiporol_exists: bool = True,
     pg_enum_labels: list[str] | None = None,
     modo_enum_exists: bool = False,
+    in_tx: bool = False,
 ):
     pg_enum_labels = pg_enum_labels or []
 
     class _FakeAutocommitConn:
+        def __init__(self):
+            self._tx_active = False
+
         def __enter__(self):
             events.append("autocommit_enter")
             return self
@@ -717,8 +721,17 @@ def _make_fake_pg_engine(
             events.append("autocommit_exit")
             return False
 
+        def in_transaction(self):
+            return self._tx_active
+
+        def commit(self):
+            events.append("autocommit_commit")
+            self._tx_active = False
+
         def execute(self, stmt):
             sql = str(stmt)
+            if in_tx:
+                self._tx_active = True
             events.append(f"autocommit_exec:{sql}")
             if "typname = 'tiporolenum'" in sql and "pg_enum" not in sql:
                 return _FakeScalarAndFetchResult(scalar_val=1 if tiporol_exists else None)
@@ -1051,3 +1064,40 @@ def test_main_lifespan_calls_ensure_auth_schema_before_seed_admin(monkeypatch):
     assert "ensure_creditos_schema" in calls
     assert "seed_admin" in calls
     assert calls.index("create_all") < calls.index("ensure_auth_schema") < calls.index("seed_admin")
+
+
+def test_ensure_schemas_commit_when_pg8000_stays_in_transaction(monkeypatch):
+    """Simula pg8000 manteniendo in_transaction()=True bajo AUTOCOMMIT y verifica commit explícito."""
+    auth_events: list[str] = []
+    auth_engine = _make_fake_pg_engine(
+        auth_events,
+        tiporol_exists=True,
+        pg_enum_labels=["ADMINISTRADOR", "GERENTE"],
+        modo_enum_exists=False,
+        in_tx=True,
+    )
+
+    class _FakePGInspector:
+        def has_table(self, name: str) -> bool:
+            return name in ("usuarios", "creditos", "documentos_legajo")
+
+        def get_columns(self, name: str):
+            return [{"name": "id"}]
+
+    monkeypatch.setattr(auth_mod, "inspect", lambda eng: _FakePGInspector())
+    monkeypatch.setattr(creditos_mod, "inspect", lambda eng: _FakePGInspector())
+    monkeypatch.setattr(
+        auth_mod.Base.metadata,
+        "create_all",
+        lambda bind=None, tables=None, checkfirst=True: None,
+    )
+
+    ensure_auth_schema(auth_engine)
+    assert "autocommit_commit" in auth_events
+    assert auth_events.index("autocommit_commit") < auth_events.index("autocommit_exit") < auth_events.index("begin")
+
+    cred_events: list[str] = []
+    cred_engine = _make_fake_pg_engine(cred_events, in_tx=True)
+    ensure_creditos_schema(cred_engine)
+    assert "autocommit_commit" in cred_events
+    assert cred_events.index("autocommit_commit") < cred_events.index("autocommit_exit") < cred_events.index("begin")

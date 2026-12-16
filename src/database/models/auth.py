@@ -165,6 +165,8 @@ def ensure_auth_schema(engine) -> None:
                                 f"ALTER TYPE modoalcanceexternoenum ADD VALUE IF NOT EXISTS '{val}'"
                             )
                         )
+                if callable(getattr(conn, "in_transaction", None)) and conn.in_transaction():
+                    conn.commit()
 
         inspector = inspect(engine)
         if inspector.has_table("usuarios"):

@@ -215,8 +215,19 @@ const UsersListPage = () => {
 
   return (
     <div className="page-container fade-in">
-      <div className="page-header glass-panel">
-        <h1 className="page-title">
+      <div
+        className="page-header glass-panel"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '12px',
+          padding: '16px 20px',
+          marginBottom: '16px',
+        }}
+      >
+        <h1 className="page-title" style={{ margin: 0, display: 'flex', alignItems: 'center', fontSize: '22px' }}>
           <svg
             width="24"
             height="24"
@@ -247,7 +258,11 @@ const UsersListPage = () => {
               />
             </>
           )}
-          <button className="btn btn-primary" onClick={handleAddClick}>
+          <button
+            className="btn btn-primary"
+            style={{ width: 'auto', padding: '10px 16px', fontSize: '14px' }}
+            onClick={handleAddClick}
+          >
             Nuevo Usuario
           </button>
         </div>
@@ -260,6 +275,8 @@ const UsersListPage = () => {
           display: 'flex',
           gap: '8px',
           flexWrap: 'wrap',
+          alignItems: 'center',
+          marginBottom: '16px',
         }}
         role="tablist"
         aria-label="Vistas de usuarios"
@@ -269,6 +286,7 @@ const UsersListPage = () => {
           role="tab"
           aria-selected={activeTab === 'listado'}
           className={`btn btn-sm ${activeTab === 'listado' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ width: 'auto', padding: '8px 14px', fontSize: '14px' }}
           onClick={() => setActiveTab('listado')}
         >
           Listado de Usuarios
@@ -278,13 +296,14 @@ const UsersListPage = () => {
           role="tab"
           aria-selected={activeTab === 'organigrama'}
           className={`btn btn-sm ${activeTab === 'organigrama' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ width: 'auto', padding: '8px 14px', fontSize: '14px' }}
           onClick={() => setActiveTab('organigrama')}
         >
           Organigrama Externo
         </button>
       </div>
 
-      <div className="content-card glass-panel mt-4">
+      <div className="content-card glass-panel mt-4" style={{ padding: '16px 20px' }}>
         {activeTab === 'organigrama' ? (
           <OrganigramaExternoView
             onEditUser={handleEditFromOrganigrama}
