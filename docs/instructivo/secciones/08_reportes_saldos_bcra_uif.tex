@@ -25,8 +25,8 @@ Desde \textbf{Reportes $>$ Reportes de Saldos} podés consultar cuánta deuda ex
   \item Hacé clic en \textbf{Consultar Reporte} para ver la grilla en pantalla (con filtros tipo Excel por columna, resaltado en rojo de vencimientos anteriores al corte y fila final \textbf{TOTALES VISIBLES} de Capital, Interés, IVA y Total Saldo), o presioná \textbf{Descargar Excel} para bajar directamente el archivo \texttt{reporte\_saldos.xlsx}.
 \end{enumerate}
 
-\begin{consejo}[Exclusión automática de créditos \texttt{RECHAZADO} en Saldos, Dashboard y Evolución]
-El motor central de saldos (\texttt{saldos()}) excluye automáticamente todos los créditos en estado \texttt{RECHAZADO} y sus cuotas \texttt{ANULADA}. De este modo, el \textbf{Reporte de Saldos} (en pantalla y Excel), las series de \textbf{Evolución} y el \textbf{Estado de Situación Patrimonial} reflejan únicamente la cartera vigente real.
+\begin{consejo}[Exclusión automática de créditos \texttt{RECHAZADO} y en pre-aprobación]
+El motor central de saldos (\texttt{saldos()}) excluye automáticamente todos los créditos en estado \texttt{RECHAZADO}, sus cuotas \texttt{ANULADA} y las solicitudes en etapa de trámite externo / pre-aprobación (\texttt{CARGANDO}, \texttt{PENDIENTE\_ANALISIS}, \texttt{OBSERVADO}, \texttt{ANALIZADO} y \texttt{FIRMADO} aún no aprobado definitivamente). De este modo, el \textbf{Reporte de Saldos} (en pantalla y Excel), las series de \textbf{Evolución} y el \textbf{Estado de Situación Patrimonial} reflejan únicamente la cartera vigente real.
 \end{consejo}
 
 \section{Reportes Regulados: BCRA y UIF (\texttt{/reportes/bcra})}
@@ -62,7 +62,7 @@ Entrá a \textbf{Cartera de Créditos $>$ Reportes $>$ Reportes Regulados}. La p
         \end{itemize}
 \end{enumerate}
 
-\noindent\textit{Alcance regulatorio BCRA:} los créditos en estado \texttt{RECHAZADO} y las cuotas \texttt{ANULADA} quedan excluidos tanto de los saldos informados al BCRA como del cálculo de tasa mínima de referencia.
+\noindent\textit{Alcance regulatorio BCRA:} los créditos en estado \texttt{RECHAZADO}, las cuotas \texttt{ANULADA} y las solicitudes en pre-aprobación (sin cuotas aprobadas definitivamente) quedan excluidos tanto de los saldos informados al BCRA como del cálculo de tasa mínima de referencia.
 
 \subsection{Pestaña Reporte UIF (Prevención de Lavado)}
 

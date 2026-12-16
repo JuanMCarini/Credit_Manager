@@ -31,11 +31,13 @@ Este manual está pensado para vos, aunque nunca hayas abierto el sistema. Vas a
 
 \begin{consejo}[¿Por qué no ves todos los módulos al entrar?]
 Si tu empresa utiliza solo una parte de la plataforma (por ejemplo, únicamente \textbf{Cartera de Créditos}), el usuario \rolbadge{Administrador} puede ocultar los demás módulos desde \menupath{Configuración > Acciones del Sistema}. En ese caso, al iniciar sesión vas a ingresar directamente a la primera pantalla del primer módulo activo siguiendo el orden de la tabla anterior.
+
+Por otro lado, si ingresás con un \textbf{perfil externo} (\rolbadge{Gerente Externo}, \rolbadge{Analista Externo} o \rolbadge{Comercializador}), Credit Manager muestra un \textbf{portal simplificado} centrado en originación y seguimiento de solicitudes dentro de tus socios asignados, manteniendo ocultos y bloqueados todos los módulos internos.
 \end{consejo}
 
 \section{Perfiles de usuario y permisos}
 
-Cada persona que ingresa a \textbf{Credit Manager} tiene asignado un \textbf{rol} que define qué pantallas puede ver y qué acciones puede ejecutar. Si intentás realizar una acción reservada para otro perfil, el sistema protege los datos y bloquea la modificación.
+Cada persona que ingresa a \textbf{Credit Manager} tiene asignado uno de los \textbf{10 roles} del sistema (\textbf{7 roles internos} y \textbf{3 roles externos}), que definen qué pantallas puede ver, qué datos alcanza y qué acciones puede ejecutar. Si intentás realizar una operación reservada para otro perfil o fuera de tu alcance asignado, el sistema protege los datos y bloquea la modificación.
 
 \begin{table}[H]
   \centering
@@ -44,11 +46,13 @@ Cada persona que ingresa a \textbf{Credit Manager} tiene asignado un \textbf{rol
     \hline
     \textbf{Rol} & \textbf{Qué puede hacer en la plataforma} \\
     \hline
-    \rolbadge{Administrador} & Acceso total. Es el único perfil que puede crear/editar usuarios, ver su auditoría, activar o desactivar módulos en \menupath{Acciones del Sistema}, subir logo/favicon, sincronizar estados globales y modificar la configuración o certificados en \menupath{Facturación ARCA}. \\
+    \multicolumn{2}{|l|}{\textbf{Roles Internos (7 perfiles de empresa)}} \\
     \hline
-    \rolbadge{Gerente} & Acceso operativo completo a Créditos, Cheques, Inversores, Finanzas, Reportes, Tablas Auxiliares y Papelería. No gestiona usuarios ni modifica certificados ARCA o acciones del sistema. \\
+    \rolbadge{Administrador} & Acceso total. Único perfil que puede crear/editar cuentas \rolbadge{Administrador}, activar o desactivar módulos en \menupath{Acciones del Sistema}, subir logo/favicon, sincronizar estados globales y modificar la configuración o certificados en \menupath{Facturación ARCA}. \\
     \hline
-    \rolbadge{Oficial de Crédito} & Consulta clientes, créditos, cobranzas, carteras, reportes y auxiliares; tiene permiso de carga y edición en Clientes, Alta/Gestión de Créditos y Papelería. \\
+    \rolbadge{Gerente} & Acceso operativo completo a Créditos, Cheques, Inversores, Finanzas, Reportes, Tablas Auxiliares y Papelería. También gestiona usuarios internos y externos (excepto cuentas \rolbadge{Administrador}), consulta su auditoría y accede al \textbf{Organigrama Externo}. No modifica certificados ARCA ni acciones del sistema. \\
+    \hline
+    \rolbadge{Oficial de Crédito} & Consulta clientes, créditos, cobranzas, carteras, reportes y auxiliares; tiene permiso de carga, revisión/aprobación definitiva de solicitudes y edición en Clientes, Alta/Gestión de Créditos y Papelería. \\
     \hline
     \rolbadge{Operador de Cobranzas} & Registra y revierte cobranzas individuales y masivas, opera sobre cuenta corriente y procesos de cobranza; consulta clientes, créditos y reportes. \\
     \hline
@@ -58,9 +62,27 @@ Cada persona que ingresa a \textbf{Credit Manager} tiene asignado un \textbf{rol
     \hline
     \rolbadge{Auditor / Solo Lectura} & Puede consultar todas las pantallas habilitadas y descargar reportes o Excel, pero tiene bloqueo total de escritura (los botones de creación, edición y borrado se ocultan o restringen). \\
     \hline
+    \multicolumn{2}{|l|}{\textbf{Roles Externos (3 perfiles de originación delegada)}} \\
+    \hline
+    \rolbadge{Gerente Externo} & Opera en el portal externo acotado a sus socios originadores asignados y modo de alcance (\texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}). Origina solicitudes, revisa, pre-aprueba (\texttt{ANALIZADO}), observa, rechaza en trámite y sube legajo firmado (\texttt{FIRMADO}). Además gestiona su equipo de \rolbadge{Analista Externo} y \rolbadge{Comercializador} en \menupath{Equipo / Usuarios}, consulta el Organigrama Externo y ve la auditoría de sus subordinados. \\
+    \hline
+    \rolbadge{Analista Externo} & Opera en el portal externo acotado a sus socios asignados y modo de alcance (\texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}). Origina solicitudes, revisa solicitudes en \texttt{PENDIENTE\_ANALISIS}, las pasa a \texttt{ANALIZADO}, las observa (\texttt{OBSERVADO}), las rechaza en trámite o sube el legajo firmado para pasarlas a \texttt{FIRMADO}. \\
+    \hline
+    \rolbadge{Comercializador} & Opera en el portal externo con alcance estrictamente \texttt{PROPIO} dentro de sus socios asignados. Simula cuotas, carga solicitudes en \texttt{CARGANDO}, adjunta legajo, envía o reenvía a análisis (\texttt{PENDIENTE\_ANALISIS}), corrige solicitudes \texttt{OBSERVADO}, puede cancelar solicitudes propias aún en \texttt{CARGANDO} y consulta sus clientes/créditos (Cuenta Corriente en solo lectura). \\
+    \hline
   \end{tabular}
-  \caption{Resumen de los 7 roles disponibles en Credit Manager.}
+  \caption{Resumen de los 10 roles disponibles en Credit Manager (7 internos y 3 externos).}
 \end{table}
+
+\subsection*{Portal reducido y navegación para usuarios externos}
+
+Cuando iniciás sesión con un rol externo (\rolbadge{Gerente Externo}, \rolbadge{Analista Externo} o \rolbadge{Comercializador}), la plataforma adapta automáticamente la interfaz para mostrar únicamente las herramientas de originación y seguimiento:
+
+\begin{itemize}
+  \item \textbf{Pantalla de inicio automática:} ingresás directamente en \menupath{Listado de Créditos} (\texttt{/creditos}), presentado como \textbf{Bandeja de Créditos y Solicitudes}.
+  \item \textbf{Menú lateral dedicado:} arriba muestra una tarjeta informativa con tus \textbf{Socios habilitados} y debajo un menú compacto con \textbf{4 accesos} (\menupath{Alta de Crédito}, \menupath{Simulador de Cuotas}, \menupath{Listado de Créditos} y \menupath{Listado de Clientes}), más un \textbf{5.\textsuperscript{o} acceso} (\menupath{Equipo / Usuarios}) visible exclusivamente para \rolbadge{Gerente Externo}.
+  \item \textbf{Bloqueo estricto de módulos internos:} los Dashboards de Cartera y Clientes, Cobranzas, Facturación, Carteras, Reportes BCRA/UIF, Cheques, Inversores, Finanzas, Tablas Auxiliares, Papelería, Acciones del Sistema y estado/configuración ARCA permanecen ocultos en el menú y bloqueados en el servidor.
+\end{itemize}
 
 \section{Primer ingreso desde el navegador web}
 
@@ -96,7 +118,7 @@ En la captura anterior podés ubicar tres puntos clave marcados con números:
   \item Se abrirá una ventana emergente con tres campos:
   \begin{itemize}
     \item \textbf{Contraseña Actual:} escribí la clave con la que acabás de ingresar.
-    \item \textbf{Nueva Contraseña:} ingresá tu nueva clave personal (debe tener \textbf{al menos 6 caracteres}).
+    \item \textbf{Nueva Contraseña:} ingresá tu nueva clave personal (debe tener entre \textbf{10 y 128 caracteres}, incluir al menos \textbf{una letra mayúscula, una minúscula y un número o carácter especial}, y ser distinta a la contraseña actual).
     \item \textbf{Confirmar Nueva Contraseña:} volvé a escribir exactamente la misma clave nueva.
   \end{itemize}
   \item Hacé clic en \botonui{Cambiar Contraseña} para confirmar el cambio. A partir del próximo acceso vas a ingresar con tu nueva contraseña.

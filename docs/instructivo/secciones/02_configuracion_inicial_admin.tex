@@ -2,7 +2,7 @@
 
 Antes de cargar el primer cliente u otorgar el primer crédito, es fundamental dejar configurados los datos de la empresa, las condiciones fiscales de facturación, las tablas de tasas/políticas y los usuarios que van a operar el sistema.
 
-A diferencia de otras herramientas técnicas, toda la puesta en marcha de \textbf{Credit Manager} se realiza directamente desde la interfaz web. Eso sí: algunas pantallas son \textbf{exclusivas del perfil \rolbadge{Administrador}}, mientras que las tablas operativas y la papelería pueden ser administradas también por el perfil \rolbadge{Gerente} y roles habilitados.
+A diferencia de otras herramientas técnicas, toda la puesta en marcha de \textbf{Credit Manager} se realiza directamente desde la interfaz web. Algunas pantallas son \textbf{exclusivas del perfil \rolbadge{Administrador}}, mientras que las tablas operativas, la papelería y la administración de usuarios y equipos externos pueden delegarse en el perfil \rolbadge{Gerente}, el \rolbadge{Gerente Externo} y los roles habilitados.
 
 \section{Ruta crítica de puesta en marcha}
 
@@ -17,7 +17,7 @@ El siguiente diagrama resume el orden lógico recomendado para dejar la platafor
 
     \node[cmAdminNode, text width=4.0cm, below=12mm of p3] (p4) {4. Certificado ARCA\\.csr $\rightarrow$ .crt $\rightarrow$ Prueba\\\footnotesize\color{cmPrimaryDark}(Exclusivo Admin)};
     \node[cmSuccessNode, text width=4.1cm, left=of p4] (p5) {5. 18 Tablas Auxiliares\\y Papelería Word\\\footnotesize\color{cmEmerald!70!black}(Admin / Gerente / Otros)};
-    \node[cmAdminNode, text width=3.8cm, left=of p5] (p6) {6. Alta de Usuarios\\y Asignación de Roles\\\footnotesize\color{cmPrimaryDark}(Exclusivo Admin)};
+    \node[cmSuccessNode, text width=3.8cm, left=of p5] (p6) {6. Alta de Usuarios,\\Roles y Organigrama\\\footnotesize\color{cmEmerald!70!black}(Admin / Gerente / Gte. Ext.)};
 
     \draw[cmArrow] (p1) -- (p2);
     \draw[cmArrow] (p2) -- (p3);
@@ -190,23 +190,73 @@ Si querés que el sistema arme automáticamente solicitudes, pagarés, contratos
   \item Presioná \botonui{Guardar}. Desde las acciones de cada fila también podés cambiar el socio asociado, descargar la plantilla, reemplazar el Word por una versión corregida o eliminarla.
 \end{enumerate}
 
-\section{Paso 6: Alta de usuarios, roles y auditoría (\texttt{/usuarios})}
+\section{Paso 6: Alta de usuarios, jerarquía externa y organigrama (\texttt{/usuarios})}
 
-\begin{soloadmin}[Pantalla exclusiva del Administrador]
-En el menú lateral izquierdo, la opción \menupath{Configuración > Usuarios} solo aparece para el rol \rolbadge{Administrador}. Ningún otro rol puede crear usuarios, resetear contraseñas ajenas ni consultar el historial de auditoría.
-\end{soloadmin}
+\begin{consejo}[Tres niveles de gestión de usuarios (\texttt{/usuarios})]
+La pantalla de administración de usuarios ya no es exclusiva del Administrador; el menú y las acciones visibles se adaptan según quién inicia sesión:
+\begin{itemize}
+  \item \rolbadge{Administrador}: acceso total sobre los \textbf{10 roles} internos y externos (el sistema impide desactivar o eliminar al último Administrador activo).
+  \item \rolbadge{Gerente}: gestiona todos los usuarios internos y externos y consulta el \textbf{Organigrama Externo} y la auditoría, \textbf{excepto} cuentas con rol \rolbadge{Administrador} (que muestran la etiqueta \textit{Solo Admin} sin botones de acción).
+  \item \rolbadge{Gerente Externo}: accede desde \menupath{Equipo / Usuarios} (pantalla titulada \textbf{Mi Equipo y Organigrama}) y gestiona únicamente usuarios \rolbadge{Analista Externo} y \rolbadge{Comercializador} dentro de sus mismos socios asignados y de su alcance (\texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}). No puede editar su propio usuario desde la gestión ni asignar \texttt{TODO\_SOCIO} si su propio alcance es \texttt{SUBGRUPO}.
+\end{itemize}
+\end{consejo}
 
-\captura[width=0.94\textwidth]{img/05_usuarios_roles.png}{Gestión de Usuarios: alta de cuentas, asignación de los 7 roles, cambio de clave y auditoría de acciones.}
+\captura[width=0.94\textwidth]{img/05_usuarios_roles.png}{Gestión de Usuarios: alta de cuentas, asignación de roles, cambio de clave y auditoría (la versión actual incorpora además columnas de jerarquía externa y la solapa Organigrama Externo).}
+
+En la pestaña \textbf{Listado de Usuarios}, la grilla muestra las columnas \textbf{ID}, \textbf{Nombre Completo}, \textbf{Email}, \textbf{Rol}, \textbf{Socios}, \textbf{Supervisor}, \textbf{Alcance}, \textbf{Comercializador}, \textbf{Estado} y \textbf{Acciones}, con filtros tipo Excel por columna, botón \botonui{Limpiar Filtros} y exportación a \texttt{usuarios\_export.xlsx}.
 
 Para dar de alta y administrar cuentas de acceso:
 
 \begin{enumerate}
-  \item \textbf{(1) Crear un nuevo usuario:} Hacé clic en el botón \botonui{Nuevo Usuario} arriba a la derecha. Completá \textbf{Nombre Completo}, \textbf{Email}, elegí uno de los \textbf{7 Roles} disponibles, ingresá una \textbf{Contraseña} (mínimo 6 caracteres) y verificá que quede marcado como \textbf{Activo}. Luego confirmá.
+  \item \textbf{(1) Crear un nuevo usuario:} Hacé clic en el botón \botonui{Nuevo Usuario} arriba a la derecha. Completá \textbf{Nombre Completo}, \textbf{Email}, elegí el \textbf{Rol} entre los perfiles habilitados para tu nivel (\textbf{10 roles} en total), ingresá una \textbf{Contraseña} segura (\textbf{entre 10 y 128 caracteres}, con al menos \textbf{una mayúscula, una minúscula y un número o carácter especial}) y verificá el estado \textbf{Activo}. Si elegís un rol externo, completá además los campos de jerarquía y alcance detallados abajo.
   \item \textbf{(2) Acciones sobre usuarios existentes:} En la columna derecha de cada fila tenés cuatro botones:
   \begin{itemize}
-    \item \textbf{Editar Usuario (\texttt{Editar}):} Modifica nombre, email, rol o permite pasar el usuario a \textbf{Inactivo} sin borrar su historial operativo.
-    \item \textbf{Cambiar Contraseña:} Permite al Administrador asignar una nueva clave a un usuario que la haya olvidado.
-    \item \textbf{Ver Auditoría:} Abre el registro cronológico de acciones realizadas por esa persona en el sistema, indicando fecha/hora, acción, método HTTP, ruta utilizada e IP de origen.
-    \item \textbf{Borrar Usuario:} Elimina la cuenta del listado (para bajas de personal se recomienda desactivar el usuario en lugar de borrarlo).
+    \item \textbf{Editar Usuario (\texttt{Editar}):} Modifica nombre, email, rol, estado o estructura externa. Si un usuario cambia de rol externo a rol interno, el sistema limpia automáticamente sus socios, supervisor, alcance y comercializador vinculado.
+    \item \textbf{Cambiar Contraseña:} Permite asignar una nueva clave segura (cumpliendo los mismos requisitos de fortaleza) a un usuario dentro de tu ámbito de gestión.
+    \item \textbf{Ver Auditoría:} Abre el registro cronológico de hasta 100 acciones recientes realizadas por esa persona en el sistema, indicando fecha/hora, acción, método HTTP, ruta utilizada e IP de origen.
+    \item \textbf{Borrar Usuario:} Elimina la cuenta del listado únicamente si no tiene subordinados en el organigrama ni créditos creados u otras dependencias (en caso contrario, el sistema bloquea el borrado e indica pasarlo a estado \textbf{Inactivo}).
   \end{itemize}
 \end{enumerate}
+
+\subsection*{Configuración específica de usuarios externos}
+
+Cuando creás o editás un usuario con rol \rolbadge{Gerente Externo}, \rolbadge{Analista Externo} o \rolbadge{Comercializador}, el formulario habilita los controles de aislamiento comercial y jerarquía:
+
+\begin{itemize}
+  \item \textbf{Socios Originadores asignados (obligatorio):} todo usuario externo debe tener al menos un Socio Originador asignado. El acceso opera en modo \textit{fail-closed}: un usuario externo sin socios asignados no puede visualizar ni originar créditos ni clientes. Un \rolbadge{Gerente Externo} solo puede asignar socios que él mismo posea asignados.
+  \item \textbf{Supervisor:} define quién es el superior inmediato en el organigrama. El servidor valida automáticamente que la cadena jerárquica no genere ciclos ni auto-supervisión. Cuando un \rolbadge{Gerente Externo} crea un usuario nuevo, se preasigna a sí mismo como supervisor por defecto.
+  \item \textbf{Modo de Alcance (\texttt{modo\_alcance}):}
+  \begin{itemize}
+    \item \texttt{PROPIO}: fijo y obligatorio para \rolbadge{Comercializador}; solo ve los créditos originados por su usuario o vinculados a su comercializador.
+    \item \texttt{SUBGRUPO}: disponible para \rolbadge{Analista Externo} y \rolbadge{Gerente Externo}; abarca sus propios créditos, los de todo su subárbol de subordinados directos e indirectos y los de los comercializadores compartidos asignados.
+    \item \texttt{TODO\_SOCIO}: disponible para \rolbadge{Analista Externo} y \rolbadge{Gerente Externo} (siempre que el gestor tenga permiso para asignarlo); abarca todos los créditos y clientes de sus socios originadores asignados.
+  \end{itemize}
+  \item \textbf{Comercializadores compartidos (N:M):} cuando un \rolbadge{Analista Externo} o \rolbadge{Gerente Externo} tiene alcance \texttt{SUBGRUPO}, podés asignarle usuarios comercializadores adicionales fuera de su rama jerárquica directa para que pueda supervisar o analizar sus solicitudes.
+  \item \textbf{Vínculo con Comercializadores y creación automática:} permite asociar el usuario externo a un registro existente de la tabla auxiliar \textbf{Comercializadores} o mantener activa la opción de \textbf{creación automática} al dar el alta.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[node distance=9mm and 8mm]
+    \node[cmAdminNode, text width=4.8cm] (ge) {\textbf{Gerente Externo}\\{\scriptsize Alcance: \texttt{TODO\_SOCIO} o \texttt{SUBGRUPO}}\\{\scriptsize (Gestiona equipo en \texttt{/usuarios})}};
+    \node[cmNode, text width=4.8cm, below left=10mm and -10mm of ge] (ae) {\textbf{Analista Externo}\\{\scriptsize Alcance: \texttt{SUBGRUPO} (+ compartidos N:M) o \texttt{TODO\_SOCIO}}};
+    \node[cmSuccessNode, text width=4.3cm, below right=10mm and -10mm of ge] (c1) {\textbf{Comercializador}\\{\scriptsize Alcance fijo: \texttt{PROPIO}}};
+    \node[cmSuccessNode, text width=4.3cm, below=10mm of ae] (c2) {\textbf{Comercializador}\\{\scriptsize Alcance fijo: \texttt{PROPIO}}};
+
+    \draw[cmArrow] (ge.south) -- ++(0,-4mm) -| (ae.north);
+    \draw[cmArrow] (ge.south) -- ++(0,-4mm) -| (c1.north);
+    \draw[cmArrow] (ae.south) -- (c2.north);
+    \draw[cmDashedArrow] (ae.east) -- node[above, font=\sffamily\scriptsize, sloped]{N:M compartido} (c1.south west);
+  \end{tikzpicture}
+  \caption{Esquema de jerarquía externa, modos de alcance y asignación N:M de comercializadores compartidos.}
+\end{figure}
+
+\subsection*{Solapa Organigrama Externo}
+
+Junto a la pestaña \textbf{Listado de Usuarios}, encontrás la solapa \textbf{Organigrama Externo}, diseñada para auditar de un vistazo la estructura comercial de cada socio:
+
+\begin{itemize}
+  \item \textbf{Filtro por Socio Originador:} desplegable superior para visualizar \textit{Todos los Socios} o aislar la red de un socio puntual, acompañado del contador \textbf{Total nodos visibles}.
+  \item \textbf{Tarjetas jerárquicas en árbol:} cada nodo muestra nombre completo, correo electrónico, insignia de rol, modo de alcance, socios asignados, comercializador vinculado, comercializadores compartidos y estado (\textbf{Activo} o \textbf{Inactivo}). Si un nodo está desactivado pero conserva subordinados activos debajo, se resalta con borde rojo y la alerta \textbf{Inactivo (Revisar rama)}.
+  \item \textbf{Edición directa:} cada tarjeta cuenta con el botón \botonui{Editar} para ajustar socios, supervisor o alcance sin volver al listado (oculto sobre la propia tarjeta del \rolbadge{Gerente Externo} conectado).
+\end{itemize}

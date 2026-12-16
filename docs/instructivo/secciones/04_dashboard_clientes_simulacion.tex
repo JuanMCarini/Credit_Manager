@@ -33,8 +33,8 @@ Podés ubicarte rápidamente usando los tres sectores marcados en la captura:
   \item \textbf{(3) Gráficos y tarjetas interactivas:} Al pasar el cursor sobre barras o sectores circulares, ves el detalle exacto en pesos y porcentajes.
 \end{enumerate}
 
-\begin{consejo}[Exclusión de créditos \texttt{RECHAZADO} en el Dashboard de Cartera]
-Todos los cálculos de \textbf{Resumen}, \textbf{Evolución}, \textbf{ESP}, \textbf{Caída de Cuotas}, \textbf{Colocaciones}, \textbf{Estados} y \textbf{Morosidad} del Dashboard de Cartera excluyen automáticamente los créditos en estado \texttt{RECHAZADO} y sus cuotas \texttt{ANULADA}, para que las operaciones anuladas no distorsionen el saldo vivo ni los indicadores de atraso.
+\begin{consejo}[Exclusión de créditos \texttt{RECHAZADO} y solicitudes en pre-aprobación]
+El \textbf{Dashboard de Cartera} es exclusivo para \textbf{usuarios internos}. Todos los cálculos de \textbf{Resumen}, \textbf{Evolución}, \textbf{ESP}, \textbf{Caída de Cuotas}, \textbf{Colocaciones}, \textbf{Estados} y \textbf{Morosidad} excluyen automáticamente tanto los créditos en estado \texttt{RECHAZADO} y sus cuotas \texttt{ANULADA}, como las solicitudes en etapa previa a la aprobación (\texttt{CARGANDO}, \texttt{PENDIENTE\_ANALISIS}, \texttt{OBSERVADO}, \texttt{ANALIZADO} y \texttt{FIRMADO} sin cuotas aprobadas), para que las operaciones en trámite o anuladas no distorsionen el saldo vivo ni los indicadores de atraso.
 \end{consejo}
 
 \section{Simulador de Cuotas (\texttt{/simulation})}
@@ -119,8 +119,12 @@ En la columna \textbf{Acciones} de cada cliente tenés hasta seis accesos direct
     \hline
     \textbf{Editar} & Permite modificar cualquier dato del cliente (oculto para el rol \rolbadge{Auditor / Solo Lectura}). \\
     \hline
-    \textbf{Eliminar} & Borra al cliente únicamente si \textbf{no posee créditos asociados} (oculto para \rolbadge{Auditor / Solo Lectura}). \\
+    \textbf{Eliminar} & Borra al cliente únicamente si \textbf{no posee créditos asociados} (oculto para \rolbadge{Auditor / Solo Lectura} y para usuarios externos). \\
     \hline
   \end{tabular}
   \caption{Acciones disponibles por fila en el Listado de Clientes.}
 \end{table}
+
+\begin{consejo}[Alcance y restricciones en Listado de Clientes para usuarios externos]
+Si ingresás con un perfil externo (\rolbadge{Gerente Externo}, \rolbadge{Analista Externo} o \rolbadge{Comercializador}), la grilla muestra únicamente los clientes vinculados a créditos dentro de tu alcance (por socio originador y modo \texttt{PROPIO}, \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}). En la columna \textbf{Acciones} permanecen ocultos los botones \textbf{Dashboard de Cliente} y \textbf{Eliminar}, y al abrir \textbf{Ver Cuenta Corriente} la ventana se muestra en modo \textbf{solo lectura} (sin botones de cobro, reversión ni creación de punitorios).
+\end{consejo}

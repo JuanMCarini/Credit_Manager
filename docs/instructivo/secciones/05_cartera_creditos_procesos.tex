@@ -4,37 +4,58 @@ Este capítulo cubre el circuito completo de préstamos: cómo otorgar un crédi
 
 \section{Ciclo de vida del crédito y transiciones de estado}
 
-Cada crédito otorgado en \textbf{Credit Manager} inicia su recorrido en el asistente de 5 pasos y atraviesa estados bien definidos. Podés ver el estado actual en la columna \textbf{Estado} del listado de créditos, cambiarlo manualmente cuando corresponda (mediante \textbf{Editar Estado}) o dejar que se actualice automáticamente con las cobranzas y la sincronización de mora:
+Cada crédito otorgado en \textbf{Credit Manager} inicia su recorrido en el asistente de 5 pasos y atraviesa estados bien definidos. Si el préstamo lo inicia un \textbf{usuario externo}, nace en etapa de trámite previo (\texttt{CARGANDO}, sin cuotas persistidas) hasta recibir la aprobación definitiva interna; si lo origina un \textbf{usuario interno}, nace directamente en \texttt{APROBADO} con su cronograma generado. Podés ver el estado actual en la columna \textbf{Estado} del listado de créditos, usar los botones contextuales de avance/revisión, cambiarlo manualmente cuando corresponda (\textbf{Editar Estado}) o dejar que se actualice automáticamente con los legajos firmados, comprobantes de transferencia, cobranzas y sincronización de mora:
 
 \begin{figure}[H]
   \centering
-  \begin{tikzpicture}[node distance=10mm and 5mm]
-    \node[cmNode, text width=2.4cm, minimum width=1.8cm] (alta) {Asistente Alta\\(5 Pasos)};
-    \node[cmNode, fill=cmBadgeApproved!18, draw=cmBadgeApproved, text width=2.0cm, minimum width=1.8cm, right=5mm of alta] (apr) {APROBADO};
-    \node[cmNode, fill=cmBadgeSigned!18, draw=cmBadgeSigned, text width=2.0cm, minimum width=1.8cm, right=5mm of apr] (fir) {FIRMADO};
-    \node[cmSuccessNode, text width=2.0cm, minimum width=1.8cm, right=5mm of fir] (act) {ACTIVO};
+  \begin{tikzpicture}[node distance=8mm and 4.5mm]
+    % Fila 1: Fase de trámite / pre-aprobación
+    \node[cmNode, text width=2.2cm, minimum width=1.8cm] (altaExt) {Alta\\Externa};
+    \node[cmNode, fill=cmSlate!18, draw=cmMuted, text width=2.2cm, minimum width=1.8cm, right=4.5mm of altaExt] (car) {CARGANDO};
+    \node[cmWarnNode, text width=2.5cm, minimum width=1.8cm, right=4.5mm of car] (pen) {PENDIENTE\_\\ANALISIS};
+    \node[cmNode, fill=cmBadgeApproved!18, draw=cmBadgeApproved, text width=2.2cm, minimum width=1.8cm, right=4.5mm of pen] (ana) {ANALIZADO};
+    \node[cmNode, fill=cmBadgeSigned!18, draw=cmBadgeSigned, text width=2.2cm, minimum width=1.8cm, right=4.5mm of ana] (fir) {FIRMADO};
 
-    \node[cmErrNode, fill=cmBadgeRejected!16, draw=cmBadgeRejected, text width=3.1cm, minimum width=2.4cm, below=16mm of apr, xshift=4mm] (rec) {RECHAZADO\\{\scriptsize (Cuotas $\rightarrow$ ANULADA)}};
-    \node[cmWarnNode, text width=2.0cm, minimum width=1.8cm, below=14mm of act] (mor) {MOROSO};
-    \node[cmSuccessNode, fill=cmEmerald!22, text width=2.2cm, minimum width=1.8cm, right=17mm of mor] (can) {CANCELADO};
+    % OBSERVADO debajo de PENDIENTE_ANALISIS
+    \node[cmErrNode, fill=cmWarning!18, draw=cmWarning, text width=2.3cm, minimum width=1.8cm, below=10mm of pen] (obs) {OBSERVADO};
 
-    \node[cmNode, fill=cmJudicial!18, draw=cmJudicial, text width=2.0cm, minimum width=1.8cm, below=14mm of mor, xshift=-1.6cm] (jud) {JUDICIAL};
-    \node[cmErrNode, text width=2.2cm, minimum width=1.8cm, below=14mm of mor, xshift=1.8cm] (inc) {INCOBRABLE};
+    % Fila 2: Aprobación definitiva y fase vigente
+    \node[cmNode, fill=cmBadgeApproved!22, draw=cmPrimaryDark, text width=2.4cm, minimum width=1.8cm, below=10mm of fir] (apr) {APROBADO\\{\scriptsize (Cuotas + UIF)}};
+    \node[cmNode, text width=2.2cm, minimum width=1.8cm, left=7mm of apr] (altaInt) {Alta\\Interna};
+    \node[cmSuccessNode, text width=2.2cm, minimum width=1.8cm, below=11mm of apr] (act) {ACTIVO};
+    \node[cmWarnNode, text width=2.2cm, minimum width=1.8cm, left=14mm of act] (mor) {MOROSO};
+    \node[cmSuccessNode, fill=cmEmerald!22, text width=2.2cm, minimum width=1.8cm, below=10mm of act] (can) {CANCELADO};
 
-    \draw[cmArrow] (alta) -- (apr);
-    \draw[cmArrow] (apr) -- (fir);
-    \draw[cmArrow] (fir) -- (act);
-    \draw[cmArrow] (act.east) -| node[above, pos=0.25, font=\sffamily\scriptsize]{Pago total} (can.north);
-    \draw[cmArrow] ([xshift=-4mm]act.south) -- node[left, font=\sffamily\scriptsize, align=right]{Cuota\\vencida} ([xshift=-4mm]mor.north);
-    \draw[cmArrow] ([xshift=4mm]mor.north) -- node[right, font=\sffamily\scriptsize, align=left]{Cobro / Correr\\vencimientos} ([xshift=4mm]act.south);
-    \draw[cmArrow] (mor.east) -- node[above, font=\sffamily\scriptsize]{Pago total} (can.west);
+    % Judicial / Incobrable / Rechazado
+    \node[cmNode, fill=cmJudicial!18, draw=cmJudicial, text width=2.1cm, minimum width=1.8cm, below=10mm of mor, xshift=-1.3cm] (jud) {JUDICIAL};
+    \node[cmErrNode, text width=2.2cm, minimum width=1.8cm, below=10mm of mor, xshift=1.3cm] (inc) {INCOBRABLE};
+    \node[cmErrNode, fill=cmBadgeRejected!16, draw=cmBadgeRejected, text width=3.1cm, minimum width=2.4cm, below=12mm of car, xshift=-0.2cm] (rec) {RECHAZADO\\{\scriptsize (Cuotas $\rightarrow$ ANULADA)}};
 
-    % Transición a RECHAZADO desde cualquier estado sin movimientos + reversibilidad
-    \draw[cmDashedArrow, <->] (apr.south) -- node[left, font=\sffamily\scriptsize, align=right]{Sin movs.\\+ motivo} ([xshift=-4mm]rec.north);
-    \draw[cmDashedArrow, <->] (fir.south) |- ([yshift=2.5mm]rec.east) node[pos=0.22, right, font=\sffamily\scriptsize, align=left]{Desde/hacia cualquier\\estado sin cobros,\\liquid. ni cesiones};
+    % Flechas Pre-Aprobación
+    \draw[cmArrow] (altaExt) -- (car);
+    \draw[cmArrow] (car) -- node[above, font=\sffamily\scriptsize]{Comerc.} (pen);
+    \draw[cmDashedArrow] (car.north) to[out=25, in=155] node[above, font=\sffamily\scriptsize]{Sup. Ext.} (ana.north);
+    \draw[cmArrow] (pen) -- (ana);
+    \draw[cmArrow] (ana) -- node[above, font=\sffamily\scriptsize]{Leg. firmado} (fir);
+    \draw[cmArrow] ([xshift=-3mm]pen.south) -- node[left, font=\sffamily\scriptsize]{Motivo} ([xshift=-3mm]obs.north);
+    \draw[cmArrow] ([xshift=3mm]obs.north) -- node[right, font=\sffamily\scriptsize]{Reenvío} ([xshift=3mm]pen.south);
+    \draw[cmDashedArrow] (obs.east) -| node[below right, pos=0.25, font=\sffamily\scriptsize]{Sup.} (ana.south);
+    \draw[cmArrow] (fir) -- node[right, font=\sffamily\scriptsize]{Aprob. int.} (apr);
+    \draw[cmArrow] (altaInt) -- (apr);
+
+    % Flechas Fase Vigente
+    \draw[cmArrow] (apr) -- node[right, font=\sffamily\scriptsize]{Comprobantes} (act);
+    \draw[cmArrow] ([yshift=2.5mm]act.west) -- node[above, font=\sffamily\scriptsize]{Cuota vda.} ([yshift=2.5mm]mor.east);
+    \draw[cmArrow] ([yshift=-2.5mm]mor.east) -- node[below, font=\sffamily\scriptsize]{Cobro / Correr} ([yshift=-2.5mm]act.west);
+    \draw[cmArrow] (act) -- node[right, font=\sffamily\scriptsize]{Pago total} (can);
+    \draw[cmArrow] (mor.south) |- (can.west);
+
+    % Flechas Judiciales y Rechazado
     \draw[cmDashedArrow] (mor.south) -- (jud.north);
     \draw[cmDashedArrow] (mor.south) -- (inc.north);
     \draw[cmDashedArrow] (jud.east) -- (inc.west);
+    \draw[cmDashedArrow, <->] (car.south) -- node[left, font=\sffamily\scriptsize, align=right]{Trámite o\\sin movs.} (rec.north);
+    \draw[cmDashedArrow] (obs.west) -| ([xshift=6mm]rec.north);
 
     \node[
       rectangle,
@@ -46,15 +67,46 @@ Cada crédito otorgado en \textbf{Credit Manager} inicia su recorrido en el asis
       text width=5.6cm,
       align=left,
       inner sep=5pt,
-      below=6mm of rec
+      below=5mm of rec
     ] (recNote) {\textbf{Regla \texttt{RECHAZADO} / \texttt{ANULADA}:}\\
       $\bullet$ \textbf{Elegible:} 0 cobranzas, 0 liquidaciones y 0 cuotas cedidas/vendidas.\\
       $\bullet$ \textbf{Cuotas \texttt{ANULADA}:} no pasan a \texttt{MOROSA}; preservan cronograma.\\
       $\bullet$ \textbf{Reversible:} restaura cuotas a \texttt{PENDIENTE} o \texttt{MOROSA} según vto.\\
       $\bullet$ \textbf{Cascada:} recalcula \texttt{Estado} del cliente al instante.};
   \end{tikzpicture}
-  \caption{Ciclo de vida del crédito, estado \texttt{RECHAZADO}, cuotas \texttt{ANULADA} y transiciones disponibles en Credit Manager.}
+  \caption{Ciclo de vida completo del crédito: fase de trámite externo (pre-aprobación), fase vigente y reglas de rechazo.}
 \end{figure}
+
+\subsection*{Circuito de Originación Externa y Pre-Aprobación (Reglas operativas)}
+
+Para garantizar trazabilidad comercial y separación entre quien origina afuera de la empresa y quien aprueba definitivamente el desembolso, el sistema aplica estas reglas automáticas:
+
+\begin{itemize}
+  \item \textbf{Inicio en \texttt{CARGANDO} y cronograma diferido:} las solicitudes creadas por perfiles externos nacen en estado \texttt{CARGANDO} \textbf{sin cuotas persistidas} en la base de datos. El cronograma definitivo de cuotas y el cálculo de riesgo UIF del cliente se generan recién cuando un aprobador interno pasa el crédito a \texttt{APROBADO}.
+  \item \textbf{Reserva de cupo y aislamiento contable:} mientras un crédito permanece en etapa de pre-aprobación (\texttt{CARGANDO}, \texttt{PENDIENTE\_ANALISIS}, \texttt{OBSERVADO}, \texttt{ANALIZADO} y \texttt{FIRMADO} sin cuotas), \textbf{sí descuenta cupo} en el panel de \textbf{Cuota Afectable} al evaluar nuevas solicitudes del mismo cliente, evitando el sobreendeudamiento. Sin embargo, queda \textbf{excluido} de Saldos, Dashboard de Cartera, Reporte BCRA, actualizador automático de estados y Ventas de Cartera.
+  \item \textbf{Envío a análisis (\texttt{Enviar a Análisis} / \texttt{Reenviar a Análisis}):} exige tener al menos \textbf{1 documento cargado} en el legajo. Si lo ejecuta un \rolbadge{Comercializador}, la solicitud pasa a \texttt{PENDIENTE\_ANALISIS}; si la envía un \rolbadge{Analista Externo}, \rolbadge{Gerente Externo} o un usuario interno, pasa directamente a \texttt{ANALIZADO}.
+  \item \textbf{Edición de solicitud (\texttt{Editar Solicitud}):} permite corregir monto, tasa, fecha o datos del solicitante únicamente en \texttt{CARGANDO} (creador o rol interno) y en \texttt{OBSERVADO} (creador, supervisor externo o rol interno), reabriendo \texttt{/alta-credito?editId=<ID>} con un cartel superior amarillo que muestra el motivo de observación.
+  \item \textbf{Motivo obligatorio al observar o rechazar:} tanto el pase a \texttt{OBSERVADO} como a \texttt{RECHAZADO} exigen escribir un motivo, que queda visible debajo de la insignia de estado en la grilla.
+  \item \textbf{Legajo firmado obligatorio y transición automática a \texttt{FIRMADO}:} ningún crédito en pre-aprobación puede pasar a \texttt{FIRMADO} o \texttt{APROBADO} si no posee al menos un documento marcado con la casilla \textbf{Legajo Firmado}. Además, al subir un documento marcado como \textbf{Legajo Firmado} cuando el crédito está en \texttt{ANALIZADO}, el sistema lo promueve \textbf{automáticamente} a \texttt{FIRMADO} (origen \texttt{LEGAJO\_FIRMA}).
+  \item \textbf{Activación automática al desembolsar (\texttt{APROBADO} $\rightarrow$ \texttt{ACTIVO}):} cuando un usuario interno vincula comprobantes para todas las transferencias de un crédito en estado \texttt{APROBADO}, el sistema lo pasa automáticamente a \texttt{ACTIVO} (origen \texttt{DESEMBOLSO}). Los usuarios externos tienen bloqueada la subida de comprobantes de transferencia.
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{|p{3.9cm}|p{11.3cm}|}
+    \hline
+    \textbf{Perfil} & \textbf{Transiciones permitidas en etapa previa a la aprobación} \\
+    \hline
+    \rolbadge{Comercializador} & En solicitudes propias en \texttt{CARGANDO} u \texttt{OBSERVADO}: envía/reenvía a \texttt{PENDIENTE\_ANALISIS}. En \texttt{CARGANDO} propio: puede cancelar pasando a \texttt{RECHAZADO} (con motivo). No puede observar, aprobar ni modificar créditos ya enviados o históricos. \\
+    \hline
+    \rolbadge{Analista Externo} / \rolbadge{Gerente Externo} & En \texttt{CARGANDO}, \texttt{PENDIENTE\_ANALISIS} u \texttt{OBSERVADO}: pasa a \texttt{ANALIZADO} (con al menos 1 documento) o rechaza a \texttt{RECHAZADO} (con motivo). En \texttt{PENDIENTE\_ANALISIS}: observa hacia \texttt{OBSERVADO} (con motivo). En \texttt{ANALIZADO}: sube legajo firmado y pasa a \texttt{FIRMADO}. No puede pasar a \texttt{APROBADO} ni modificar créditos aprobados o históricos. \\
+    \hline
+    \rolbadge{Administrador} / \rolbadge{Gerente} / \rolbadge{Oficial de Crédito} & Revisan desde cualquier estado de pre-aprobación: pueden pasar a \texttt{ANALIZADO}, \texttt{FIRMADO} (con legajo firmado), \texttt{OBSERVADO} (con motivo), \texttt{RECHAZADO} (con motivo) y ejecutar la aprobación definitiva hacia \texttt{APROBADO} (con legajo firmado, generando cuotas y riesgo UIF). \\
+    \hline
+  \end{tabular}
+  \caption{Matriz de transiciones de estado permitidas por rol en la etapa de pre-aprobación.}
+\end{table}
 
 \subsection*{Reglas del ciclo de vida \texttt{RECHAZADO} y cuotas \texttt{ANULADA}}
 
@@ -86,8 +138,8 @@ En la captura del \textbf{Paso 4} se destacan tres sectores numerados:
 
 \begin{itemize}
   \item \textbf{(1) Encabezado de etapa y navegación:} Identifica en qué paso del asistente de 5 pasos estás parado y te permite volver al perfil transaccional si necesitás corregir un ingreso.
-  \item \textbf{(2) Los 4 paneles de evaluación en vivo:} Antes de simular, revisás en una sola mirada: \textbf{Situación BCRA (Central de Deudores)}, \textbf{Perfil de Riesgo UIF}, \textbf{Cuota Afectable} (sueldo base, cupo máximo y tabla de capital neto máximo por plazo) y \textbf{Situación Crediticia con la Empresa} (créditos previos, cuotas adeudadas y deuda total interna, excluyendo créditos \texttt{RECHAZADO} y cuotas \texttt{ANULADA} del cómputo de deuda y cupo disponible).
-  \item \textbf{(3) Formulario de condiciones del crédito:} Elegí el \textbf{Socio Originador} (si el empleador tiene uno asociado, se preselecciona solo), escribí el \textbf{Capital Neto (Mano)} que va a recibir el cliente, seleccioná las \textbf{Condiciones (Plazo y TNA)} activas (filtradas automáticamente para que no excedan el cupo máximo disponible), verificá \textbf{Tipo de Crédito} (\textit{Sistema Francés}), \textbf{Fecha de Emisión} e \textbf{ID Externo} opcional, y tocá \botonui{Simular Crédito}.
+  \item \textbf{(2) Los 4 paneles de evaluación en vivo:} Antes de simular, revisás en una sola mirada: \textbf{Situación BCRA (Central de Deudores)}, \textbf{Perfil de Riesgo UIF}, \textbf{Cuota Afectable} (sueldo base, cupo máximo y tabla de capital neto máximo por plazo, descontando también solicitudes en trámite pre-aprobación) y \textbf{Situación Crediticia con la Empresa} (créditos previos, cuotas adeudadas y deuda total interna, excluyendo créditos \texttt{RECHAZADO} y cuotas \texttt{ANULADA} del cómputo de deuda y cupo disponible; para usuarios externos se muestra en solo lectura ocultando la identidad de comercializadores de terceros).
+  \item \textbf{(3) Formulario de condiciones del crédito:} Elegí el \textbf{Socio Originador} (si el empleador tiene uno asociado, se preselecciona solo; los usuarios externos ven únicamente sus socios asignados y, si tienen uno solo, se preselecciona automáticamente), escribí el \textbf{Capital Neto (Mano)} que va a recibir el cliente, seleccioná las \textbf{Condiciones (Plazo y TNA)} activas (filtradas automáticamente para que no excedan el cupo máximo disponible), verificá \textbf{Tipo de Crédito} (\textit{Sistema Francés}), \textbf{Fecha de Emisión} e \textbf{ID Externo} opcional, y tocá \botonui{Simular Crédito}.
 \end{itemize}
 
 \begin{enumerate}
@@ -100,18 +152,30 @@ En la captura del \textbf{Paso 4} se destacan tres sectores numerados:
 En el \textbf{Paso 5} revisás la tabla completa de cuotas (\textbf{Cuota}, \textbf{Vencimiento}, \textbf{Capital}, \textbf{Interés}, \textbf{IVA}, \textbf{Total}) y el bloque de \textbf{Transferencias}, donde el sistema distribuye automáticamente el capital bruto entre el neto a transferir al cliente (a su CBU), los gastos a socios y el sellado. Tenés dos botones finales:
 \begin{itemize}
   \item \botonui{Descargar Legajo (Borrador)}: genera y descarga el PDF combinado con tus plantillas Word ya completadas para que el cliente firme antes de confirmar.
-  \item \botonui{Confirmar y Originar}: guarda definitivamente el crédito en el sistema y abre su \textbf{Cuenta Corriente Unificada} para verificación inmediata.
+  \item \textbf{Botón de confirmación (varía según perfil y modo):}
+  \begin{itemize}
+    \item \textbf{Usuario interno (alta nueva):} muestra \botonui{Confirmar y Originar}, que guarda el crédito en estado \texttt{APROBADO} con sus cuotas y abre su \textbf{Cuenta Corriente Unificada}.
+    \item \textbf{Usuario externo (alta nueva):} muestra \botonui{Crear Solicitud (CARGANDO)}, que guarda la solicitud sin cuotas y despliega en pantalla el \textbf{Panel Post-Creación de Solicitud} con cuatro accesos inmediatos: \botonui{Descargar Papelería PDF}, \botonui{Cargar Documentos del Legajo}, \botonui{Enviar a Análisis} (habilitado al adjuntar al menos 1 documento) e \botonui{Ir al Listado de Créditos}.
+    \item \textbf{Edición de solicitud (\texttt{CARGANDO} u \texttt{OBSERVADO}):} muestra \botonui{Guardar Cambios en Solicitud} para actualizar el monto, plazo, tasa o transferencias antes de reenviarla a análisis.
+  \end{itemize}
 \end{itemize}
 
-\section{Listado de Créditos y herramientas de gestión (\texttt{/creditos})}
+\section{Listado de Créditos, Bandeja de Revisión y Gestión (\texttt{/creditos})}
 
-En \menupath{Cartera de Créditos > Créditos > Listado de Créditos} consultás y operás sobre toda la cartera de préstamos.
+En \menupath{Cartera de Créditos > Créditos > Listado de Créditos} (titulado \textbf{Bandeja de Créditos y Solicitudes} para perfiles externos o \textbf{Listado Global de Créditos} para internos) consultás y operás sobre los préstamos y solicitudes dentro de tu alcance.
 
-\captura[width=0.94\textwidth]{img/15_listado_creditos.png}{Listado de Créditos: control de Fecha Corte y las 8 acciones disponibles por crédito.}
+Cuando correspondan revisiones pendientes, aparecen arriba de la tabla las \textbf{píldoras de filtro rápido por rol} con contadores en vivo:
+\begin{itemize}
+  \item \rolbadge{Comercializador}: \textit{Todos}, \textit{En Carga / Observados} y \textit{En Análisis}.
+  \item \rolbadge{Analista Externo} / \rolbadge{Gerente Externo}: \textit{Todos}, \textit{Pendientes de Análisis}, \textit{En Carga} y \textit{Analizados / Firmados}.
+  \item \textbf{Aprobadores internos} (\rolbadge{Administrador}, \rolbadge{Gerente}, \rolbadge{Oficial de Crédito}): \textit{Todos} y \textit{Pendientes de Revisión/Aprobación}.
+\end{itemize}
+
+\captura[width=0.94\textwidth]{img/15_listado_creditos.png}{Listado de Créditos: control de Fecha Corte y botones de acción por crédito (la versión actual incorpora además píldoras de bandeja, columnas Comercializador y Legajo y botones contextuales de flujo).}
 
 \begin{enumerate}
-  \item \textbf{(1) Fecha Corte y herramientas superiores:} Elegí la \textbf{Fecha Corte} arriba a la derecha para calcular en vivo el \textbf{Saldo Mora} y los \textbf{Días Mora} de cada crédito a esa fecha exacta (los créditos \texttt{RECHAZADO} permanecen visibles y filtrables en el listado, siempre con \textbf{Saldo Mora} y \textbf{Días Mora} en \texttt{0}). Además tenés los botones \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} y \botonui{Exportar a Excel}, junto con filtros tipo Excel en cada columna (\textbf{ID}, \textbf{ID Externo}, \textbf{Originador}, \textbf{Cliente CUIL}, \textbf{Capital Originado}, \textbf{Plazo}, \textbf{TNA}, \textbf{ID Tasa}, \textbf{Tipo Crédito}, \textbf{Estado}, \textbf{Saldo Mora}, \textbf{Días Mora}, \textbf{Fecha Emisión} y \textbf{1er Vencimiento}).
-  \item \textbf{(2) Las 8 acciones por fila:} Cada crédito ofrece hasta ocho botones en la columna \textbf{Acciones} (si ingresás con rol \rolbadge{Auditor / Solo Lectura}, los últimos tres botones mutadores permanecen ocultos):
+  \item \textbf{(1) Fecha Corte y herramientas superiores:} Elegí la \textbf{Fecha Corte} arriba a la derecha para calcular en vivo el \textbf{Saldo Mora} y los \textbf{Días Mora} de cada crédito a esa fecha exacta (los créditos \texttt{RECHAZADO} y las solicitudes en pre-aprobación sin cuotas siempre figuran con \textbf{Saldo Mora} y \textbf{Días Mora} en \texttt{0}). Además tenés los botones \botonui{Actualizar Datos}, \botonui{Limpiar Filtros} y \botonui{Exportar a Excel}, junto con filtros tipo Excel en cada columna (\textbf{ID}, \textbf{ID Externo}, \textbf{Originador}, \textbf{Comercializador}, \textbf{Cliente CUIL}, \textbf{Capital Originado}, \textbf{Plazo}, \textbf{TNA}, \textbf{ID Tasa}, \textbf{Tipo Crédito}, \textbf{Estado}, \textbf{Legajo}, \textbf{Saldo Mora}, \textbf{Días Mora}, \textbf{Fecha Emisión} y \textbf{1er Vencimiento}). En créditos \texttt{OBSERVADO} o \texttt{RECHAZADO}, debajo de la insignia de estado se muestra el resumen del \textbf{Último Motivo}. La columna \textbf{Legajo} indica la cantidad de documentos cargados y muestra la insignia \textbf{Firmado} cuando ya existe un legajo firmado adjunto.
+  \item \textbf{(2) Acciones por fila y botones de flujo:} Cada crédito muestra en su grilla superior los íconos operativos disponibles para tu rol y estado, y debajo los \textbf{botones contextuales de flujo} (\botonui{Editar Solicitud}, \botonui{Enviar a Análisis} / \botonui{Reenviar a Análisis}, \botonui{Cancelar Solicitud}, \botonui{Pasar a ANALIZADO}, \botonui{Subir Legajo Firmado}, \botonui{Pasar a FIRMADO}, \botonui{Poner en ANALIZADO}, \botonui{Aprobar Definitivo}, \botonui{Observar} y \botonui{Rechazar}):
 \end{enumerate}
 
 \begin{table}[H]
@@ -119,26 +183,28 @@ En \menupath{Cartera de Créditos > Créditos > Listado de Créditos} consultás
   \small
   \begin{tabular}{|p{4.3cm}|p{10.9cm}|}
     \hline
-    \textbf{Acción} & \textbf{Función operativa} \\
+    \textbf{Acción} & \textbf{Función operativa y disponibilidad} \\
     \hline
-    \textbf{1. Dashboard de Cliente} & Abre \texttt{/dashboard-clientes} posicionado en el cliente y en ese crédito puntual. \\
+    \textbf{1. Dashboard de Cliente} & Abre \texttt{/dashboard-clientes} posicionado en el cliente y en ese crédito puntual (\textbf{oculto para usuarios externos}). \\
     \hline
-    \textbf{2. Ver Cuenta Corriente} & Abre la ventana de cuenta corriente con todas las cuotas, punitorios y cobros del cliente. \\
+    \textbf{2. Ver Cuenta Corriente} & Abre la ventana de cuenta corriente con todas las cuotas, punitorios y cobros del cliente (\textbf{oculto en solicitudes sin cuotas}; en modo \textbf{solo lectura} para usuarios externos). \\
     \hline
     \textbf{3. Ver Historial de Estados} & Muestra quién y cuándo cambió de estado el crédito y con qué motivo (también se abre haciendo clic sobre la insignia del estado). \\
     \hline
     \textbf{4. Ver Transferencias} & Muestra el detalle de transferencias al cliente y gastos; las transferencias previas se conservan como historial si el crédito pasa a \texttt{RECHAZADO}. \\
     \hline
-    \textbf{5. Ver Legajo} & Permite descargar los documentos Word/PDF armados desde Papelería, subir archivos escaneados (DNI, recibos, pagaré) y fusionar el legajo en PDF. Mientras el crédito está \texttt{RECHAZADO}, los documentos previos se preservan como historial pero queda bloqueada la vinculación de nuevos comprobantes de transferencia. \\
+    \textbf{5. Ver Legajo} & Permite descargar los documentos adjuntos y fusionar el legajo en PDF, subir archivos escaneados y marcar la casilla \textbf{Legajo Firmado} (en estados de pre-aprobación o \texttt{APROBADO}). Para usuarios externos, la carga/edición de documentos está habilitada solo para el creador en \texttt{CARGANDO}, para el alcance habilitado en \texttt{OBSERVADO} y únicamente para subir archivos (sin borrar) para supervisores externos en \texttt{PENDIENTE\_ANALISIS} y \texttt{ANALIZADO}; además tienen bloqueada la vinculación de comprobantes de transferencia. En \texttt{RECHAZADO} también se bloquean nuevos comprobantes de transferencia. \\
     \hline
-    \textbf{6. Correr Vencimientos} & Desplaza hacia adelante o atrás las fechas de vencimiento de cuotas activas (deshabilitado si el crédito está \texttt{CANCELADO} o \texttt{RECHAZADO}; excluye cuotas \texttt{ANULADA}). \\
+    \textbf{6. Descargar Papelería PDF} & Genera al vuelo el PDF unificado desde las plantillas de Papelería en estados \texttt{CARGANDO}, \texttt{OBSERVADO}, \texttt{PENDIENTE\_ANALISIS}, \texttt{ANALIZADO} y \texttt{FIRMADO} (usando un cronograma transitorio en memoria si el crédito aún no fue aprobado). \\
     \hline
-    \textbf{7. Editar Estado} & Cambia el estado del crédito entre \texttt{APROBADO}, \texttt{FIRMADO}, \texttt{ACTIVO}, \texttt{CANCELADO}, \texttt{MOROSO}, \texttt{RECHAZADO}, \texttt{JUDICIAL} e \texttt{INCOBRABLE}. Al seleccionar \texttt{RECHAZADO} exige \textbf{motivo obligatorio}, valida ausencia de cobranzas/liquidaciones/cesiones, muestra advertencia si ya hay transferencias registradas y recalcula el estado del cliente; permite revertir \texttt{RECHAZADO} restaurando cuotas \texttt{ANULADA}. \\
+    \textbf{7. Correr Vencimientos} & Desplaza hacia adelante o atrás las fechas de vencimiento de cuotas activas (solo usuarios internos con escritura; deshabilitado si está \texttt{CANCELADO}, \texttt{RECHAZADO} o en trámite sin cuotas). \\
     \hline
-    \textbf{8. Eliminar} & Elimina definitivamente el crédito cuando su estado es \texttt{APROBADO}, \texttt{FIRMADO} o \texttt{RECHAZADO} (siempre que no tenga cobranzas, liquidaciones ni cuotas cedidas/vendidas). \\
+    \textbf{8. Editar Estado} & Cambia el estado del crédito (solo usuarios internos con escritura; los externos operan mediante los botones de flujo específicos). Al pasar desde pre-aprobación a \texttt{FIRMADO} o \texttt{APROBADO} exige legajo firmado; al pasar a \texttt{OBSERVADO} o \texttt{RECHAZADO} exige motivo obligatorio. \\
+    \hline
+    \textbf{9. Eliminar} & Elimina definitivamente el crédito cuando su estado es \texttt{APROBADO}, \texttt{FIRMADO} o \texttt{RECHAZADO} sin movimientos (solo usuarios internos con escritura). \\
     \hline
   \end{tabular}
-  \caption{Las 8 acciones disponibles por fila en el Listado de Créditos.}
+  \caption{Acciones disponibles por fila en el Listado de Créditos y Bandeja de Solicitudes.}
 \end{table}
 
 \subsection*{Correr vencimientos paso a paso}
@@ -155,7 +221,7 @@ Cuando necesitás reprogramar las cuotas pendientes de un préstamo (por ejemplo
 
 \section{Cuenta Corriente Unificada (\texttt{ClientCCModal})}
 
-Desde la ficha del cliente, el listado de clientes o el listado de créditos podés abrir la \textbf{Cuenta Corriente Unificada}, que concentra todas las cuotas y cobranzas del cliente en una tabla interactiva.
+Desde la ficha del cliente, el listado de clientes o el listado de créditos podés abrir la \textbf{Cuenta Corriente Unificada}, que concentra todas las cuotas y cobranzas del cliente en una tabla interactiva. En perfiles externos (al igual que en \rolbadge{Auditor / Solo Lectura}), la ventana se abre en modo \textbf{solo lectura}, mostrando únicamente los créditos dentro del alcance del usuario y ocultando los botones de cobro directo, reversión de cobros y creación de punitorios \texttt{PENALTY}.
 
 \captura[width=0.94\textwidth]{img/17_cuenta_corriente_modal.png}{Cuenta Corriente Unificada: detalle de cuotas, generación de punitorios PENALTY, cancelación anticipada y cobro directo.}
 
