@@ -7,8 +7,8 @@ import re
 from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response, Form
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload, noload
+from sqlalchemy import case, func, or_
 from pypdf import PdfWriter, PdfReader
 from PIL import Image
 
@@ -1168,6 +1168,12 @@ def get_credito_transferencias(
         })
     return result
 
+def _chunked(seq: List[int], size: int = 500):
+    """Divide una lista de IDs en bloques seguros para cláusulas IN en SQLite y PostgreSQL."""
+    for idx in range(0, len(seq), size):
+        yield seq[idx : idx + size]
+
+
 def _get_primer_vencimiento(cuotas: List[Cuota]) -> str:
     cuotas_con_fecha = [cuota for cuota in cuotas if cuota.fecha_vencimiento is not None]
     if not cuotas_con_fecha:
@@ -1214,8 +1220,8 @@ def get_creditos_list(
         joinedload(Credito.socio_originador),
         joinedload(Credito.comercializador),
         joinedload(Credito.creado_por_usuario),
-        joinedload(Credito.documentos_legajo),
-        joinedload(Credito.cuotas).joinedload(Cuota.cobranzas)
+        noload(Credito.cuotas),
+        noload(Credito.documentos_legajo),
     )
     if user:
         query = apply_credito_scope(query, db, user)
@@ -1249,23 +1255,152 @@ def get_creditos_list(
     creditos = query.order_by(Credito.id.desc()).all()
     credito_ids = [c.id for c in creditos]
     latest_motivos: Dict[int, Optional[str]] = {}
+    docs_map: Dict[int, Tuple[int, bool]] = {}
+    cuotas_count_map: Dict[int, int] = {}
+    primer_vto_map: Dict[int, str] = {}
+    mora_map: Dict[int, Tuple[float, int]] = {}
+
     if credito_ids:
-        hist_rows = (
-            db.query(HistorialEstadoCredito.credito_id, HistorialEstadoCredito.motivo)
-            .filter(HistorialEstadoCredito.credito_id.in_(credito_ids))
-            .order_by(
-                HistorialEstadoCredito.credito_id.asc(),
-                HistorialEstadoCredito.fecha_cambio.desc(),
-                HistorialEstadoCredito.id.desc(),
+        for chunk in _chunked(credito_ids):
+            hist_rows = (
+                db.query(HistorialEstadoCredito.credito_id, HistorialEstadoCredito.motivo)
+                .filter(HistorialEstadoCredito.credito_id.in_(chunk))
+                .order_by(
+                    HistorialEstadoCredito.credito_id.asc(),
+                    HistorialEstadoCredito.fecha_cambio.desc(),
+                    HistorialEstadoCredito.id.desc(),
+                )
+                .all()
             )
-            .all()
-        )
-        for h_cred_id, h_motivo in hist_rows:
-            if h_cred_id not in latest_motivos:
-                latest_motivos[h_cred_id] = h_motivo
+            for h_cred_id, h_motivo in hist_rows:
+                if h_cred_id not in latest_motivos:
+                    latest_motivos[h_cred_id] = h_motivo
+
+            for cid, cnt, signed_cnt in (
+                db.query(
+                    DocumentoLegajo.credito_id,
+                    func.count(DocumentoLegajo.id),
+                    func.sum(case((DocumentoLegajo.es_legajo_firmado == True, 1), else_=0)),
+                )
+                .filter(DocumentoLegajo.credito_id.in_(chunk))
+                .group_by(DocumentoLegajo.credito_id)
+                .all()
+            ):
+                docs_map[cid] = (int(cnt or 0), bool(signed_cnt and signed_cnt > 0))
+
+            missing_c1_ids: List[int] = []
+            for cid, cnt, vto_c1 in (
+                db.query(
+                    Cuota.credito_id,
+                    func.count(Cuota.id),
+                    func.min(case((Cuota.nro_cuota == 1, Cuota.fecha_vencimiento), else_=None)),
+                )
+                .filter(Cuota.credito_id.in_(chunk))
+                .group_by(Cuota.credito_id)
+                .all()
+            ):
+                cuotas_count_map[cid] = int(cnt or 0)
+                if vto_c1 is not None:
+                    primer_vto_map[cid] = (
+                        vto_c1.strftime("%Y-%m-%d") if hasattr(vto_c1, "strftime") else str(vto_c1)
+                    )
+                elif cnt:
+                    missing_c1_ids.append(cid)
+
+            if missing_c1_ids:
+                fallback_by_cred: Dict[int, List[Tuple[int, Any]]] = {}
+                for cid, nro, fv in (
+                    db.query(Cuota.credito_id, Cuota.nro_cuota, Cuota.fecha_vencimiento)
+                    .filter(
+                        Cuota.credito_id.in_(missing_c1_ids),
+                        Cuota.fecha_vencimiento.isnot(None),
+                    )
+                    .all()
+                ):
+                    fallback_by_cred.setdefault(cid, []).append((nro, fv))
+                for cid, rows in fallback_by_cred.items():
+                    normales = [row for row in rows if row[0] != 99]
+                    candidatas = normales or rows
+                    _, fv = min(candidatas, key=lambda row: row[0])
+                    primer_vto_map[cid] = (
+                        fv.strftime("%Y-%m-%d") if hasattr(fv, "strftime") else str(fv)
+                    )
+
+        eligible_mora_ids = [
+            c.id
+            for c in creditos
+            if (_estado_str(c.estado) or "-") != EstadoCredito.RECHAZADO.value
+            and not (
+                (_estado_str(c.estado) or "-") in ESTADOS_PRE_APROBACION_VALUES
+                and cuotas_count_map.get(c.id, 0) == 0
+            )
+        ]
+
+        if eligible_mora_ids:
+            mora_accum: Dict[int, List[Any]] = {}
+            for chunk in _chunked(eligible_mora_ids):
+                cob_subq = (
+                    db.query(
+                        Cobranza.cuota_id.label("cuota_id"),
+                        func.sum(
+                            func.coalesce(Cobranza.capital, 0.0)
+                            + func.coalesce(Cobranza.interes, 0.0)
+                            + func.coalesce(Cobranza.iva, 0.0)
+                        ).label("total_cobrado"),
+                    )
+                    .join(Cuota, Cobranza.cuota_id == Cuota.id)
+                    .filter(
+                        Cuota.credito_id.in_(chunk),
+                        Cuota.fecha_vencimiento <= fecha_corte,
+                    )
+                    .group_by(Cobranza.cuota_id)
+                    .subquery()
+                )
+
+                mora_rows = (
+                    db.query(
+                        Cuota.credito_id,
+                        Cuota.fecha_vencimiento,
+                        Cuota.estado,
+                        Cuota.capital,
+                        Cuota.interes,
+                        Cuota.iva,
+                        func.coalesce(cob_subq.c.total_cobrado, 0.0),
+                    )
+                    .outerjoin(cob_subq, Cuota.id == cob_subq.c.cuota_id)
+                    .filter(
+                        Cuota.credito_id.in_(chunk),
+                        Cuota.fecha_vencimiento <= fecha_corte,
+                    )
+                    .all()
+                )
+
+                for q_cred_id, q_vto, q_est, q_cap, q_int, q_iva, cob_total in mora_rows:
+                    cuota_est_str = q_est.value if hasattr(q_est, "value") else (str(q_est) if q_est else "")
+                    if q_est in (EstadoCuota.NO_COMPRADA, EstadoCuota.ANULADA) or cuota_est_str in (
+                        EstadoCuota.NO_COMPRADA.value,
+                        "NO_COMPRADA",
+                        EstadoCuota.ANULADA.value,
+                    ):
+                        continue
+                    c_capital = float(q_cap) if q_cap is not None else 0.0
+                    c_interes = float(q_int) if q_int is not None else 0.0
+                    c_iva = float(q_iva) if q_iva is not None else 0.0
+                    total_esperado = round(c_capital + c_interes + c_iva, 2)
+                    total_cobrado = round(float(cob_total or 0.0), 2)
+                    saldo_pendiente = round(total_esperado - total_cobrado, 2)
+                    if saldo_pendiente > 0.01:
+                        acc = mora_accum.setdefault(q_cred_id, [0.0, None])
+                        acc[0] += float(saldo_pendiente)
+                        if acc[1] is None or q_vto < acc[1]:
+                            acc[1] = q_vto
+
+            for cid, (saldo_sum, min_vto) in mora_accum.items():
+                dias = max(0, (fecha_corte - min_vto).days) if min_vto else 0
+                mora_map[cid] = (float(round(saldo_sum, 2)), dias)
 
     result = []
-    
+
     for c in creditos:
         socio = c.socio_originador.razon_social if c.socio_originador else "-"
         if originador and originador.lower() not in socio.lower():
@@ -1275,49 +1410,8 @@ def get_creditos_list(
         if id_tasa and id_tasa not in str(c.comision_id):
             continue
 
-        estado_cred_str = _estado_str(c.estado) or "-"
-        saldo_mora = 0.0
-        dias_mora = 0
-        min_vencimiento_mora = None
+        saldo_mora_val, dias_mora = mora_map.get(c.id, (0.0, 0))
 
-        if estado_cred_str != EstadoCredito.RECHAZADO.value and not (
-            estado_cred_str in ESTADOS_PRE_APROBACION_VALUES and not c.cuotas
-        ):
-            for cuota in c.cuotas:
-                cuota_est_str = cuota.estado.value if hasattr(cuota.estado, "value") else (str(cuota.estado) if cuota.estado else "")
-                if cuota.estado in (EstadoCuota.NO_COMPRADA, EstadoCuota.ANULADA) or cuota_est_str in (
-                    EstadoCuota.NO_COMPRADA.value,
-                    "NO_COMPRADA",
-                    EstadoCuota.ANULADA.value,
-                ):
-                    continue
-                if cuota.fecha_vencimiento <= fecha_corte:
-                    c_capital = float(cuota.capital) if cuota.capital is not None else 0.0
-                    c_interes = float(cuota.interes) if cuota.interes is not None else 0.0
-                    c_iva = float(cuota.iva) if cuota.iva is not None else 0.0
-                    total_esperado = round(c_capital + c_interes + c_iva, 2)
-                    
-                    total_cobrado = 0.0
-                    for cob in cuota.cobranzas:
-                        cob_cap = float(cob.capital) if cob.capital is not None else 0.0
-                        cob_int = float(cob.interes) if cob.interes is not None else 0.0
-                        cob_iva = float(cob.iva) if cob.iva is not None else 0.0
-                        total_cobrado += round(cob_cap + cob_int + cob_iva, 2)
-                        
-                    total_cobrado = round(total_cobrado, 2)
-                    saldo_pendiente = round(total_esperado - total_cobrado, 2)
-                    if saldo_pendiente > 0.01: # Use 0.01 to handle minor float differences
-                        saldo_mora += float(saldo_pendiente)
-                        if min_vencimiento_mora is None or cuota.fecha_vencimiento < min_vencimiento_mora:
-                            min_vencimiento_mora = cuota.fecha_vencimiento
-        
-            if min_vencimiento_mora:
-                dias_mora = (fecha_corte - min_vencimiento_mora).days
-                if dias_mora < 0:
-                    dias_mora = 0
-
-        saldo_mora_val = float(round(saldo_mora, 2))
-        
         if saldo_mora_min is not None and saldo_mora_val < saldo_mora_min:
             continue
         if saldo_mora_max is not None and saldo_mora_val > saldo_mora_max:
@@ -1327,6 +1421,7 @@ def get_creditos_list(
         if dias_mora_max is not None and dias_mora > dias_mora_max:
             continue
 
+        docs_count, tiene_legajo_firmado = docs_map.get(c.id, (0, False))
         nombre_cliente = f"{c.cliente.apellido}, {c.cliente.nombre}" if c.cliente else "-"
         origen = c.origen.value if hasattr(c.origen, 'value') else str(c.origen)
         result.append({
@@ -1340,7 +1435,7 @@ def get_creditos_list(
             "TNA con IVA": float(c.tna_c_iva) if c.tna_c_iva is not None else 0.0,
             "Plazo": c.plazo if c.plazo is not None else 0,
             "Fecha Emisión": c.fecha_emision.strftime("%Y-%m-%d") if hasattr(c.fecha_emision, 'strftime') else str(c.fecha_emision),
-            "Primer Vencimiento": _get_primer_vencimiento(c.cuotas),
+            "Primer Vencimiento": primer_vto_map.get(c.id, "-"),
             "Estado": c.estado.value if hasattr(c.estado, 'value') else str(c.estado) if c.estado else "-",
             "Tipo Crédito": c.tipo_credito.value if hasattr(c.tipo_credito, 'value') else str(c.tipo_credito) if c.tipo_credito else "-",
             "Día Vto": c.dia_vencimiento,
@@ -1350,8 +1445,8 @@ def get_creditos_list(
             "Comercializador": c.comercializador.nombre if c.comercializador else "-",
             "Creado Por Usuario ID": c.creado_por_usuario_id,
             "Creado Por": c.creado_por_usuario.nombre_completo if c.creado_por_usuario else "-",
-            "Documentos Count": len(c.documentos_legajo),
-            "Tiene Legajo Firmado": any(bool(d.es_legajo_firmado) for d in c.documentos_legajo),
+            "Documentos Count": docs_count,
+            "Tiene Legajo Firmado": tiene_legajo_firmado,
             "Ultimo Motivo": latest_motivos.get(c.id),
         })
 
