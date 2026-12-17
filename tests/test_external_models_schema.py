@@ -626,7 +626,7 @@ def test_ensure_schemas_idempotent_on_legacy_sqlite_and_inserts_work():
     assert "ix_creditos_creado_por_usuario_id" in cred_idxs
 
     doc_cols = {c["name"] for c in insp.get_columns("documentos_legajo")}
-    assert "es_legajo_firmado" in doc_cols
+    assert {"es_legajo_firmado", "orden"} <= doc_cols
 
     with legacy_engine.begin() as conn:
         conn.execute(text("INSERT INTO roles (nombre) VALUES ('ADMINISTRADOR')"))
@@ -666,9 +666,10 @@ def test_ensure_schemas_idempotent_on_legacy_sqlite_and_inserts_work():
         assert c_row == (None,)
 
         d_row = conn.execute(
-            text("SELECT es_legajo_firmado FROM documentos_legajo WHERE id = 1")
+            text("SELECT es_legajo_firmado, orden FROM documentos_legajo WHERE id = 1")
         ).one()
         assert d_row[0] in (0, False)
+        assert d_row[1] is None
 
     legacy_engine.dispose()
 
@@ -970,6 +971,11 @@ def test_ensure_creditos_schema_postgresql_autocommit_and_separate_transactions(
     )
     assert any(
         "ALTER TABLE documentos_legajo ADD COLUMN es_legajo_firmado BOOLEAN NOT NULL DEFAULT FALSE"
+        in e
+        for e in doc_tx_events
+    )
+    assert any(
+        "ALTER TABLE documentos_legajo ADD COLUMN orden INTEGER NULL"
         in e
         for e in doc_tx_events
     )

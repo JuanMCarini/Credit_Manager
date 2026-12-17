@@ -26,6 +26,7 @@ def cuota_afectable(
     periodo: Union[Period, date],
     socio: Union[SocioComercial, int],
     db: Session | None = None,
+    exclude_credito_id: int | None = None,
 ) -> tuple[float, float]:
     """
     Calcula la cuota afectable máxima disponible para un cliente y socio comercial dados,
@@ -74,15 +75,17 @@ def cuota_afectable(
             cupo -= perfil.descuentos_voluntarios
 
         cupo_val = float(cupo)
-        pre_approval_credits = (
+        pre_approval_query = (
             db.query(Credito)
             .options(joinedload(Credito.cuotas))
             .filter(
                 Credito.cliente_cuil == cuil,
                 Credito.estado.in_(ESTADOS_PRE_APROBACION),
             )
-            .all()
         )
+        if exclude_credito_id is not None:
+            pre_approval_query = pre_approval_query.filter(Credito.id != exclude_credito_id)
+        pre_approval_credits = pre_approval_query.all()
         cuota_comprometida = sum(
             _estimate_pre_approval_cuota(cred)
             for cred in pre_approval_credits
@@ -103,8 +106,9 @@ def capital_neto_maximo(
     periodo: Union[Period, date],
     socio: Union[SocioComercial, int],
     db: Session | None = None,
+    exclude_credito_id: int | None = None,
 ):
-    _, cupo = cuota_afectable(cuil, periodo, socio, db=db)
+    _, cupo = cuota_afectable(cuil, periodo, socio, db=db, exclude_credito_id=exclude_credito_id)
 
     own_session = db is None
     if own_session:

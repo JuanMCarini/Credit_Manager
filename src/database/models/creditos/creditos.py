@@ -436,6 +436,7 @@ class DocumentoLegajo(Base):
     es_legajo_firmado = Column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    orden = Column(Integer, nullable=True, default=None)
 
     credito = relationship("Credito", back_populates="documentos_legajo")
     transferencia = relationship("Transferencia", backref="documentos_legajo")
@@ -451,7 +452,7 @@ def ensure_creditos_schema(engine) -> None:
        ('ANULADA') y `estadocredito` ('CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO',
        'ANALIZADO').
     2. Columnas e índices nuevos en `creditos` (`creado_por_usuario_id`) y
-       `documentos_legajo` (`es_legajo_firmado`).
+       `documentos_legajo` (`es_legajo_firmado`, `orden`).
     3. En una transacción separada, alinea las cuotas de créditos RECHAZADO elegibles
        (sin cobranzas, liquidaciones ni cesiones VENTA) a 'ANULADA'.
     """
@@ -520,14 +521,21 @@ def ensure_creditos_schema(engine) -> None:
 
         if inspector.has_table("documentos_legajo"):
             doc_cols = {col["name"] for col in inspector.get_columns("documentos_legajo")}
+            doc_alters = []
             if "es_legajo_firmado" not in doc_cols:
+                doc_alters.append(
+                    "ALTER TABLE documentos_legajo "
+                    "ADD COLUMN es_legajo_firmado BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            if "orden" not in doc_cols:
+                doc_alters.append(
+                    "ALTER TABLE documentos_legajo "
+                    "ADD COLUMN orden INTEGER NULL"
+                )
+            if doc_alters:
                 with engine.begin() as conn:
-                    conn.execute(
-                        text(
-                            "ALTER TABLE documentos_legajo "
-                            "ADD COLUMN es_legajo_firmado BOOLEAN NOT NULL DEFAULT FALSE"
-                        )
-                    )
+                    for stmt in doc_alters:
+                        conn.execute(text(stmt))
 
         if not (inspector.has_table("creditos") and inspector.has_table("cuotas")):
             return

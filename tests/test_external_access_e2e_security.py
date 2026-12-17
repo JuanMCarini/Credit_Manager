@@ -835,3 +835,55 @@ def test_escenario_d_capacity_reports_attack_surface_and_user_rbac(e2e_env, monk
     ).status_code == 403
 
     assert client.delete(f"/api/usuarios/{e2e_env['admin'].id}", headers=h_ger_int).status_code == 403
+
+
+def test_escenario_e_external_supervisor_edit_scope_and_pre_approval_states(e2e_env):
+    db = e2e_env["db"]
+    client = e2e_env["client"]
+    s1, s2 = e2e_env["s1"], e2e_env["s2"]
+    tasa_s1, tasa_s2 = e2e_env["tasa_s1"], e2e_env["tasa_s2"]
+    cuil_1, cuil_2, cuil_hist = e2e_env["cuil_1"], e2e_env["cuil_2"], e2e_env["cuil_hist"]
+
+    h_com_a = _auth_headers(e2e_env["comerc_a"])
+    h_com_b = _auth_headers(e2e_env["comerc_b"])
+    h_ana1 = _auth_headers(e2e_env["analista_1"])
+    h_ana2 = _auth_headers(e2e_env["analista_2"])
+    h_ger_ext = _auth_headers(e2e_env["gerente_ext_amuf"])
+    h_ofi = _auth_headers(e2e_env["oficial"])
+
+    c_a_id = _originate_credit(client, h_com_a, cuil_1.cuil, s1.id, tasa_s1.id, capital=30000.0)["credito_id"]
+    c_b_id = _originate_credit(client, h_com_b, cuil_2.cuil, s1.id, tasa_s1.id, capital=32000.0)["credito_id"]
+    c_other_socio_id = _originate_credit(client, h_ofi, cuil_hist.cuil, s2.id, tasa_s2.id, capital=25000.0)["credito_id"]
+
+    cred_a = db.query(Credito).filter_by(id=c_a_id).first()
+    cred_other = db.query(Credito).filter_by(id=c_other_socio_id).first()
+    cred_other.estado = EstadoCredito.PENDIENTE_ANALISIS
+    db.commit()
+
+    # Analista 2 (SUBGRUPO sin comerc_a) recibe 403 en todos los estados pre-aprobación de c_a_id
+    for est in (
+        EstadoCredito.CARGANDO,
+        EstadoCredito.PENDIENTE_ANALISIS,
+        EstadoCredito.OBSERVADO,
+        EstadoCredito.ANALIZADO,
+        EstadoCredito.FIRMADO,
+    ):
+        cred_a.estado = est
+        db.commit()
+        assert client.put(f"/api/v1/creditos/{c_a_id}/solicitud", json={"capital": 31000.0}, headers=h_ana2).status_code == 403
+
+        # Analista 1 (supervisor directo) y Gerente Externo (TODO_SOCIO) sí pueden editar c_a_id
+        res_a1 = client.put(f"/api/v1/creditos/{c_a_id}/solicitud", json={"capital": 31500.0}, headers=h_ana1)
+        assert res_a1.status_code == 200
+        res_ge = client.put(f"/api/v1/creditos/{c_a_id}/solicitud", json={"capital": 32500.0}, headers=h_ger_ext)
+        assert res_ge.status_code == 200
+
+    # Analista 1 tiene acceso N:M a comerc_b -> puede editar c_b_id en PENDIENTE_ANALISIS
+    cred_b = db.query(Credito).filter_by(id=c_b_id).first()
+    cred_b.estado = EstadoCredito.PENDIENTE_ANALISIS
+    db.commit()
+    assert client.put(f"/api/v1/creditos/{c_b_id}/solicitud", json={"capital": 33500.0}, headers=h_ana1).status_code == 200
+
+    # Crédito de otro socio (s2) permanece bloqueado con 403 incluso en estado pre-aprobación
+    assert client.put(f"/api/v1/creditos/{c_other_socio_id}/solicitud", json={"capital": 26000.0}, headers=h_ger_ext).status_code == 403
+    assert client.put(f"/api/v1/creditos/{c_other_socio_id}/solicitud", json={"capital": 26000.0}, headers=h_ana1).status_code == 403

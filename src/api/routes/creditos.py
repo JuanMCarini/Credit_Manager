@@ -37,6 +37,7 @@ from src.api.schemas.creditos import (
     CreditoEstadoUpdate,
     CreditoSolicitudUpdate,
     DocumentoLegajoOut,
+    DocumentoLegajoReorderRequest,
     HistorialEstadoCreditoOut,
 )
 from src.logic.creditos.origination import LoanOriginator
@@ -490,7 +491,11 @@ def update_credito_solicitud(
     user = _resolve_user(current_user)
     credito = (
         db.query(Credito)
-        .options(joinedload(Credito.transferencias), joinedload(Credito.cliente))
+        .options(
+            joinedload(Credito.transferencias),
+            joinedload(Credito.cliente),
+            joinedload(Credito.cuotas),
+        )
         .filter(Credito.id == credito_id)
         .first()
     )
@@ -501,17 +506,30 @@ def update_credito_solicitud(
         assert_can_access_credito(db, user, credito)
 
     estado_actual = _estado_str(credito.estado)
-    if estado_actual not in (EstadoCredito.CARGANDO.value, EstadoCredito.OBSERVADO.value):
-        raise HTTPException(
-            status_code=400,
-            detail="Solo se puede editar la solicitud cuando el crédito está en estado CARGANDO u OBSERVADO.",
-        )
-
-    if user and is_external_user(user):
-        if estado_actual == EstadoCredito.CARGANDO.value and credito.creado_por_usuario_id != user.id:
+    has_cuotas = len(credito.cuotas) > 0
+    if estado_actual not in ESTADOS_PRE_APROBACION_VALUES or has_cuotas:
+        if user and is_external_user(user):
             raise HTTPException(
                 status_code=403,
-                detail="En estado CARGANDO solo el usuario que creó la solicitud puede modificarla.",
+                detail="Los usuarios externos no pueden editar créditos ya aprobados, rechazados o históricos.",
+            )
+        raise HTTPException(
+            status_code=400,
+            detail="Solo se puede editar la solicitud cuando el crédito se encuentra en estado previo a la aprobación y sin cuotas generadas.",
+        )
+
+    role = get_user_role_enum(user) if user else None
+    if user and role == TipoRolEnum.COMERCIALIZADOR:
+        if estado_actual == EstadoCredito.CARGANDO.value:
+            if credito.creado_por_usuario_id != user.id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="En estado CARGANDO solo el usuario que creó la solicitud puede modificarla.",
+                )
+        elif estado_actual != EstadoCredito.OBSERVADO.value:
+            raise HTTPException(
+                status_code=403,
+                detail="El comercializador solo puede editar solicitudes en estado CARGANDO u OBSERVADO.",
             )
 
     new_socio_id = data.socio_originador_id if data.socio_originador_id is not None else credito.socio_originador_id
@@ -540,7 +558,9 @@ def update_credito_solicitud(
         credito.socio_originador_id = data.socio_originador_id
     if data.comision_id is not None:
         credito.comision_id = data.comision_id
-    if data.comercializador_id is not None and not (user and user.comercializador_id):
+    if data.comercializador_id is not None and not (
+        user and (user.comercializador_id or role == TipoRolEnum.COMERCIALIZADOR)
+    ):
         credito.comercializador_id = data.comercializador_id
     if data.fecha_emision is not None:
         credito.fecha_emision = data.fecha_emision
@@ -1593,6 +1613,48 @@ def delete_credito(
     return {"status": "success", "message": "Crédito eliminado exitosamente."}
 
 # --- LEGAJO DOCUMENTOS ENDPOINTS ---
+def _assert_external_can_modify_legajo_documentos(
+    user: Usuario, credito: Credito, estado_cred_str: str
+) -> None:
+    role = get_user_role_enum(user)
+    if estado_cred_str not in (
+        EstadoCredito.CARGANDO.value,
+        EstadoCredito.OBSERVADO.value,
+        EstadoCredito.PENDIENTE_ANALISIS.value,
+        EstadoCredito.ANALIZADO.value,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Los usuarios externos no pueden modificar documentos en el estado actual del crédito.",
+        )
+    if estado_cred_str == EstadoCredito.CARGANDO.value and credito.creado_por_usuario_id != user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="En estado CARGANDO solo el creador puede subir documentos.",
+        )
+    if (
+        estado_cred_str in (EstadoCredito.PENDIENTE_ANALISIS.value, EstadoCredito.ANALIZADO.value)
+        and role == TipoRolEnum.COMERCIALIZADOR
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="El comercializador solo puede subir documentos mientras el crédito está en CARGANDO u OBSERVADO.",
+        )
+
+
+def _sort_documentos_legajo(docs: List[DocumentoLegajo]) -> List[DocumentoLegajo]:
+    return sorted(
+        docs,
+        key=lambda d: (
+            d.orden is None,
+            d.orden if d.orden is not None else 0,
+            1 if d.transferencia_id is not None else 0,
+            d.fecha_subida.timestamp() if getattr(d, "fecha_subida", None) else 0.0,
+            d.id or 0,
+        ),
+    )
+
+
 @router.post("/api/v1/creditos/{credito_id:int}/documentos", response_model=DocumentoLegajoOut)
 async def upload_documento(
     credito_id: int,
@@ -1624,30 +1686,7 @@ async def upload_documento(
                     status_code=403,
                     detail="Los usuarios externos no pueden subir comprobantes de transferencia/desembolso.",
                 )
-            role = get_user_role_enum(user)
-            if estado_cred_str not in (
-                EstadoCredito.CARGANDO.value,
-                EstadoCredito.OBSERVADO.value,
-                EstadoCredito.PENDIENTE_ANALISIS.value,
-                EstadoCredito.ANALIZADO.value,
-            ):
-                raise HTTPException(
-                    status_code=403,
-                    detail="Los usuarios externos no pueden modificar documentos en el estado actual del crédito.",
-                )
-            if estado_cred_str == EstadoCredito.CARGANDO.value and credito.creado_por_usuario_id != user.id:
-                raise HTTPException(
-                    status_code=403,
-                    detail="En estado CARGANDO solo el creador puede subir documentos.",
-                )
-            if (
-                estado_cred_str in (EstadoCredito.PENDIENTE_ANALISIS.value, EstadoCredito.ANALIZADO.value)
-                and role == TipoRolEnum.COMERCIALIZADOR
-            ):
-                raise HTTPException(
-                    status_code=403,
-                    detail="El comercializador solo puede subir documentos mientras el crédito está en CARGANDO u OBSERVADO.",
-                )
+            _assert_external_can_modify_legajo_documentos(user, credito, estado_cred_str)
         elif transferencia_id is not None and estado_cred_str in ESTADOS_PRE_APROBACION_VALUES:
             raise HTTPException(
                 status_code=400,
@@ -1673,6 +1712,11 @@ async def upload_documento(
             doc_existente.es_legajo_firmado = bool(es_legajo_firmado)
             nuevo_doc = doc_existente
         else:
+            max_orden = (
+                db.query(func.max(DocumentoLegajo.orden))
+                .filter(DocumentoLegajo.credito_id == credito_id)
+                .scalar()
+            )
             nuevo_doc = DocumentoLegajo(
                 credito_id=credito_id,
                 nombre_archivo=clean_filename,
@@ -1680,6 +1724,7 @@ async def upload_documento(
                 tipo_archivo=file.content_type,
                 transferencia_id=transferencia_id,
                 es_legajo_firmado=bool(es_legajo_firmado),
+                orden=(max_orden + 1) if max_orden is not None else None,
             )
             db.add(nuevo_doc)
         
@@ -1737,7 +1782,60 @@ def get_documentos(
             raise HTTPException(status_code=404, detail="Crédito no encontrado")
         assert_can_access_credito(db, user, credito)
     docs = db.query(DocumentoLegajo).filter(DocumentoLegajo.credito_id == credito_id).all()
-    return docs
+    return _sort_documentos_legajo(docs)
+
+
+@router.post("/api/v1/creditos/{credito_id:int}/documentos/reorder", response_model=List[DocumentoLegajoOut])
+def reorder_documentos(
+    credito_id: int,
+    request: DocumentoLegajoReorderRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    user = _resolve_user(current_user)
+    credito = db.query(Credito).filter(Credito.id == credito_id).first()
+    if not credito:
+        raise HTTPException(status_code=404, detail="Crédito no encontrado")
+
+    if user:
+        assert_can_access_credito(db, user, credito)
+        if is_external_user(user):
+            _assert_external_can_modify_legajo_documentos(
+                user, credito, _estado_str(credito.estado)
+            )
+
+    docs = db.query(DocumentoLegajo).filter(DocumentoLegajo.credito_id == credito_id).all()
+    docs_by_id = {d.id: d for d in docs}
+
+    seen_ids = set()
+    for item in request.documentos:
+        if item.id in seen_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="IDs de documento duplicados en el reordenamiento.",
+            )
+        if item.id not in docs_by_id:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El documento {item.id} no pertenece al crédito.",
+            )
+        seen_ids.add(item.id)
+
+    ordered_items = sorted(
+        enumerate(request.documentos),
+        key=lambda pair: (pair[1].orden, pair[0]),
+    )
+    for idx, (_, item) in enumerate(ordered_items):
+        docs_by_id[item.id].orden = idx
+
+    remaining_docs = _sort_documentos_legajo([d for d in docs if d.id not in seen_ids])
+    next_idx = len(ordered_items)
+    for doc in remaining_docs:
+        doc.orden = next_idx
+        next_idx += 1
+
+    db.commit()
+    return _sort_documentos_legajo(list(docs_by_id.values()))
 
 @router.delete("/api/v1/creditos/{credito_id:int}/documentos/{doc_id:int}")
 def delete_documento(
@@ -1785,8 +1883,7 @@ def _merge_uploaded_docs_for_credito(credito_id: int, db: Session) -> BytesIO:
     if not docs:
         raise ValueError("No hay documentos para este crédito")
 
-    # Ordenar: Documentos generales primero (transferencia_id is None), transferencias al final
-    docs = sorted(docs, key=lambda d: 1 if d.transferencia_id is not None else 0)
+    docs = _sort_documentos_legajo(docs)
 
     merger = PdfWriter()
     

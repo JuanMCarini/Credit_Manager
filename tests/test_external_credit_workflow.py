@@ -410,9 +410,18 @@ def test_full_external_origination_observed_firmado_approved_and_activo_flow(env
     res_no_docs = client.post(f"/api/v1/creditos/{cred_id}/enviar-analisis", headers=h_com_a)
     assert res_no_docs.status_code == 400
 
-    # En CARGANDO, supervisor tampoco puede editar PUT /solicitud (solo creador en CARGANDO)
+    # En CARGANDO, Analista Externo / Gerente Externo dentro del alcance sí puede editar PUT /solicitud
+    # preservando estado, creador y comercializador; otro Comercializador sigue bloqueado con 403
+    assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 55000.0}, headers=h_com_b).status_code == 403
     res_sup_edit_cargando = client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 55000.0}, headers=h_ana)
-    assert res_sup_edit_cargando.status_code == 403
+    assert res_sup_edit_cargando.status_code == 200
+    assert res_sup_edit_cargando.json()["estado"] == "CARGANDO"
+    db_cred_carg = db.query(Credito).filter_by(id=cred_id).first()
+    db.refresh(db_cred_carg)
+    assert float(db_cred_carg.capital) == 55000.0
+    assert db_cred_carg.estado == EstadoCredito.CARGANDO
+    assert db_cred_carg.creado_por_usuario_id == env_setup["comerc_a"].id
+    assert db_cred_carg.comercializador_id == env_setup["com_a"].id
 
     # 4. Sube documento (es_legajo_firmado=True en CARGANDO guarda flag sin saltar etapa de análisis) -> enviar-analisis -> PENDIENTE_ANALISIS
     res_up1 = _upload_doc(client, h_com_a, cred_id, filename="dni_frente.pdf", es_legajo_firmado=False)
@@ -819,3 +828,249 @@ def test_tasas_fee_sanitization_and_negative_rate_validation(env_setup):
     res_bad = client.post("/api/v1/auxiliares/tasas_y_comisiones", json=bad_payload, headers=h_admin)
     assert res_bad.status_code == 400
     assert "negativos" in res_bad.json()["detail"].lower()
+
+
+def test_external_supervisors_can_edit_credit_and_client_across_all_pre_approval_states(env_setup):
+    db = env_setup["db"]
+    client = env_setup["client"]
+    amuf = env_setup["amuf"]
+    otro_socio = env_setup["otro_socio"]
+    tasa_amuf = env_setup["tasa_amuf"]
+    tasa_otro = env_setup["tasa_otro"]
+    cli = env_setup["cli"]
+    cli_otro = env_setup["cli_otro"]
+
+    h_com_a = _auth_headers(env_setup["comerc_a"])
+    h_com_b = _auth_headers(env_setup["comerc_b"])
+    h_ana = _auth_headers(env_setup["analista_ext"])
+    h_ger_ext = _auth_headers(env_setup["gerente_ext"])
+    h_ofi = _auth_headers(env_setup["oficial"])
+
+    # Crédito originado por Comercializador A sobre cli/amuf
+    cred_id = _create_external_credit(client, h_com_a, cli.cuil, amuf.id, tasa_amuf.id, capital=30000.0).json()["credito_id"]
+    _upload_doc(client, h_com_a, cred_id, filename="legajo_base.pdf", es_legajo_firmado=True)
+    cred = db.query(Credito).filter_by(id=cred_id).first()
+
+    # 1. ANALISTA_EXTERNO y GERENTE_EXTERNO pueden editar crédito y cliente en todos los estados pre-aprobación sin cuotas
+    pre_approval_cases = [
+        (EstadoCredito.CARGANDO, h_ana, 31000.0, 7, "Avellaneda", "ana1@cli.com"),
+        (EstadoCredito.PENDIENTE_ANALISIS, h_ger_ext, 32000.0, 8, "Quilmes", "ger1@cli.com"),
+        (EstadoCredito.OBSERVADO, h_ana, 33000.0, 9, "Lanús", "ana2@cli.com"),
+        (EstadoCredito.ANALIZADO, h_ger_ext, 34000.0, 10, "Banfield", "ger2@cli.com"),
+        (EstadoCredito.FIRMADO, h_ana, 35000.0, 11, "Lomas", "ana3@cli.com"),
+    ]
+
+    for estado, headers, new_cap, new_plazo, new_loc, new_mail in pre_approval_cases:
+        cred.estado = estado
+        db.commit()
+
+        res_cli = client.put(
+            f"/api/v1/clientes/{cli.cuil}",
+            json={
+                "cuil": cli.cuil,
+                "documento": cli.documento,
+                "apellido": cli.apellido,
+                "nombre": cli.nombre,
+                "localidad": new_loc,
+                "mail": new_mail,
+                "empleador_id": env_setup["emp_amuf"].id,
+                "id_provincia": 1,
+                "id_nacionalidad": 1,
+            },
+            headers=headers,
+        )
+        assert res_cli.status_code == 200, f"Client edit failed in {estado.value}: {res_cli.text}"
+
+        res_cred = client.put(
+            f"/api/v1/creditos/{cred_id}/solicitud",
+            json={
+                "capital": new_cap,
+                "plazo": new_plazo,
+                "tna_c_iva": 0.62,
+                "dia_vencimiento": 20,
+                "id_externo": f"EXT-{estado.value}",
+                "transferencias": [
+                    {
+                        "cbu": "0110599520000001234567",
+                        "monto": new_cap,
+                        "cuit": cli.cuil,
+                        "razon_social": "Cliente Editado",
+                    }
+                ],
+            },
+            headers=headers,
+        )
+        assert res_cred.status_code == 200, f"Credit edit failed in {estado.value}: {res_cred.text}"
+        assert res_cred.json()["estado"] == estado.value
+
+        db.expire_all()
+        refreshed_cred = db.query(Credito).filter_by(id=cred_id).first()
+        refreshed_cli = db.query(Cliente).filter_by(cuil=cli.cuil).first()
+        assert float(refreshed_cred.capital) == new_cap
+        assert refreshed_cred.plazo == new_plazo
+        assert float(refreshed_cred.tna_c_iva) == pytest.approx(0.62)
+        assert refreshed_cred.dia_vencimiento == 20
+        assert refreshed_cred.id_externo == f"EXT-{estado.value}"
+        assert refreshed_cred.estado == estado
+        assert refreshed_cred.creado_por_usuario_id == env_setup["comerc_a"].id
+        assert refreshed_cred.comercializador_id == env_setup["com_a"].id
+        assert refreshed_cli.localidad == new_loc
+        assert refreshed_cli.mail == new_mail
+        cred = refreshed_cred
+
+    # 2. Roles internos de escritura también pueden editar estados pre-aprobación sin cuotas (ej. PENDIENTE_ANALISIS, ANALIZADO, FIRMADO)
+    for estado in (EstadoCredito.PENDIENTE_ANALISIS, EstadoCredito.ANALIZADO, EstadoCredito.FIRMADO):
+        cred.estado = estado
+        db.commit()
+        res_int = client.put(
+            f"/api/v1/creditos/{cred_id}/solicitud",
+            json={"capital": 36000.0},
+            headers=h_ofi,
+        )
+        assert res_int.status_code == 200
+        assert res_int.json()["estado"] == estado.value
+
+    # 3. COMERCIALIZADOR conserva restricción: solo propio CARGANDO y OBSERVADO; 403 en PENDIENTE_ANALISIS, ANALIZADO, FIRMADO y CARGANDO ajeno
+    cred.estado = EstadoCredito.CARGANDO
+    db.commit()
+    assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 37000.0}, headers=h_com_a).status_code == 200
+    assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 37000.0}, headers=h_com_b).status_code == 403
+
+    cred.estado = EstadoCredito.OBSERVADO
+    db.commit()
+    assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 37500.0}, headers=h_com_a).status_code == 200
+
+    for blocked_for_com in (EstadoCredito.PENDIENTE_ANALISIS, EstadoCredito.ANALIZADO, EstadoCredito.FIRMADO):
+        cred.estado = blocked_for_com
+        db.commit()
+        assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 38000.0}, headers=h_com_a).status_code == 403
+
+    # 4. Estados posteriores a la aprobación, rechazados, históricos o FIRMADO con cuotas quedan bloqueados (403 externos, 400 internos)
+    for terminal_estado in (
+        EstadoCredito.APROBADO,
+        EstadoCredito.ACTIVO,
+        EstadoCredito.RECHAZADO,
+        EstadoCredito.CANCELADO,
+        EstadoCredito.MOROSO,
+    ):
+        cred.estado = terminal_estado
+        db.commit()
+        assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 39000.0}, headers=h_ana).status_code == 403
+        assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 39000.0}, headers=h_ger_ext).status_code == 403
+        assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 39000.0}, headers=h_ofi).status_code == 400
+
+    # FIRMADO pero con cuotas ya generadas -> bloqueado
+    cred.estado = EstadoCredito.FIRMADO
+    db.add(
+        Cuota(
+            credito_id=cred.id,
+            nro_cuota=1,
+            fecha_vencimiento=date.today() + timedelta(days=30),
+            capital=5000.0,
+            interes=500.0,
+            iva=105.0,
+            estado=EstadoCuota.PENDIENTE,
+        )
+    )
+    db.commit()
+    assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 39500.0}, headers=h_ana).status_code == 403
+    assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 39500.0}, headers=h_ger_ext).status_code == 403
+    assert client.put(f"/api/v1/creditos/{cred_id}/solicitud", json={"capital": 39500.0}, headers=h_ofi).status_code == 400
+
+    # 5. Crédito fuera de alcance (otro socio) -> 403 para Analista Externo y Gerente Externo
+    res_other = _create_external_credit(client, h_ofi, cli_otro.cuil, otro_socio.id, tasa_otro.id, capital=25000.0)
+    assert res_other.status_code == 200
+    other_cred = db.query(Credito).filter_by(id=res_other.json()["credito_id"]).first()
+    other_cred.estado = EstadoCredito.PENDIENTE_ANALISIS
+    db.commit()
+    assert client.put(f"/api/v1/creditos/{other_cred.id}/solicitud", json={"capital": 26000.0}, headers=h_ana).status_code == 403
+    assert client.put(f"/api/v1/creditos/{other_cred.id}/solicitud", json={"capital": 26000.0}, headers=h_ger_ext).status_code == 403
+
+
+def test_historial_creditos_and_cuota_afectable_exclude_credito_id(env_setup):
+    db = env_setup["db"]
+    client = env_setup["client"]
+    amuf = env_setup["amuf"]
+    tasa_amuf = env_setup["tasa_amuf"]
+    cli = env_setup["cli"]
+
+    h_com_a = _auth_headers(env_setup["comerc_a"])
+    h_ana = _auth_headers(env_setup["analista_ext"])
+    h_ofi = _auth_headers(env_setup["oficial"])
+
+    periodo = date.today().replace(day=1)
+    db.add(ReglasPerfilTransaccional(
+        id_socio_comercial=amuf.id,
+        sueldo_tipo=TipoSueldo.neto,
+        cupo=0.30,
+        cap_min=1000.0,
+        cap_max=200000.0,
+    ))
+    db.add(PerfilTransaccional(
+        cuil_cliente=cli.cuil,
+        periodo=periodo,
+        ingreso_bruto=80000.0,
+        ingreso_neto=50000.0,
+        asignacion_familiar=0.0,
+        horas_extras=0.0,
+        vacaciones=0.0,
+        descuentos_voluntarios=0.0,
+        otros=0.0,
+    ))
+    db.commit()
+
+    cap_base = client.get(f"/api/v1/clientes/{cli.cuil}/cuota_afectable?socio_id={amuf.id}", headers=h_ana).json()
+    assert cap_base["cupo"] == pytest.approx(15000.0, rel=1e-3)
+
+    # Crédito 1 (pre-aprobación OBSERVADO) + Crédito 2 (pre-aprobación PENDIENTE_ANALISIS) + Crédito 3 (APROBADO)
+    c1_id = _create_external_credit(client, h_com_a, cli.cuil, amuf.id, tasa_amuf.id, capital=40000.0).json()["credito_id"]
+    cred1 = db.query(Credito).filter_by(id=c1_id).first()
+    cred1.estado = EstadoCredito.OBSERVADO
+    db.commit()
+
+    cap_only_c1 = client.get(f"/api/v1/clientes/{cli.cuil}/cuota_afectable?socio_id={amuf.id}", headers=h_ana).json()
+    assert cap_only_c1["cupo"] < cap_base["cupo"]
+
+    # Al excluir c1_id cuando es el único trámite pre-aprobación, el cupo vuelve al valor base
+    cap_excl_c1_solo = client.get(
+        f"/api/v1/clientes/{cli.cuil}/cuota_afectable?socio_id={amuf.id}&exclude_credito_id={c1_id}",
+        headers=h_ana,
+    ).json()
+    assert cap_excl_c1_solo["cupo"] == pytest.approx(cap_base["cupo"], rel=1e-5)
+
+    c2_id = _create_external_credit(client, h_com_a, cli.cuil, amuf.id, tasa_amuf.id, capital=30000.0).json()["credito_id"]
+    cred2 = db.query(Credito).filter_by(id=c2_id).first()
+    cred2.estado = EstadoCredito.PENDIENTE_ANALISIS
+    db.commit()
+
+    c3_id = _create_external_credit(client, h_ofi, cli.cuil, amuf.id, tasa_amuf.id, capital=20000.0).json()["credito_id"]
+
+    # 1. Historial sin filtro devuelve los 3 créditos
+    hist_all = client.get(f"/api/v1/clientes/{cli.cuil}/historial-creditos", headers=h_ana)
+    assert hist_all.status_code == 200
+    assert hist_all.json()["total"] == 3
+    assert {item["id"] for item in hist_all.json()["items"]} == {c1_id, c2_id, c3_id}
+
+    # 2. Historial con exclude_credito_id=c1_id omite c1_id en items y total, conservando c2_id y c3_id
+    hist_excl = client.get(
+        f"/api/v1/clientes/{cli.cuil}/historial-creditos?exclude_credito_id={c1_id}",
+        headers=h_ana,
+    )
+    assert hist_excl.status_code == 200
+    assert hist_excl.json()["total"] == 2
+    assert {item["id"] for item in hist_excl.json()["items"]} == {c2_id, c3_id}
+
+    # 3. cuota_afectable sin exclude_credito_id descuenta c1 y c2; con exclude_credito_id=c1_id solo descuenta c2
+    cap_both = client.get(f"/api/v1/clientes/{cli.cuil}/cuota_afectable?socio_id={amuf.id}", headers=h_ana).json()
+    cap_excl_c1 = client.get(
+        f"/api/v1/clientes/{cli.cuil}/cuota_afectable?socio_id={amuf.id}&exclude_credito_id={c1_id}",
+        headers=h_ana,
+    ).json()
+    cap_excl_c2 = client.get(
+        f"/api/v1/clientes/{cli.cuil}/cuota_afectable?socio_id={amuf.id}&exclude_credito_id={c2_id}",
+        headers=h_ana,
+    ).json()
+
+    assert cap_both["cupo"] < cap_excl_c1["cupo"] < cap_base["cupo"]
+    assert cap_excl_c2["cupo"] == pytest.approx(cap_only_c1["cupo"], rel=1e-5)
+    assert cap_excl_c1["maximos"][0]["cap_neto_max"] > cap_both["maximos"][0]["cap_neto_max"]

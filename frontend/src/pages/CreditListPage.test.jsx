@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -269,6 +269,200 @@ describe('LegajoModal RECHAZADO transfer upload block', () => {
 
     expect(await screen.findByText('comprobante_historico.pdf')).toBeInTheDocument();
     expect(screen.getByText(/Vinculado a Transf\. #33/i)).toBeInTheDocument();
+  });
+});
+
+describe('LegajoModal document reordering', () => {
+  const twoDocs = [
+    {
+      id: 1,
+      credito_id: 101,
+      nombre_archivo: 'solicitud.pdf',
+      fecha_subida: '2026-05-01T10:00:00Z',
+      transferencia_id: null,
+      es_legajo_firmado: false,
+      orden: 0,
+    },
+    {
+      id: 2,
+      credito_id: 101,
+      nombre_archivo: 'comprobante_transf.pdf',
+      fecha_subida: '2026-05-01T10:05:00Z',
+      transferencia_id: 44,
+      es_legajo_firmado: false,
+      orden: 1,
+    },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthStore.setState({ user: { id: 1, rol: 'Administrador' }, token: 'test-token' });
+    axiosClient.get.mockImplementation((url) => {
+      if (url.endsWith('/documentos')) {
+        return Promise.resolve({ data: twoDocs });
+      }
+      if (url.endsWith('/transferencias')) {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.resolve({ data: [] });
+    });
+  });
+
+  it('moves rows with ▲/▼, calls POST /reorder, and disables PDF download while saving', async () => {
+    let resolveReorder;
+    axiosClient.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveReorder = resolve;
+        })
+    );
+
+    const user = userEvent.setup();
+    render(<LegajoModal creditoId={101} creditoEstado="PENDIENTE_ANALISIS" onClose={vi.fn()} />);
+
+    expect(await screen.findByText('solicitud.pdf')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Orden' })).toBeInTheDocument();
+
+    const moveDownBtn = screen.getByRole('button', { name: 'Bajar solicitud.pdf' });
+    await user.click(moveDownBtn);
+
+    expect(axiosClient.post).toHaveBeenCalledWith(
+      '/api/v1/creditos/101/documentos/reorder',
+      {
+        documentos: [
+          { id: 2, orden: 0 },
+          { id: 1, orden: 1 },
+        ],
+      }
+    );
+
+    const savingDownloadBtn = screen.getByRole('button', { name: /Guardando orden/i });
+    expect(savingDownloadBtn).toBeDisabled();
+
+    resolveReorder({
+      data: [
+        { ...twoDocs[1], orden: 0 },
+        { ...twoDocs[0], orden: 1 },
+      ],
+    });
+
+    const readyDownloadBtn = await screen.findByRole('button', {
+      name: /Descargar Legajo Completo \(PDF\)/i,
+    });
+    expect(readyDownloadBtn).not.toBeDisabled();
+
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByText('comprobante_transf.pdf')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('solicitud.pdf')).toBeInTheDocument();
+  });
+
+  it('reverts order and alerts if POST /reorder fails', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    axiosClient.post.mockRejectedValueOnce({
+      response: { data: { detail: 'No autorizado' } },
+      message: 'Request failed',
+    });
+
+    const user = userEvent.setup();
+    render(<LegajoModal creditoId={101} creditoEstado="PENDIENTE_ANALISIS" onClose={vi.fn()} />);
+
+    expect(await screen.findByText('solicitud.pdf')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Bajar solicitud.pdf' }));
+
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledWith('Error al guardar el orden: No autorizado');
+    });
+
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByText('solicitud.pdf')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('comprobante_transf.pdf')).toBeInTheDocument();
+
+    alertSpy.mockRestore();
+  });
+
+  it('hides reorder controls when readOnly, non-writer internal role, or single document', async () => {
+    const { rerender, unmount } = render(
+      <LegajoModal creditoId={101} creditoEstado="PENDIENTE_ANALISIS" readOnly={true} onClose={vi.fn()} />
+    );
+    expect(await screen.findByText('solicitud.pdf')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Orden' })).not.toBeInTheDocument();
+
+    useAuthStore.setState({ user: { id: 2, rol: 'Operador de Cobranzas' }, token: 'test-token' });
+    rerender(
+      <LegajoModal creditoId={101} creditoEstado="PENDIENTE_ANALISIS" readOnly={false} onClose={vi.fn()} />
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('columnheader', { name: 'Orden' })).not.toBeInTheDocument();
+    });
+
+    unmount();
+    useAuthStore.setState({ user: { id: 1, rol: 'Administrador' }, token: 'test-token' });
+    axiosClient.get.mockImplementation((url) => {
+      if (url.endsWith('/documentos')) {
+        return Promise.resolve({ data: [twoDocs[0]] });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    render(<LegajoModal creditoId={102} creditoEstado="PENDIENTE_ANALISIS" onClose={vi.fn()} />);
+    expect(await screen.findByText('solicitud.pdf')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Orden' })).not.toBeInTheDocument();
+  });
+
+  it('shows reorder controls without delete button when allowUploadOnly is true for Analista Externo', async () => {
+    useAuthStore.setState({
+      user: { id: 3, rol: 'Analista Externo', es_externo: true },
+      token: 'test-token',
+    });
+
+    render(
+      <LegajoModal
+        creditoId={101}
+        creditoEstado="PENDIENTE_ANALISIS"
+        allowUploadOnly={true}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(await screen.findByText('solicitud.pdf')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Orden' })).toBeInTheDocument();
+    expect(screen.queryByTitle('Eliminar')).not.toBeInTheDocument();
+  });
+
+  it('reorders documents via drag and drop', async () => {
+    axiosClient.post.mockResolvedValueOnce({
+      data: [
+        { ...twoDocs[1], orden: 0 },
+        { ...twoDocs[0], orden: 1 },
+      ],
+    });
+
+    render(<LegajoModal creditoId={101} creditoEstado="PENDIENTE_ANALISIS" onClose={vi.fn()} />);
+    expect(await screen.findByText('solicitud.pdf')).toBeInTheDocument();
+
+    const rows = screen.getAllByRole('row').slice(1);
+    const dataTransfer = {
+      effectAllowed: 'move',
+      dropEffect: 'move',
+      setData: vi.fn(),
+      getData: vi.fn(() => '2'),
+    };
+
+    fireEvent.dragStart(rows[1], { dataTransfer });
+    fireEvent.dragOver(rows[0], { dataTransfer });
+    fireEvent.drop(rows[0], { dataTransfer });
+    fireEvent.dragEnd(rows[1]);
+
+    await waitFor(() => {
+      expect(axiosClient.post).toHaveBeenCalledWith(
+        '/api/v1/creditos/101/documentos/reorder',
+        {
+          documentos: [
+            { id: 2, orden: 0 },
+            { id: 1, orden: 1 },
+          ],
+        }
+      );
+    });
   });
 });
 
@@ -565,5 +759,320 @@ describe('External portal isolation and review inbox (Stage 6)', () => {
     const firmadoRowOfi = screen.getByText('SOL-04').closest('tr');
     expect(within(analizadoRowOfi).getByRole('button', { name: 'Aprobar Definitivo' })).toBeDisabled();
     expect(within(firmadoRowOfi).getByRole('button', { name: 'Aprobar Definitivo' })).not.toBeDisabled();
+  });
+});
+
+describe('CreditListPage Editar Solicitud permissions (R1)', () => {
+  const permissionCreditos = [
+    {
+      ID: 301,
+      'ID Externo': 'PERM-CARG-OTHER',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 50000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'CARGANDO',
+      'Documentos Count': 1,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-01',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 302,
+      'ID Externo': 'PERM-CARG-OWN',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 10,
+      'Cliente CUIL': '20301112223',
+      Capital: 55000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'CARGANDO',
+      'Documentos Count': 1,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-01',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 303,
+      'ID Externo': 'PERM-PEND',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 60000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'PENDIENTE_ANALISIS',
+      'Documentos Count': 1,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-02',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 304,
+      'ID Externo': 'PERM-OBS',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 65000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'OBSERVADO',
+      'Documentos Count': 1,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-03',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 305,
+      'ID Externo': 'PERM-ANALIZ',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 70000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'ANALIZADO',
+      'Documentos Count': 1,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-04',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 306,
+      'ID Externo': 'PERM-FIRM-NOCUOTA',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 75000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'FIRMADO',
+      'Documentos Count': 2,
+      'Tiene Legajo Firmado': true,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-05',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+    {
+      ID: 307,
+      'ID Externo': 'PERM-FIRM-CUOTAS',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 80000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'FIRMADO',
+      'Documentos Count': 2,
+      'Tiene Legajo Firmado': true,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-06',
+      'Primer Vencimiento': '2027-01-28',
+      'Día Vto': 28,
+    },
+    {
+      ID: 308,
+      'ID Externo': 'PERM-APROB',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 85000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'APROBADO',
+      'Documentos Count': 2,
+      'Tiene Legajo Firmado': true,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-07',
+      'Primer Vencimiento': '2027-01-28',
+      'Día Vto': 28,
+    },
+    {
+      ID: 309,
+      'ID Externo': 'PERM-ACTIVO',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 90000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'ACTIVO',
+      'Documentos Count': 2,
+      'Tiene Legajo Firmado': true,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-08',
+      'Primer Vencimiento': '2027-01-28',
+      'Día Vto': 28,
+    },
+    {
+      ID: 310,
+      'ID Externo': 'PERM-RECH',
+      'Socio Originador': 'Mutual AMUF',
+      Comercializador: 'Vendedor A',
+      'Creado Por Usuario ID': 99,
+      'Cliente CUIL': '20301112223',
+      Capital: 95000,
+      Plazo: 12,
+      'TNA con IVA': 0.6,
+      'ID Tasa Comision': 1,
+      'Tipo Crédito': 'SISTEMA FRANCES',
+      Estado: 'RECHAZADO',
+      'Documentos Count': 1,
+      'Tiene Legajo Firmado': false,
+      'Saldo en Mora': 0,
+      'Días de Mora': 0,
+      'Fecha Emisión': '2026-12-09',
+      'Primer Vencimiento': '-',
+      'Día Vto': 28,
+    },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    axiosClient.get.mockImplementation((url) => {
+      if (url === '/api/v1/creditos') {
+        return Promise.resolve({ data: { items: permissionCreditos, total: permissionCreditos.length } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+  });
+
+  it.each(['Analista Externo', 'Gerente Externo'])(
+    '%s ve Editar Solicitud en todos los estados previos a APROBADO (sin cuotas) y no en APROBADO/ACTIVO/RECHAZADO/FIRMADO con cuotas',
+    async (rolName) => {
+      const user = userEvent.setup();
+      useAuthStore.setState({ user: { id: 11, rol: rolName, es_externo: true }, token: 't' });
+
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <MemoryRouter initialEntries={['/creditos']}>
+            <Routes>
+              <Route path="/creditos" element={<CreditListPage />} />
+              <Route path="/alta-credito" element={<div>Edit Target Route</div>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await screen.findByText('PERM-CARG-OTHER');
+
+      const editableCodes = ['PERM-CARG-OTHER', 'PERM-CARG-OWN', 'PERM-PEND', 'PERM-OBS', 'PERM-ANALIZ', 'PERM-FIRM-NOCUOTA'];
+      for (const code of editableCodes) {
+        const row = screen.getByText(code).closest('tr');
+        expect(within(row).getByRole('button', { name: 'Editar Solicitud' })).toBeInTheDocument();
+      }
+
+      const nonEditableCodes = ['PERM-FIRM-CUOTAS', 'PERM-APROB', 'PERM-ACTIVO', 'PERM-RECH'];
+      for (const code of nonEditableCodes) {
+        const row = screen.getByText(code).closest('tr');
+        expect(within(row).queryByRole('button', { name: 'Editar Solicitud' })).not.toBeInTheDocument();
+      }
+
+      const pendRow = screen.getByText('PERM-PEND').closest('tr');
+      await user.click(within(pendRow).getByRole('button', { name: 'Editar Solicitud' }));
+      expect(await screen.findByText('Edit Target Route')).toBeInTheDocument();
+    }
+  );
+
+  it('Comercializador mantiene restricción a CARGANDO propio y OBSERVADO', async () => {
+    useAuthStore.setState({ user: { id: 10, rol: 'Comercializador', es_externo: true }, token: 't' });
+
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <CreditListPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText('PERM-CARG-OWN');
+
+    expect(within(screen.getByText('PERM-CARG-OWN').closest('tr')).getByRole('button', { name: 'Editar Solicitud' })).toBeInTheDocument();
+    expect(within(screen.getByText('PERM-OBS').closest('tr')).getByRole('button', { name: 'Editar Solicitud' })).toBeInTheDocument();
+
+    for (const code of ['PERM-CARG-OTHER', 'PERM-PEND', 'PERM-ANALIZ', 'PERM-FIRM-NOCUOTA', 'PERM-APROB']) {
+      expect(within(screen.getByText(code).closest('tr')).queryByRole('button', { name: 'Editar Solicitud' })).not.toBeInTheDocument();
+    }
+  });
+
+  it('Auditor nunca ve Editar Solicitud y Oficial de Crédito ve en todos los pre-aprobación sin cuotas', async () => {
+    useAuthStore.setState({ user: { id: 3, rol: 'Auditor / Solo Lectura', es_externo: false }, token: 't' });
+    const qc = createQueryClient();
+
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <CreditListPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findByText('PERM-CARG-OWN');
+    expect(screen.queryByRole('button', { name: 'Editar Solicitud' })).not.toBeInTheDocument();
+
+    useAuthStore.setState({ user: { id: 2, rol: 'Oficial de Crédito', es_externo: false }, token: 't' });
+    rerender(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <CreditListPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    for (const code of ['PERM-CARG-OTHER', 'PERM-PEND', 'PERM-OBS', 'PERM-ANALIZ', 'PERM-FIRM-NOCUOTA']) {
+      expect(within(screen.getByText(code).closest('tr')).getByRole('button', { name: 'Editar Solicitud' })).toBeInTheDocument();
+    }
+    for (const code of ['PERM-FIRM-CUOTAS', 'PERM-APROB', 'PERM-ACTIVO', 'PERM-RECH']) {
+      expect(within(screen.getByText(code).closest('tr')).queryByRole('button', { name: 'Editar Solicitud' })).not.toBeInTheDocument();
+    }
   });
 });

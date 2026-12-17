@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import or_
@@ -357,6 +357,7 @@ from src.logic.uif.perfil_transaccional import cuota_afectable, capital_neto_max
 def get_cuota_afectable(
     cuil: str,
     socio_id: int,
+    exclude_credito_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
@@ -376,10 +377,22 @@ def get_cuota_afectable(
 
     periodo_actual = Period(datetime.now().strftime("%Y-%m"))
     try:
-        base, cupo = cuota_afectable(resolved_cuil, periodo_actual, socio, db=db)
+        base, cupo = cuota_afectable(
+            resolved_cuil,
+            periodo_actual,
+            socio,
+            db=db,
+            exclude_credito_id=exclude_credito_id,
+        )
 
         # Calculate capital maximo per tasa
-        df_max = capital_neto_maximo(resolved_cuil, periodo_actual, socio, db=db)
+        df_max = capital_neto_maximo(
+            resolved_cuil,
+            periodo_actual,
+            socio,
+            db=db,
+            exclude_credito_id=exclude_credito_id,
+        )
         df_max = df_max.replace({np.nan: None})
         maximos = df_max.to_dict(orient="records")
 
@@ -393,6 +406,7 @@ def get_cuota_afectable(
 @router.get("/{cuil}/historial-creditos")
 def get_cliente_historial_creditos(
     cuil: str,
+    exclude_credito_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
@@ -413,6 +427,8 @@ def get_cliente_historial_creditos(
     hoy = date.today()
     items = []
     for cred in sorted(cliente.creditos, key=lambda x: x.id, reverse=True):
+        if exclude_credito_id is not None and cred.id == exclude_credito_id:
+            continue
         estado_str = cred.estado.value if hasattr(cred.estado, "value") else str(cred.estado)
         is_rechazado = estado_str == EstadoCredito.RECHAZADO.value
         is_pre_aprobacion = estado_str in ESTADOS_PRE_APROBACION_VALUES and not cred.cuotas

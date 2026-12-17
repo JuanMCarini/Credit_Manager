@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import useAppStore from '../store/useAppStore';
@@ -10,7 +10,7 @@ import PerfilTransaccionalForm from '../components/PerfilTransaccionalForm';
 import CurrencyInput from '../components/CurrencyInput';
 import LegajoModal from '../components/LegajoModal';
 import { getLocalDateISO } from '../utils/dates';
-import { isExternalUser } from '../utils/roles';
+import { isExternalUser, isExternalSupervisor } from '../utils/roles';
 
 const formatCurrency = (value) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(value);
@@ -35,11 +35,12 @@ const CreditOriginationPage = () => {
   const { empleadores, socios, tasasYComisiones } = useAppStore();
   const { user } = useAuthStore();
   const isExternal = isExternalUser(user);
+  const isExtSupervisor = isExternalSupervisor(user);
 
   const searchParams = new URLSearchParams(location.search);
   const editIdParam = searchParams.get('editId') || location.state?.editCredito?.ID || null;
 
-  const [step, setStep] = useState(1); // 1: Search, 2: ClientForm, 3: PerfilTransaccional, 4: CreditForm, 5: Simulation
+  const [step, setStep] = useState(() => (editIdParam ? 2 : 1)); // 1: Search, 2: ClientForm, 3: PerfilTransaccional, 4: CreditForm, 5: Simulation
   const [searchCuil, setSearchCuil] = useState('');
   const [cliente, setCliente] = useState(null);
   const [isClientNew, setIsClientNew] = useState(false);
@@ -85,11 +86,19 @@ const CreditOriginationPage = () => {
   const [downloadingPapeleria, setDownloadingPapeleria] = useState(false);
   const [sendingToAnalysis, setSendingToAnalysis] = useState(false);
 
+  const initializedEditIdRef = useRef(null);
+  const loadedEditCreditRef = useRef(null);
+  const resolvedTasaNetoRef = useRef(false);
+
+  const isEditFlow = Boolean(editIdParam || editMeta);
+  const parsedEditId = editIdParam != null && editIdParam !== '' ? Number(editIdParam) : null;
+  const editingCreditoId = editMeta?.id ?? (Number.isFinite(parsedEditId) ? parsedEditId : null);
+
   useEffect(() => {
-    if (isExternal && !editMeta && socios.length === 1 && !creditoForm.socio_id) {
+    if (isExternal && !isEditFlow && socios.length === 1 && !creditoForm.socio_id) {
       setCreditoForm((prev) => ({ ...prev, socio_id: String(socios[0].id) }));
     }
-  }, [isExternal, editMeta, socios, creditoForm.socio_id]);
+  }, [isExternal, isEditFlow, socios, creditoForm.socio_id]);
 
   useEffect(() => {
     const mainContent = document.querySelector('.main-content');
@@ -127,11 +136,16 @@ const CreditOriginationPage = () => {
     }
   };
 
-  const fetchEmpresaCredits = useCallback(async (cuil) => {
+  const fetchEmpresaCredits = useCallback(async (cuil, excludeCreditoId = null) => {
     setLoadingEmpresaCredits(true);
     setEmpresaCredits(null);
     try {
-      const resHist = await axiosClient.get(`/api/v1/clientes/${cuil}/historial-creditos`);
+      const resHist =
+        excludeCreditoId != null
+          ? await axiosClient.get(`/api/v1/clientes/${cuil}/historial-creditos`, {
+              params: { exclude_credito_id: excludeCreditoId },
+            })
+          : await axiosClient.get(`/api/v1/clientes/${cuil}/historial-creditos`);
       const items = resHist.data?.items || [];
       setEmpresaCredits(items);
     } catch (error) {
@@ -144,7 +158,13 @@ const CreditOriginationPage = () => {
 
   useEffect(() => {
     if (!editIdParam) {
+      initializedEditIdRef.current = null;
+      loadedEditCreditRef.current = null;
+      resolvedTasaNetoRef.current = false;
       setEditMeta(null);
+      return;
+    }
+    if (String(initializedEditIdRef.current) === String(editIdParam)) {
       return;
     }
     let cancelled = false;
@@ -191,12 +211,17 @@ const CreditOriginationPage = () => {
           estado: cred.Estado,
           ultimoMotivo: cred['Ultimo Motivo'] || null,
           docsCount: cred['Documentos Count'] ?? 0,
+          creadoPorUsuarioId: cred['Creado Por Usuario ID'] ?? null,
         });
+
+        initializedEditIdRef.current = String(editIdParam);
+        loadedEditCreditRef.current = cred;
+        resolvedTasaNetoRef.current = Boolean(matchedTasa);
 
         fetchBcraData(cuil);
         fetchRiesgoData(cuil);
-        fetchEmpresaCredits(cuil);
-        setStep(4);
+        fetchEmpresaCredits(cuil, cred.ID);
+        setStep(2);
       } catch (err) {
         if (!cancelled) {
           alert('Error cargando solicitud para edición: ' + (err.response?.data?.detail || err.message));
@@ -212,6 +237,48 @@ const CreditOriginationPage = () => {
   }, [editIdParam, socios, tasasYComisiones, fetchEmpresaCredits]);
 
   useEffect(() => {
+    const cred = loadedEditCreditRef.current;
+    if (!editIdParam || !cred || String(initializedEditIdRef.current) !== String(editIdParam)) {
+      return;
+    }
+    const matchedSocio = socios.find((s) => s.razon_social === cred['Socio Originador']);
+    const fallbackSocioId = matchedSocio
+      ? String(matchedSocio.id)
+      : (socios.length === 1 ? String(socios[0].id) : '');
+    const matchedTasa = tasasYComisiones.find((t) => String(t.id) === String(cred['ID Tasa Comision']));
+
+    setCreditoForm((prev) => {
+      let changed = false;
+      const next = { ...prev };
+
+      if (!prev.socio_id && fallbackSocioId) {
+        next.socio_id = fallbackSocioId;
+        changed = true;
+      }
+
+      if (matchedTasa) {
+        if (!prev.tasa_id) {
+          next.tasa_id = String(matchedTasa.id);
+          changed = true;
+        }
+        if (!resolvedTasaNetoRef.current) {
+          const g1 = sanitizeFeeRate(matchedTasa.gasto_1_porcentaje);
+          const g2 = sanitizeFeeRate(matchedTasa.gasto_2_porcentaje);
+          const ps = sanitizeFeeRate(matchedTasa.porcentaje_sellado);
+          const capBruto = parseFloat(cred.Capital || 0);
+          if ((1 - g1 - g2 - ps) > 0 && prev.capital_neto === String(capBruto)) {
+            next.capital_neto = (capBruto * (1 - g1 - g2 - ps)).toFixed(2);
+            changed = true;
+          }
+          resolvedTasaNetoRef.current = true;
+        }
+      }
+
+      return changed ? next : prev;
+    });
+  }, [editIdParam, socios, tasasYComisiones]);
+
+  useEffect(() => {
     const fetchCuota = async () => {
       if (!creditoForm.socio_id || !cliente) {
         setCuotaAfectableData(null);
@@ -219,7 +286,11 @@ const CreditOriginationPage = () => {
       }
       setLoadingCuotaAfectable(true);
       try {
-        const res = await axiosClient.get(`/api/v1/clientes/${cliente.cuil}/cuota_afectable?socio_id=${creditoForm.socio_id}`);
+        const excludeParam =
+          isEditFlow && editingCreditoId != null ? `&exclude_credito_id=${editingCreditoId}` : '';
+        const res = await axiosClient.get(
+          `/api/v1/clientes/${cliente.cuil}/cuota_afectable?socio_id=${creditoForm.socio_id}${excludeParam}`
+        );
         setCuotaAfectableData(res.data);
       } catch (error) {
         console.error("Error fetching cuota afectable", error);
@@ -232,7 +303,7 @@ const CreditOriginationPage = () => {
     if (step === 4) {
       fetchCuota();
     }
-  }, [creditoForm.socio_id, cliente, step]);
+  }, [creditoForm.socio_id, cliente, step, isEditFlow, editingCreditoId]);
 
   const handleSearch = async (e) => {
     e.preventDefault();
@@ -265,11 +336,15 @@ const CreditOriginationPage = () => {
     try {
       // Clean up empty strings to null for foreign keys and optional fields
       const cleanData = { ...formData };
-      ['id_provincia', 'empleador_id'].forEach(key => {
-        if (cleanData[key] === '') cleanData[key] = null;
-        else if (cleanData[key] !== null) cleanData[key] = parseInt(cleanData[key]);
+      ['id_provincia', 'empleador_id', 'id_nacionalidad', 'calle_nro'].forEach(key => {
+        if (cleanData[key] === '' || cleanData[key] === null || cleanData[key] === undefined) {
+          cleanData[key] = null;
+        } else {
+          const parsed = parseInt(cleanData[key], 10);
+          cleanData[key] = Number.isNaN(parsed) ? null : parsed;
+        }
       });
-      ['fecha_ingreso', 'fecha_nacimiento'].forEach(key => {
+      ['fecha_ingreso', 'fecha_nacimiento', 'sexo'].forEach(key => {
         if (cleanData[key] === '') cleanData[key] = null;
       });
       if (cleanData.remuneracion === '') cleanData.remuneracion = 0;
@@ -282,7 +357,7 @@ const CreditOriginationPage = () => {
       }
 
       cleanData.repet = res.data.repet;
-      setCliente(cleanData);
+      setCliente((prev) => ({ ...(prev || {}), ...cleanData, repet: res.data.repet }));
 
       if (res.data.repet) {
         throw new Error("Operación denegada: El cliente se encuentra registrado en el RePET.");
@@ -300,20 +375,32 @@ const CreditOriginationPage = () => {
         defaultSocioId = String(socios[0].id);
       }
 
-      setCreditoForm(prev => ({
-        ...prev,
-        socio_id: defaultSocioId,
-        tasa_id: '' // reset selected tasa
-      }));
+      const effectiveSocioId = isEditFlow ? (creditoForm.socio_id || defaultSocioId) : defaultSocioId;
+
+      if (isEditFlow) {
+        if (!creditoForm.socio_id && defaultSocioId) {
+          setCreditoForm(prev => ({
+            ...prev,
+            socio_id: defaultSocioId,
+          }));
+        }
+      } else {
+        setCreditoForm(prev => ({
+          ...prev,
+          socio_id: defaultSocioId,
+          tasa_id: '' // reset selected tasa
+        }));
+      }
 
       // Validate Credit Policies before moving to Step 3
-      const url = `/api/v1/clientes/${cleanData.cuil || cleanData.documento}/validar_politicas`;
-      const params = defaultSocioId ? `?socio_id=${defaultSocioId}` : '';
+      const targetCuil = cleanData.cuil || cleanData.documento;
+      const url = `/api/v1/clientes/${targetCuil}/validar_politicas`;
+      const params = effectiveSocioId ? `?socio_id=${effectiveSocioId}` : '';
       await axiosClient.get(url + params);
 
-      fetchBcraData(cleanData.cuil || cleanData.documento);
-      fetchRiesgoData(cleanData.cuil || cleanData.documento);
-      fetchEmpresaCredits(cleanData.cuil || cleanData.documento);
+      fetchBcraData(targetCuil);
+      fetchRiesgoData(targetCuil);
+      fetchEmpresaCredits(targetCuil, isEditFlow ? editingCreditoId : null);
       setStep(3);
     } catch (error) {
       let errorMsg = "Error al procesar el cliente o validar las políticas.";
@@ -506,6 +593,7 @@ const CreditOriginationPage = () => {
             estado: updatedEstado,
             clienteNombre: `${cliente.nombre} ${cliente.apellido}`,
             docsCount: Array.isArray(docsRes.data) ? docsRes.data.length : (editMeta.docsCount ?? 0),
+            creadoPorUsuarioId: editMeta.creadoPorUsuarioId ?? null,
           });
         } else {
           alert(`Solicitud #${editMeta.id} actualizada con éxito.`);
@@ -605,11 +693,41 @@ const CreditOriginationPage = () => {
     }
   };
 
+  const visibleEmpresaCredits = useMemo(() => {
+    if (!Array.isArray(empresaCredits)) return [];
+    if (editingCreditoId == null) return empresaCredits;
+    return empresaCredits.filter((cred) => String(cred.id) !== String(editingCreditoId));
+  }, [empresaCredits, editingCreditoId]);
+
+  const createdIsCreator =
+    user?.id != null && createdExternalCredito?.creadoPorUsuarioId != null
+      ? Number(user.id) === Number(createdExternalCredito.creadoPorUsuarioId)
+      : true;
+  const createdLegajoReadOnly = createdExternalCredito
+    ? createdExternalCredito.estado === 'FIRMADO' ||
+      (isExternal &&
+        !(
+          (createdExternalCredito.estado === 'CARGANDO' && createdIsCreator) ||
+          createdExternalCredito.estado === 'OBSERVADO' ||
+          (isExtSupervisor && ['PENDIENTE_ANALISIS', 'ANALIZADO'].includes(createdExternalCredito.estado))
+        ))
+    : false;
+  const createdLegajoAllowUploadOnly = Boolean(
+    createdExternalCredito &&
+      isExternal &&
+      isExtSupervisor &&
+      ['PENDIENTE_ANALISIS', 'ANALIZADO'].includes(createdExternalCredito.estado)
+  );
+
   return (
     <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>
       <header className="section-header">
         <h2>{editMeta ? `Edición de Solicitud #${editMeta.id}` : 'Originación de Crédito'}</h2>
-        <p>Busque un cliente, confirme o actualice sus datos y proceda a dar de alta un nuevo crédito.</p>
+        <p>
+          {isEditFlow
+            ? 'Actualice los datos del cliente, su perfil transaccional y las condiciones de la solicitud.'
+            : 'Busque un cliente, confirme o actualice sus datos y proceda a dar de alta un nuevo crédito.'}
+        </p>
       </header>
 
       {editMeta && (
@@ -700,7 +818,7 @@ const CreditOriginationPage = () => {
 
       <div className="content-grid" style={{ gridTemplateColumns: '1fr' }}>
 
-        {step === 1 && !createdExternalCredito && (
+        {!isEditFlow && step === 1 && !createdExternalCredito && (
           <div className="glass-panel" style={{ padding: '20px', marginBottom: '24px' }}>
             <h3 style={{ marginBottom: '12px', fontFamily: 'var(--font-heading)', fontSize: '16px' }}>Paso 1: Buscar Cliente</h3>
             <form onSubmit={handleSearch} style={{ display: 'flex', gap: '12px', alignItems: 'flex-end' }}>
@@ -715,13 +833,15 @@ const CreditOriginationPage = () => {
           </div>
         )}
 
-        {step === 2 && (
+        {step === 2 && !createdExternalCredito && (!isEditFlow || (!loadingEditInit && cliente)) && (
           <div className="glass-panel fade-in" style={{ padding: '20px', marginBottom: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
                 Paso 2: {isClientNew ? "Alta de Nuevo Cliente" : `Actualización Obligatoria: ${cliente?.nombre} ${cliente?.apellido}`}
               </h3>
-              <button className="btn-secondary" onClick={() => setStep(1)}>Volver a la búsqueda</button>
+              {!isEditFlow && (
+                <button className="btn-secondary" onClick={() => setStep(1)}>Volver a la búsqueda</button>
+              )}
             </div>
             {isClientNew && (
               <div style={{ padding: '12px', background: 'rgba(255,255,255,0.05)', borderLeft: '4px solid var(--accent-secondary)', marginBottom: '20px', fontSize: '14px' }}>
@@ -744,7 +864,7 @@ const CreditOriginationPage = () => {
           </div>
         )}
 
-        {step === 3 && cliente && (
+        {step === 3 && cliente && !createdExternalCredito && (
           <div className="glass-panel fade-in" style={{ padding: '20px', marginBottom: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
@@ -762,7 +882,7 @@ const CreditOriginationPage = () => {
           </div>
         )}
 
-        {step === 4 && cliente && (
+        {step === 4 && cliente && !createdExternalCredito && (
           <div className="form-container glass-panel fade-in">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
@@ -981,7 +1101,7 @@ const CreditOriginationPage = () => {
                 </h4>
                 {loadingEmpresaCredits ? (
                   <div style={{ fontSize: '14px', color: 'var(--text-color)' }}>Consultando situación crediticia interna... ⏳</div>
-                ) : empresaCredits && empresaCredits.length > 0 ? (
+                ) : visibleEmpresaCredits.length > 0 ? (
                   <div className="table-responsive" style={{ maxHeight: '200px', overflowY: 'auto', overflowX: 'hidden' }}>
                     <table className="data-table" style={{ fontSize: '10px', width: '100%', tableLayout: 'fixed' }}>
                       <thead>
@@ -997,7 +1117,7 @@ const CreditOriginationPage = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {empresaCredits.map(cred => (
+                        {visibleEmpresaCredits.map(cred => (
                           <tr key={cred.id}>
                             <td style={{ padding: '4px' }}>#{cred.id}</td>
                             <td style={{ padding: '4px' }}>{cred.tipo_credito}</td>
@@ -1112,7 +1232,7 @@ const CreditOriginationPage = () => {
           </div>
         )}
 
-        {step === 5 && simulation && (
+        {step === 5 && simulation && !createdExternalCredito && (
           <div className="form-container glass-panel fade-in">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
@@ -1202,6 +1322,8 @@ const CreditOriginationPage = () => {
         <LegajoModal
           creditoId={createdExternalCredito.id}
           creditoEstado={createdExternalCredito.estado}
+          readOnly={createdLegajoReadOnly}
+          allowUploadOnly={createdLegajoAllowUploadOnly}
           onDocumentsChanged={() => refreshExternalDocsCount(createdExternalCredito.id)}
           onClose={() => {
             setShowExternalLegajoModal(false);

@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
+import { GripVertical } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useAuthStore } from '../store/useAuthStore';
-import { isExternalUser } from '../utils/roles';
+import { isExternalUser, isInternalApprover } from '../utils/roles';
 
 const formatCurrency = (num) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(num);
@@ -44,10 +45,15 @@ const LegajoModal = ({
   const [transferencias, setTransferencias] = useState([]);
   const [selectedTransferencia, setSelectedTransferencia] = useState('');
   const [isLegajoFirmado, setIsLegajoFirmado] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [draggedDocId, setDraggedDocId] = useState(null);
+  const [dragOverDocId, setDragOverDocId] = useState(null);
 
   const canSelectTransfer = !isExternal && TRANSFER_ENABLED_STATES.includes(creditoEstado);
   const showSignedCheckbox = SIGNED_FLAG_STATES.includes(creditoEstado);
   const showPapeleriaGenerator = PAPELERIA_STATES.includes(creditoEstado);
+  const hasCreditWriteRole = isExternal || !user?.rol || isInternalApprover(user);
+  const canReorder = !readOnly && hasCreditWriteRole && documentos.length > 1;
 
   const fetchDocumentos = async () => {
     setLoading(true);
@@ -137,6 +143,7 @@ const LegajoModal = ({
   };
 
   const handleDownloadMerged = () => {
+    if (savingOrder) return;
     axiosClient
       .get(`/api/v1/creditos/${creditoId}/documentos/merged/download`, { responseType: 'blob' })
       .then((response) => {
@@ -149,6 +156,96 @@ const LegajoModal = ({
         link.remove();
       })
       .catch((error) => alert('Error al generar el PDF combinado: ' + error.message));
+  };
+
+  const persistOrder = async (newDocs, previousDocs) => {
+    setDocumentos(newDocs);
+    setSavingOrder(true);
+    try {
+      const payload = {
+        documentos: newDocs.map((d, index) => ({ id: d.id, orden: index })),
+      };
+      const res = await axiosClient.post(
+        `/api/v1/creditos/${creditoId}/documentos/reorder`,
+        payload
+      );
+      if (Array.isArray(res?.data) && res.data.length > 0) {
+        setDocumentos(res.data);
+      }
+    } catch (error) {
+      setDocumentos(previousDocs);
+      alert('Error al guardar el orden: ' + (error.response?.data?.detail || error.message));
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const moveDocument = (fromIndex, toIndex) => {
+    if (!canReorder || savingOrder) return;
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= documentos.length ||
+      toIndex >= documentos.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    const previousDocs = documentos;
+    const newDocs = [...documentos];
+    const [moved] = newDocs.splice(fromIndex, 1);
+    newDocs.splice(toIndex, 0, moved);
+    persistOrder(newDocs, previousDocs);
+  };
+
+  const handleDragStart = (e, docId) => {
+    if (!canReorder || savingOrder) {
+      e.preventDefault();
+      return;
+    }
+    setDraggedDocId(docId);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(docId));
+    }
+  };
+
+  const handleDragOver = (e, docId) => {
+    if (!canReorder || savingOrder) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'move';
+    }
+    if (dragOverDocId !== docId) {
+      setDragOverDocId(docId);
+    }
+  };
+
+  const handleDragLeave = (docId) => {
+    if (dragOverDocId === docId) {
+      setDragOverDocId(null);
+    }
+  };
+
+  const handleDrop = (e, targetDocId) => {
+    e.preventDefault();
+    const rawId = e.dataTransfer ? e.dataTransfer.getData('text/plain') : '';
+    const parsedId = rawId !== '' ? Number(rawId) : null;
+    const sourceId = draggedDocId ?? (Number.isNaN(parsedId) ? null : parsedId);
+    setDraggedDocId(null);
+    setDragOverDocId(null);
+    if (!canReorder || savingOrder || sourceId == null || sourceId === targetDocId) return;
+
+    const fromIndex = documentos.findIndex((d) => d.id === sourceId);
+    const toIndex = documentos.findIndex((d) => d.id === targetDocId);
+    if (fromIndex !== -1 && toIndex !== -1) {
+      moveDocument(fromIndex, toIndex);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedDocId(null);
+    setDragOverDocId(null);
   };
 
   const handleGeneratePapeleria = async () => {
@@ -204,7 +301,7 @@ const LegajoModal = ({
         className="modal-content glass-panel"
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: '640px',
+          width: '720px',
           maxWidth: '92%',
           maxHeight: '85vh',
           overflowY: 'auto',
@@ -329,8 +426,17 @@ const LegajoModal = ({
 
         {documentos.length > 0 && (
           <div style={{ marginBottom: '16px', textAlign: 'right' }}>
-            <button className="btn-secondary" onClick={handleDownloadMerged} style={{ background: 'var(--primary-color)' }}>
-              📄 Descargar Legajo Completo (PDF)
+            <button
+              className="btn-secondary"
+              onClick={handleDownloadMerged}
+              disabled={savingOrder || loading}
+              style={{
+                background: 'var(--primary-color)',
+                opacity: savingOrder || loading ? 0.65 : 1,
+                cursor: savingOrder || loading ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {savingOrder ? '⏳ Guardando orden...' : '📄 Descargar Legajo Completo (PDF)'}
             </button>
           </div>
         )}
@@ -346,14 +452,76 @@ const LegajoModal = ({
             <table className="data-table">
               <thead>
                 <tr>
+                  {canReorder && (
+                    <th style={{ width: '90px', textAlign: 'center' }}>Orden</th>
+                  )}
                   <th>Archivo</th>
                   <th>Fecha Subida</th>
                   <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {documentos.map((doc) => (
-                  <tr key={doc.id}>
+                {documentos.map((doc, index) => {
+                  const isDragged = draggedDocId === doc.id;
+                  const isDragOver = dragOverDocId === doc.id && draggedDocId !== doc.id;
+                  return (
+                  <tr
+                    key={doc.id}
+                    draggable={canReorder && !savingOrder}
+                    onDragStart={canReorder ? (e) => handleDragStart(e, doc.id) : undefined}
+                    onDragOver={canReorder ? (e) => handleDragOver(e, doc.id) : undefined}
+                    onDragLeave={canReorder ? () => handleDragLeave(doc.id) : undefined}
+                    onDrop={canReorder ? (e) => handleDrop(e, doc.id) : undefined}
+                    onDragEnd={canReorder ? handleDragEnd : undefined}
+                    style={{
+                      opacity: isDragged ? 0.5 : 1,
+                      background: isDragOver ? 'rgba(59, 130, 246, 0.1)' : undefined,
+                      boxShadow: isDragOver ? 'inset 0 2px 0 var(--primary-color)' : undefined,
+                      transition: 'background 0.15s ease, opacity 0.15s ease',
+                    }}
+                  >
+                    {canReorder && (
+                      <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span
+                            title="Arrastrar para reordenar"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              cursor: savingOrder ? 'not-allowed' : 'grab',
+                              opacity: 0.7,
+                            }}
+                          >
+                            <GripVertical size={14} aria-hidden="true" />
+                          </span>
+                          <span style={{ minWidth: '16px', fontWeight: 600 }}>{index + 1}</span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '1px 5px', fontSize: '10px', lineHeight: 1.2 }}
+                              onClick={() => moveDocument(index, index - 1)}
+                              disabled={savingOrder || index === 0}
+                              aria-label={`Subir ${doc.nombre_archivo}`}
+                              title="Subir"
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: '1px 5px', fontSize: '10px', lineHeight: 1.2 }}
+                              onClick={() => moveDocument(index, index + 1)}
+                              disabled={savingOrder || index === documentos.length - 1}
+                              aria-label={`Bajar ${doc.nombre_archivo}`}
+                              title="Bajar"
+                            >
+                              ▼
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                    )}
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         <span>{doc.nombre_archivo}</span>
@@ -393,7 +561,8 @@ const LegajoModal = ({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

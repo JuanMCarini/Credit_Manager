@@ -572,8 +572,11 @@ const CreditListPage = () => {
 
                   const canEditRequest =
                     !isAuditor &&
-                    ((estado === 'CARGANDO' && (isCreator || !isExternal)) ||
-                      (estado === 'OBSERVADO' && (isCreator || isExtSupervisor || !isExternal)));
+                    isPreApprovalNoCuotas &&
+                    (isExtSupervisor ||
+                      isInternalReviewRole ||
+                      (isComercializador &&
+                        (estado === 'OBSERVADO' || (estado === 'CARGANDO' && isCreator))));
 
                   const canSendAnalysis =
                     !isAuditor &&

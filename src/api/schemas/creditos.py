@@ -74,5 +74,15 @@ class DocumentoLegajoOut(BaseModel):
     fecha_subida: datetime
     transferencia_id: Optional[int] = None
     es_legajo_firmado: bool = False
+    orden: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class DocumentoLegajoReorderItem(BaseModel):
+    id: int
+    orden: int
+
+
+class DocumentoLegajoReorderRequest(BaseModel):
+    documentos: List[DocumentoLegajoReorderItem]
