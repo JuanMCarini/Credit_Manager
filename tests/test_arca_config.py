@@ -408,6 +408,22 @@ def test_wsfev1_soap_xsd_order_y_reglas_arca(isolated_arca_dir, monkeypatch):
     assert "<ImpIVA>0.00</ImpIVA>" in fc_xml
     assert "<Iva>" not in fc_xml
 
+    # Caso 2.5: Factura A (1) con tipo_doc_receptor="CUIL" fuerza <DocTipo>80</DocTipo> (CUIT)
+    svc.emitir_factura(
+        cuit_cliente="20123456786",
+        tipo_doc_receptor="CUIL",
+        tipo_comprobante=1,
+        punto_venta=4,
+        concepto=2,
+        importe_total=1210.0,
+        neto_gravado_21=1000.0,
+        iva_21=210.0,
+        condicion_iva_receptor="Monotributista",
+    )
+    _, fa_cuil_xml = captured_xmls[-1]
+    assert "<DocTipo>80</DocTipo>" in fa_cuil_xml
+    assert "<CondicionIVAReceptorId>6</CondicionIVAReceptorId>" in fa_cuil_xml
+
     # Caso 3: Factura E (19) bloqueada en entorno real
     with pytest.raises(ArcaServiceError) as exc_e:
         svc.emitir_factura(
@@ -638,9 +654,18 @@ def test_auditoria_recuperacion_cae_der_mod11_y_rg5616(isolated_arca_dir, monkey
         validar_compatibilidad_iva_receptor_comprobante(1, 6)  # Factura B no admite RI (1)
     assert exc_rg_b.value.code == "RG5616_CLASE_INCOMPATIBLE"
 
-    # Factura A admite Responsable Inscripto (1) y Monotributista (6)
+    # Factura A admite Responsable Inscripto (1), Monotributista (6), Social (13) y Promovido (16)
     validar_compatibilidad_iva_receptor_comprobante(1, 1)
     validar_compatibilidad_iva_receptor_comprobante(6, 1)
+    validar_compatibilidad_iva_receptor_comprobante(13, 1)
+    validar_compatibilidad_iva_receptor_comprobante(16, 1)
+    validar_compatibilidad_iva_receptor_comprobante(5, 6)
+
+    # Factura B (6) NO admite categorías de Monotributo (6, 13, 16) según matriz oficial ARCA
+    for mono_id in (6, 13, 16):
+        with pytest.raises(ArcaServiceError) as exc_mono_b:
+            validar_compatibilidad_iva_receptor_comprobante(mono_id, 6)
+        assert exc_mono_b.value.code == "RG5616_CLASE_INCOMPATIBLE"
 
     # 3. Certificado en formato DER binario (.cer) + límite 64 KB en endpoint
     csr_info = arca_service.generar_key_y_csr("33693450239", "ARCA Test SA", "arca-der")
@@ -873,6 +898,279 @@ def test_reconciliar_cae_contingencia_y_ssl_context(isolated_arca_dir, db_sessio
         .count()
         == 1
     )
+
+
+def test_arca_system_status_check_online_estados_y_cache(isolated_arca_dir, monkeypatch):
+    """
+    Verifica get_arca_system_status(check_online=..., force=...):
+      - Sin check_online: no agrega arca_online ni realiza llamadas SOAP.
+      - En mock con check_online=True: arca_online=True, arca_estado_conexion="MOCK".
+      - En produccion con FEDummy OK/OK/OK: arca_online=True, "ONLINE", usa caché en 2da llamada y bypass con force=True.
+      - En produccion ante falla de DbServer o excepción de red: arca_online=False, "OFFLINE" sin lanzar excepción.
+    """
+    import xml.etree.ElementTree as ET
+
+    soap_calls: list[tuple[str, str]] = []
+    mode_holder = {"state": "ok"}
+
+    def fake_soap(environment: str, action: str, body_xml: str):
+        soap_calls.append((environment, action))
+        if mode_holder["state"] == "exc":
+            raise arca_service.ArcaServiceError("Timeout conectando con ARCA", status_http=502)
+        db_status = "ERROR" if mode_holder["state"] == "db_err" else "OK"
+        xml_resp = f"""<?xml version="1.0" encoding="utf-8"?>
+        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+          <soap:Body>
+            <FEDummyResponse xmlns="http://ar.gov.afip.dif.FEV1/">
+              <FEDummyResult>
+                <AppServer>OK</AppServer>
+                <DbServer>{db_status}</DbServer>
+                <AuthServer>OK</AuthServer>
+              </FEDummyResult>
+            </FEDummyResponse>
+          </soap:Body>
+        </soap:Envelope>"""
+        return ET.fromstring(xml_resp)
+
+    monkeypatch.setattr(arca_service, "_call_wsfev1_soap", fake_soap)
+    arca_service.clear_arca_online_cache()
+
+    # 1. Default check_online=False: no invoca SOAP y no incluye arca_online
+    st_default = get_arca_system_status(current_user=None)
+    assert "arca_online" not in st_default
+    assert len(soap_calls) == 0
+
+    # 2. En modo mock con check_online=True -> MOCK sin llamar SOAP
+    st_mock = get_arca_system_status(check_online=True, current_user=None)
+    assert st_mock["environment"] == "mock"
+    assert st_mock["arca_online"] is True
+    assert st_mock["arca_estado_conexion"] == "MOCK"
+    assert len(soap_calls) == 0
+
+    # 3. En produccion con FEDummy OK/OK/OK -> ONLINE y cacheado
+    arca_service.save_arca_config(
+        {
+            "environment": "produccion",
+            "cuit": "30717558142",
+            "punto_venta_default": 4,
+        }
+    )
+    st_prod_ok = get_arca_system_status(check_online=True, current_user=None)
+    assert st_prod_ok["arca_online"] is True
+    assert st_prod_ok["arca_estado_conexion"] == "ONLINE"
+    assert st_prod_ok["arca_servidores"] == {
+        "AppServer": "OK",
+        "DbServer": "OK",
+        "AuthServer": "OK",
+    }
+    assert len(soap_calls) == 1
+
+    # Segunda llamada sin force usa caché (no suma llamadas SOAP)
+    st_prod_cached = get_arca_system_status(check_online=True, current_user=None)
+    assert st_prod_cached["arca_online"] is True
+    assert len(soap_calls) == 1
+
+    # Con force=True vuelve a consultar y detecta falla parcial DbServer=ERROR
+    mode_holder["state"] = "db_err"
+    st_prod_err = get_arca_system_status(check_online=True, force=True, current_user=None)
+    assert st_prod_err["arca_online"] is False
+    assert st_prod_err["arca_estado_conexion"] == "OFFLINE"
+    assert st_prod_err["arca_servidores"]["DbServer"] == "ERROR"
+    assert len(soap_calls) == 2
+
+    # Con force=True ante excepción SOAP -> devuelve HTTP 200 equivalente (dict válido) con arca_online=False
+    mode_holder["state"] = "exc"
+    st_prod_exc = get_arca_system_status(check_online=True, force=True, current_user=None)
+    assert st_prod_exc["arca_online"] is False
+    assert st_prod_exc["arca_estado_conexion"] == "OFFLINE"
+    assert "Timeout" in st_prod_exc["arca_detalle_conexion"]
+    assert len(soap_calls) == 3
+
+
+def test_contabilium_defaults_persistence_empty_string_and_sanitization(isolated_arca_dir):
+    """
+    Verifica la persistencia simétrica de contabilium_cuenta_contable_default y
+    contabilium_forma_pago_default:
+      - Valores por defecto iniciales
+      - Actualización simétrica
+      - Persistencia explícita de cadena vacía "" (sin revertir al default)
+      - Preservación del valor actual cuando se envía None
+      - Sanitización de ';', '\\r', '\\n' y espacios
+    """
+    cfg_default = arca_service.get_arca_config()
+    assert cfg_default["contabilium_cuenta_contable_default"] == "1.1.1.24"
+    assert cfg_default["contabilium_forma_pago_default"] == "Default: Banco a conciliar"
+
+    st_default = get_arca_system_status(current_user=None)
+    assert st_default["contabilium_cuenta_contable_default"] == "1.1.1.24"
+    assert st_default["contabilium_forma_pago_default"] == "Default: Banco a conciliar"
+    assert st_default["config"]["contabilium_cuenta_contable_default"] == "1.1.1.24"
+    assert st_default["config"]["contabilium_forma_pago_default"] == "Default: Banco a conciliar"
+
+    # Actualización simétrica con sanitización de ';' y saltos de línea
+    updated = update_arca_system_config(
+        ArcaConfigUpdateSchema(
+            contabilium_cuenta_contable_default="  4.1.1.01;\r\nSUB  ",
+            contabilium_forma_pago_default="  Transferencia;\nBancaria\r  ",
+        ),
+        current_user=None,
+    )
+    for key in ("contabilium_cuenta_contable_default", "contabilium_forma_pago_default"):
+        val = updated[key]
+        assert ";" not in val
+        assert "\r" not in val
+        assert "\n" not in val
+        assert val == val.strip()
+        assert len(val) <= 100
+    assert updated["contabilium_cuenta_contable_default"].startswith("4.1.1.01")
+    assert updated["contabilium_forma_pago_default"].startswith("Transferencia")
+
+    # Guardar explícitamente cadena vacía "" debe persistir como ""
+    cleared = update_arca_system_config(
+        ArcaConfigUpdateSchema(
+            contabilium_cuenta_contable_default="",
+            contabilium_forma_pago_default="",
+        ),
+        current_user=None,
+    )
+    assert cleared["contabilium_cuenta_contable_default"] == ""
+    assert cleared["contabilium_forma_pago_default"] == ""
+
+    reloaded_cfg = arca_service.get_arca_config()
+    assert reloaded_cfg["contabilium_cuenta_contable_default"] == ""
+    assert reloaded_cfg["contabilium_forma_pago_default"] == ""
+
+    reloaded_status = get_arca_system_status(current_user=None)
+    assert reloaded_status["contabilium_cuenta_contable_default"] == ""
+    assert reloaded_status["contabilium_forma_pago_default"] == ""
+
+    # Enviar None en un campo no debe sobrescribir el otro ni revertir "" a default
+    partial = update_arca_system_config(
+        ArcaConfigUpdateSchema(contabilium_cuenta_contable_default="1.1.2.00"),
+        current_user=None,
+    )
+    assert partial["contabilium_cuenta_contable_default"] == "1.1.2.00"
+    assert partial["contabilium_forma_pago_default"] == ""
+
+    # Longitud máxima de 100 caracteres
+    long_val = "X" * 150
+    saved_long = arca_service.save_arca_config(
+        {
+            "contabilium_cuenta_contable_default": long_val,
+            "contabilium_forma_pago_default": long_val,
+        }
+    )
+    assert len(saved_long["contabilium_cuenta_contable_default"]) <= 100
+    assert len(saved_long["contabilium_forma_pago_default"]) <= 100
+
+
+def test_contabilium_arca_config_http_rbac(isolated_arca_dir, db_session):
+    """
+    Verifica por HTTP (TestClient) que:
+      - GET /api/v1/system/arca/status requiere autenticación y permite RESPONSABLE_FINANZAS y ADMINISTRADOR.
+      - PUT /api/v1/system/arca/config está restringido a ADMINISTRADOR (403 para RESPONSABLE_FINANZAS).
+      - Ambos endpoints exponen/persisten simétricamente contabilium_cuenta_contable_default y contabilium_forma_pago_default.
+    """
+    from fastapi.testclient import TestClient
+    from src.api.dependencies.auth import create_access_token, get_password_hash
+    from src.api.main import app
+    from src.database.connection import get_db
+    from src.database.models.auth import Rol, TipoRolEnum, Usuario
+
+    def _make_token(email: str, rol_enum: TipoRolEnum) -> str:
+        rol = db_session.query(Rol).filter(Rol.nombre == rol_enum).first()
+        if not rol:
+            rol = Rol(nombre=rol_enum)
+            db_session.add(rol)
+            db_session.flush()
+        user = Usuario(
+            email=email,
+            hashed_password=get_password_hash("TestPass123!"),
+            nombre_completo=f"User {rol_enum.value}",
+            is_active=True,
+            rol_id=rol.id,
+        )
+        db_session.add(user)
+        db_session.commit()
+        return create_access_token({"sub": user.email})
+
+    def override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/v1/system/arca/status").status_code == 401
+
+            finanzas_token = _make_token("finanzas_arca@test.com", TipoRolEnum.RESPONSABLE_FINANZAS)
+            admin_token = _make_token("admin_arca@test.com", TipoRolEnum.ADMINISTRADOR)
+
+            res_status = client.get(
+                "/api/v1/system/arca/status",
+                headers={"Authorization": f"Bearer {finanzas_token}"},
+            )
+            assert res_status.status_code == 200
+            body_status = res_status.json()
+            assert body_status["contabilium_cuenta_contable_default"] == "1.1.1.24"
+            assert body_status["contabilium_forma_pago_default"] == "Default: Banco a conciliar"
+
+            # RESPONSABLE_FINANZAS no puede modificar configuración del sistema ARCA
+            res_forbidden = client.put(
+                "/api/v1/system/arca/config",
+                headers={"Authorization": f"Bearer {finanzas_token}"},
+                json={
+                    "contabilium_cuenta_contable_default": "9.9.9.99",
+                    "contabilium_forma_pago_default": "Efectivo",
+                },
+            )
+            assert res_forbidden.status_code == 403
+
+            # ADMINISTRADOR actualiza ambos campos simétricamente
+            res_put = client.put(
+                "/api/v1/system/arca/config",
+                headers={"Authorization": f"Bearer {admin_token}"},
+                json={
+                    "contabilium_cuenta_contable_default": "1.1.1.99",
+                    "contabilium_forma_pago_default": "Transferencia",
+                },
+            )
+            assert res_put.status_code == 200
+            put_json = res_put.json()
+            assert put_json["contabilium_cuenta_contable_default"] == "1.1.1.99"
+            assert put_json["contabilium_forma_pago_default"] == "Transferencia"
+
+            # Verificar que RESPONSABLE_FINANZAS ve los valores actualizados
+            res_status_after = client.get(
+                "/api/v1/system/arca/status",
+                headers={"Authorization": f"Bearer {finanzas_token}"},
+            )
+            assert res_status_after.status_code == 200
+            assert res_status_after.json()["contabilium_cuenta_contable_default"] == "1.1.1.99"
+            assert res_status_after.json()["contabilium_forma_pago_default"] == "Transferencia"
+
+            # ADMINISTRADOR puede persistir cadena vacía "" en ambos
+            res_put_empty = client.put(
+                "/api/v1/system/arca/config",
+                headers={"Authorization": f"Bearer {admin_token}"},
+                json={
+                    "contabilium_cuenta_contable_default": "",
+                    "contabilium_forma_pago_default": "",
+                },
+            )
+            assert res_put_empty.status_code == 200
+            res_status_empty = client.get(
+                "/api/v1/system/arca/status",
+                headers={"Authorization": f"Bearer {finanzas_token}"},
+            )
+            assert res_status_empty.json()["contabilium_cuenta_contable_default"] == ""
+            assert res_status_empty.json()["contabilium_forma_pago_default"] == ""
+    finally:
+        app.dependency_overrides.clear()
+
+
 
 
 

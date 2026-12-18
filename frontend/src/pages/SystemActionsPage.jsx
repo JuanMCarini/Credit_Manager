@@ -319,7 +319,7 @@ const SystemActionsPage = () => {
         <div className="glass-panel" style={{ padding: '24px', borderRadius: 'var(--radius-lg)', textAlign: 'center' }}>
           <h3 style={{ marginBottom: '12px' }}>Facturación Electrónica ARCA 🏛️</h3>
           <p style={{ fontSize: '14px', color: 'var(--text-muted)', marginBottom: '24px' }}>
-            Gestiona los certificados digitales X.509 (.csr / .crt), el entorno fiscal (Mock, Homologación o Producción) y el Punto de Venta por defecto.
+            Gestiona los certificados digitales X.509 (.csr / .crt), el entorno fiscal (Mock, Homologación o Producción), el Punto de Venta por defecto y los valores por defecto para la exportación CSV a Contabilium.
           </p>
           <button className="btn-primary" onClick={() => navigate('/configuracion/arca')} style={{ width: '100%', maxWidth: '300px', margin: '0 auto', display: 'block' }}>
             Configurar ARCA / Certificados

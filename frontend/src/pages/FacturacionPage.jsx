@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import Swal from 'sweetalert2';
 import { useDebounce } from '../hooks/useDebounce';
@@ -10,6 +10,7 @@ import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelTextFilter from '../components/ExcelTextFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { ArcaOnlineStatusPill, ArcaOfflineWarningBanner } from '../components/ArcaOnlineStatusPill';
 import { Calendar, Users, Layers, Filter } from 'lucide-react';
 import { getLocalDateISO } from '../utils/dates';
 
@@ -42,6 +43,10 @@ const FacturacionPage = () => {
   const [minDateStr, setMinDateStr] = useState('');
   const maxDateStr = getLocalDateISO();
   const [arcaStatus, setArcaStatus] = useState(null);
+  const [checkingArca, setCheckingArca] = useState(false);
+  const [arcaOnline, setArcaOnline] = useState(null);
+  const [arcaFetchFailed, setArcaFetchFailed] = useState(false);
+  const arcaDefaultsInitializedRef = useRef(false);
   const [puntoVenta, setPuntoVenta] = useState(1);
   const [tipoComprobante, setTipoComprobante] = useState(6);
   const [ultimoResultadoLote, setUltimoResultadoLote] = useState(null);
@@ -120,37 +125,71 @@ const FacturacionPage = () => {
     }
   }, []);
 
+  const refreshArcaStatus = useCallback(async (force = false) => {
+    setCheckingArca(true);
+    try {
+      const res = await axiosClient.get('/api/v1/system/arca/status', {
+        params: force ? { check_online: true, force: true } : { check_online: true },
+      });
+      const st = res?.data;
+      if (st) {
+        setArcaStatus(st);
+        setArcaOnline(st.arca_online === false ? false : true);
+        setArcaFetchFailed(false);
+        if (!arcaDefaultsInitializedRef.current) {
+          arcaDefaultsInitializedRef.current = true;
+          if (st.punto_venta_default) {
+            setPuntoVenta(Number(st.punto_venta_default));
+          }
+          if (
+            st.condicion_iva_emisor === 'MONOTRIBUTISTA' ||
+            st.condicion_iva_emisor === 'EXENTO'
+          ) {
+            setTipoComprobante(11);
+          } else {
+            setTipoComprobante(6);
+          }
+        }
+      } else {
+        setArcaOnline(false);
+        setArcaFetchFailed(true);
+      }
+    } catch {
+      setArcaOnline(false);
+      setArcaFetchFailed(true);
+    } finally {
+      setCheckingArca(false);
+    }
+  }, []);
+
+  const envActual = (arcaStatus?.environment || 'mock').toLowerCase();
+  const isRealArcaEnv = envActual === 'produccion' || envActual === 'homologacion';
+  const isArcaOffline = arcaFetchFailed || (isRealArcaEnv && arcaOnline === false);
+
   useEffect(() => {
     fetchUltimaFecha();
-    axiosClient
-      .get('/api/v1/system/arca/status')
-      .then((res) => {
-        const st = res.data || {};
-        setArcaStatus(st);
-        if (st.punto_venta_default) {
-          setPuntoVenta(Number(st.punto_venta_default));
-        }
-        if (
-          st.condicion_iva_emisor === 'MONOTRIBUTISTA' ||
-          st.condicion_iva_emisor === 'EXENTO'
-        ) {
-          setTipoComprobante(11);
-        } else {
-          setTipoComprobante(6);
-        }
-      })
-      .catch(() => {});
-    
+
     // Set default dates to current month
     const now = new Date();
     const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
     const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    
+
     setFechaDesde(getLocalDateISO(firstDay));
     setFechaHasta(getLocalDateISO(lastDay));
   }, [fetchUltimaFecha]);
 
+  useEffect(() => {
+    refreshArcaStatus(false);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        refreshArcaStatus(false);
+      }
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [refreshArcaStatus]);
+
   const handleProcesar = async () => {
+    if (isArcaOffline) return;
     const envActual = (arcaStatus?.environment || 'mock').toLowerCase();
     const esReal = envActual === 'homologacion' || envActual === 'produccion';
     const tipoLabel =
@@ -312,31 +351,24 @@ const FacturacionPage = () => {
           <h2>Gestión de Facturación (ARCA)</h2>
           <p>Visualizá cobranzas pendientes de facturar, procesá emisiones automáticas y descargá reportes.</p>
         </div>
-        <div
-          style={{
-            padding: '8px 14px',
-            borderRadius: '999px',
-            fontSize: '12px',
-            fontWeight: '700',
-            backgroundColor:
-              arcaStatus?.environment === 'produccion'
-                ? 'rgba(239, 68, 68, 0.15)'
-                : arcaStatus?.environment === 'homologacion'
-                ? 'rgba(59, 130, 246, 0.15)'
-                : 'rgba(245, 158, 11, 0.15)',
-            color:
-              arcaStatus?.environment === 'produccion'
-                ? '#f87171'
-                : arcaStatus?.environment === 'homologacion'
-                ? '#60a5fa'
-                : '#fbbf24',
-            border: '1px solid currentColor',
-          }}
-        >
-          Entorno ARCA: {(arcaStatus?.environment || 'mock').toUpperCase()}
-          {arcaStatus?.environment === 'mock' ? ' (Simulación sin validez fiscal)' : ''}
-        </div>
+        <ArcaOnlineStatusPill
+          environment={arcaStatus?.environment || 'mock'}
+          arcaOnline={arcaOnline}
+          checking={checkingArca}
+          detalle={arcaStatus?.arca_detalle_conexion || ''}
+          servidores={arcaStatus?.arca_servidores || null}
+          fetchFailed={arcaFetchFailed}
+          onRefresh={() => refreshArcaStatus(true)}
+        />
       </header>
+
+      <ArcaOfflineWarningBanner
+        visible={isArcaOffline}
+        environment={envActual}
+        detalle={arcaStatus?.arca_detalle_conexion || ''}
+        checking={checkingArca}
+        onRetry={() => refreshArcaStatus(true)}
+      />
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         {ultimoResultadoLote?.errores?.length > 0 && (
@@ -413,7 +445,8 @@ const FacturacionPage = () => {
               <button 
                 className="btn-primary" 
                 onClick={handleProcesar} 
-                disabled={procesando || filteredPendientes.length === 0}
+                disabled={procesando || filteredPendientes.length === 0 || isArcaOffline}
+                title={isArcaOffline ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión' : undefined}
               >
                 {procesando ? 'Procesando...' : 'Procesar Facturación ⚡'}
               </button>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axiosClient, { downloadFile } from '../api/axiosClient';
 import ExportExcelButton from '../components/ExportExcelButton';
 import CurrencyInput from '../components/CurrencyInput';
@@ -9,6 +9,7 @@ import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelTextFilter from '../components/ExcelTextFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { ArcaOnlineStatusPill, ArcaOfflineWarningBanner } from '../components/ArcaOnlineStatusPill';
 import { getLocalDateISO } from '../utils/dates';
 import {
   FileText,
@@ -78,6 +79,118 @@ const CONDICIONES_IVA = [
   'Proveedor del Exterior',
 ];
 
+const CONDICIONES_CLASE_A = [
+  'Responsable Inscripto',
+  'Monotributista',
+  'Monotributista Social',
+  'Monotributo Promovido',
+];
+
+const CONDICIONES_EXTERIOR = ['Cliente del Exterior', 'Proveedor del Exterior'];
+
+const CODIGOS_CLASE_A_SET = new Set([1, 2, 3, 4, 201, 202, 203]);
+const CODIGOS_CLASE_M_SET = new Set([51, 52, 53, 54]);
+const CODIGOS_CLASE_B_SET = new Set([6, 7, 8, 9, 206, 207, 208]);
+const CODIGOS_CLASE_E_SET = new Set([19, 20, 21]);
+
+const COMPROBANTE_FAMILY_BY_CODE = {
+  1: { A: 1, B: 6, C: 11 },
+  6: { A: 1, B: 6, C: 11 },
+  11: { A: 1, B: 6, C: 11 },
+  51: { A: 1, B: 6, C: 11 },
+  19: { A: 1, B: 6, C: 11 },
+  2: { A: 2, B: 7, C: 12 },
+  7: { A: 2, B: 7, C: 12 },
+  12: { A: 2, B: 7, C: 12 },
+  52: { A: 2, B: 7, C: 12 },
+  20: { A: 2, B: 7, C: 12 },
+  3: { A: 3, B: 8, C: 13 },
+  8: { A: 3, B: 8, C: 13 },
+  13: { A: 3, B: 8, C: 13 },
+  53: { A: 3, B: 8, C: 13 },
+  21: { A: 3, B: 8, C: 13 },
+  4: { A: 4, B: 9, C: 15 },
+  9: { A: 4, B: 9, C: 15 },
+  15: { A: 4, B: 9, C: 15 },
+  54: { A: 4, B: 9, C: 15 },
+  201: { A: 201, B: 206, C: 211 },
+  206: { A: 201, B: 206, C: 211 },
+  211: { A: 201, B: 206, C: 211 },
+  202: { A: 202, B: 207, C: 212 },
+  207: { A: 202, B: 207, C: 212 },
+  212: { A: 202, B: 207, C: 212 },
+  203: { A: 203, B: 208, C: 213 },
+  208: { A: 203, B: 208, C: 213 },
+  213: { A: 203, B: 208, C: 213 },
+};
+
+export const validarCuitMod11 = (raw) => {
+  const clean = String(raw || '').replace(/\D/g, '');
+  if (clean.length !== 11) return false;
+  const pesos = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+  const suma = pesos.reduce((acc, p, idx) => acc + Number(clean[idx]) * p, 0);
+  const resto = suma % 11;
+  const verificador = resto === 0 ? 0 : resto === 1 ? 9 : 11 - resto;
+  return Number(clean[10]) === verificador;
+};
+
+export const mapCodigoToLetra = (currentCodigo, targetLetra) => {
+  const code = Number(currentCodigo) || 1;
+  const family = COMPROBANTE_FAMILY_BY_CODE[code] || { A: 1, B: 6, C: 11 };
+  return family[targetLetra] || family.A;
+};
+
+export const resolveAutoComprobanteForCondicion = (
+  condicionIva,
+  currentCodigo,
+  condicionEmisor,
+  environment
+) => {
+  const code = Number(currentCodigo) || 1;
+  if (['MONOTRIBUTISTA', 'EXENTO'].includes(condicionEmisor)) {
+    return mapCodigoToLetra(code, 'C');
+  }
+  if (CONDICIONES_CLASE_A.includes(condicionIva)) {
+    if (CODIGOS_CLASE_A_SET.has(code) || CODIGOS_CLASE_M_SET.has(code)) {
+      return code;
+    }
+    return mapCodigoToLetra(code, 'A');
+  }
+  if (
+    environment === 'mock' &&
+    CONDICIONES_EXTERIOR.includes(condicionIva) &&
+    CODIGOS_CLASE_E_SET.has(code)
+  ) {
+    return code;
+  }
+  if (CODIGOS_CLASE_B_SET.has(code)) {
+    return code;
+  }
+  return mapCodigoToLetra(code, 'B');
+};
+
+export const resolveAutoCondicionForLetra = (letra, currentCondicion) => {
+  if (letra === 'A' || letra === 'M') {
+    if (!CONDICIONES_CLASE_A.includes(currentCondicion)) {
+      return { condicion: 'Responsable Inscripto', adjusted: true };
+    }
+    return { condicion: currentCondicion, adjusted: false };
+  }
+  if (letra === 'B') {
+    if (CONDICIONES_CLASE_A.includes(currentCondicion)) {
+      return { condicion: 'Consumidor Final', adjusted: true };
+    }
+    return { condicion: currentCondicion, adjusted: false };
+  }
+  if (letra === 'E') {
+    if (!CONDICIONES_EXTERIOR.includes(currentCondicion)) {
+      return { condicion: 'Cliente del Exterior', adjusted: true };
+    }
+    return { condicion: currentCondicion, adjusted: false };
+  }
+  return { condicion: currentCondicion, adjusted: false };
+};
+
 const ALICUOTAS_IVA = [
   { value: '21', label: '21%' },
   { value: '10.5', label: '10.5%' },
@@ -138,6 +251,15 @@ const FacturacionArcaFinanzasPage = () => {
   const [modalError, setModalError] = useState('');
   const [emittedSuccess, setEmittedSuccess] = useState(null);
 
+  // Modal de exportación CSV para Contabilium
+  const [isContabiliumModalOpen, setIsContabiliumModalOpen] = useState(false);
+  const [contabiliumCuentaContable, setContabiliumCuentaContable] = useState('1.1.1.24');
+  const [contabiliumFormaPago, setContabiliumFormaPago] = useState('Default: Banco a conciliar');
+  const [contabiliumCuentaDirty, setContabiliumCuentaDirty] = useState(false);
+  const [contabiliumFormaDirty, setContabiliumFormaDirty] = useState(false);
+  const [downloadingContabilium, setDownloadingContabilium] = useState(false);
+  const [contabiliumModalError, setContabiliumModalError] = useState('');
+
   const [receptorSearch, setReceptorSearch] = useState('');
   const [selectedReceptorKey, setSelectedReceptorKey] = useState('');
   const [arcaStatus, setArcaStatus] = useState({
@@ -146,9 +268,19 @@ const FacturacionArcaFinanzasPage = () => {
     cbu_fce_default: '',
     fce_sistema_circulacion: 'ADC',
     condicion_iva_emisor: 'RESPONSABLE_INSCRIPTO',
+    contabilium_cuenta_contable_default: '1.1.1.24',
+    contabilium_forma_pago_default: 'Default: Banco a conciliar',
+    arca_servidores: null,
+    arca_detalle_conexion: '',
   });
+  const [checkingArca, setCheckingArca] = useState(false);
+  const [arcaOnline, setArcaOnline] = useState(null);
+  const [arcaFetchFailed, setArcaFetchFailed] = useState(false);
   const [consultingPadron, setConsultingPadron] = useState(false);
   const [padronMsg, setPadronMsg] = useState('');
+  const [ruleNotice, setRuleNotice] = useState('');
+  const lastAutoLookedUpCuitRef = useRef('');
+  const padronReqIdRef = useRef(0);
 
   const [formData, setFormData] = useState({
     punto_venta: 1,
@@ -182,6 +314,8 @@ const FacturacionArcaFinanzasPage = () => {
   const [items, setItems] = useState([
     { descripcion: '', cantidad: 1, precio_unitario: 0, alicuota_iva: '21' },
   ]);
+  const currentTipoComprobanteRef = useRef(formData.tipo_comprobante);
+  currentTipoComprobanteRef.current = formData.tipo_comprobante;
 
   const formatCurrency = (val) =>
     new Intl.NumberFormat('es-AR', {
@@ -192,28 +326,57 @@ const FacturacionArcaFinanzasPage = () => {
 
   const fetchCatalogos = useCallback(async () => {
     try {
-      const [resTipos, resRec, resStatus] = await Promise.all([
+      const [resTipos, resRec] = await Promise.all([
         axiosClient.get('/api/v1/facturacion/tipos-comprobante'),
         axiosClient.get('/api/v1/facturacion/receptores'),
-        axiosClient.get('/api/v1/system/arca/status').catch(() => ({ data: null })),
       ]);
       setTiposComprobante(resTipos.data || []);
       setReceptores(resRec.data?.receptores || []);
       setProvincias(resRec.data?.provincias || []);
-      if (resStatus?.data) {
-        setArcaStatus({
-          environment: resStatus.data.environment || 'mock',
-          punto_venta_default: resStatus.data.punto_venta_default || 1,
-          cbu_fce_default: resStatus.data.cbu_fce_default || '',
-          fce_sistema_circulacion: resStatus.data.fce_sistema_circulacion || 'ADC',
-          condicion_iva_emisor: resStatus.data.condicion_iva_emisor || 'RESPONSABLE_INSCRIPTO',
-          condicion_iva_emisor_label: resStatus.data.condicion_iva_emisor_label || '',
-        });
-      }
     } catch (err) {
       console.error('Error cargando catálogos ARCA:', err);
     }
   }, []);
+
+  const refreshArcaStatus = useCallback(async (force = false) => {
+    setCheckingArca(true);
+    try {
+      const res = await axiosClient.get('/api/v1/system/arca/status', {
+        params: force ? { check_online: true, force: true } : { check_online: true },
+      });
+      if (res?.data) {
+        setArcaStatus({
+          environment: res.data.environment || 'mock',
+          punto_venta_default: res.data.punto_venta_default || 1,
+          cbu_fce_default: res.data.cbu_fce_default || '',
+          fce_sistema_circulacion: res.data.fce_sistema_circulacion || 'ADC',
+          condicion_iva_emisor: res.data.condicion_iva_emisor || 'RESPONSABLE_INSCRIPTO',
+          condicion_iva_emisor_label: res.data.condicion_iva_emisor_label || '',
+          contabilium_cuenta_contable_default:
+            res.data.contabilium_cuenta_contable_default ?? '1.1.1.24',
+          contabilium_forma_pago_default:
+            res.data.contabilium_forma_pago_default ?? 'Default: Banco a conciliar',
+          arca_servidores: res.data.arca_servidores || null,
+          arca_detalle_conexion: res.data.arca_detalle_conexion || '',
+        });
+        setArcaOnline(res.data.arca_online === false ? false : true);
+        setArcaFetchFailed(false);
+      } else {
+        setArcaOnline(false);
+        setArcaFetchFailed(true);
+      }
+    } catch (err) {
+      console.error('Error verificando estado de ARCA:', err);
+      setArcaOnline(false);
+      setArcaFetchFailed(true);
+    } finally {
+      setCheckingArca(false);
+    }
+  }, []);
+
+  const isRealArcaEnv =
+    arcaStatus.environment === 'produccion' || arcaStatus.environment === 'homologacion';
+  const isArcaOffline = arcaFetchFailed || (isRealArcaEnv && arcaOnline === false);
 
   const fetchEmitidas = useCallback(async () => {
     setLoading(true);
@@ -270,6 +433,16 @@ const FacturacionArcaFinanzasPage = () => {
   }, [fetchCatalogos]);
 
   useEffect(() => {
+    refreshArcaStatus(false);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        refreshArcaStatus(false);
+      }
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [refreshArcaStatus]);
+
+  useEffect(() => {
     fetchEmitidas();
   }, [fetchEmitidas]);
 
@@ -322,15 +495,35 @@ const FacturacionArcaFinanzasPage = () => {
     setSelectedReceptorKey(key);
     const found = receptores.find((r) => r.key === key);
     if (!found) return;
+    lastAutoLookedUpCuitRef.current = '';
+    const nuevaCond = found.condicion_iva || formData.condicion_iva_receptor;
+    const nuevoCodigo = resolveAutoComprobanteForCondicion(
+      nuevaCond,
+      formData.tipo_comprobante,
+      arcaStatus.condicion_iva_emisor,
+      arcaStatus.environment
+    );
+    const nuevoTipoDoc = CONDICIONES_CLASE_A.includes(nuevaCond)
+      ? 'CUIT'
+      : found.tipo_doc || 'CUIT';
     setFormData((prev) => ({
       ...prev,
-      tipo_doc_receptor: found.tipo_doc || 'CUIT',
+      tipo_doc_receptor: nuevoTipoDoc,
       cuit_cliente: found.nro_doc || '',
       razon_social_receptor: found.razon_social || '',
       domicilio_receptor: found.domicilio || '',
-      condicion_iva_receptor: found.condicion_iva || prev.condicion_iva_receptor,
+      condicion_iva_receptor: nuevaCond,
+      tipo_comprobante: nuevoCodigo,
       provincia_id: found.provincia_id || '',
     }));
+    if (nuevoCodigo !== Number(formData.tipo_comprobante)) {
+      const tInfo = tiposComprobante.find((t) => Number(t.codigo) === nuevoCodigo);
+      setRuleNotice(
+        `Sugerencia automática: se seleccionó ${tInfo?.nombre || `Cód. ${nuevoCodigo}`} según la condición "${nuevaCond}" (podés modificarlo manualmente debajo).`
+      );
+    } else {
+      setRuleNotice('');
+    }
   };
 
   // Cálculo en tiempo real de desglose fiscal según ítems y tipo de comprobante
@@ -428,15 +621,18 @@ const FacturacionArcaFinanzasPage = () => {
   const handleOpenNewModal = (presetFactura = null) => {
     setModalError('');
     setPadronMsg('');
+    setRuleNotice('');
     setEmittedSuccess(null);
     setSelectedReceptorKey('');
     setReceptorSearch('');
+    padronReqIdRef.current += 1;
     const ptoVtaDefault = Number(arcaStatus.punto_venta_default) || 1;
     const cbuDefault = arcaStatus.cbu_fce_default || '';
     const fceCircDefault = arcaStatus.fce_sistema_circulacion || 'ADC';
     const soloClaseC = ['MONOTRIBUTISTA', 'EXENTO'].includes(arcaStatus.condicion_iva_emisor);
 
     if (presetFactura) {
+      lastAutoLookedUpCuitRef.current = String(presetFactura.cuit_cliente || '').replace(/\D/g, '');
       const ncCodigo = NC_CODE_BY_FACTURA[presetFactura.tipo_comprobante] || 3;
       setFormData({
         punto_venta: presetFactura.punto_venta || ptoVtaDefault,
@@ -485,6 +681,7 @@ const FacturacionArcaFinanzasPage = () => {
         },
       ]);
     } else {
+      lastAutoLookedUpCuitRef.current = '';
       setFormData({
         punto_venta: ptoVtaDefault,
         tipo_comprobante: soloClaseC ? 11 : 1,
@@ -519,36 +716,188 @@ const FacturacionArcaFinanzasPage = () => {
     setIsModalOpen(true);
   };
 
-  const handleConsultarPadronArca = async () => {
+  const consultarPadronCuit = useCallback(
+    async (rawCuit, { isAuto = false } = {}) => {
+      const cleanCuit = String(rawCuit || '').replace(/\D/g, '');
+      if (cleanCuit.length !== 11) {
+        if (!isAuto) {
+          setPadronMsg('Ingrese un CUIT/CUIL válido de 11 dígitos para consultar en ARCA.');
+        }
+        return;
+      }
+      lastAutoLookedUpCuitRef.current = cleanCuit;
+      const reqId = ++padronReqIdRef.current;
+      setConsultingPadron(true);
+      setPadronMsg('');
+      try {
+        const res = await axiosClient.get(`/api/v1/facturacion/consultar-cuit/${cleanCuit}`);
+        if (reqId !== padronReqIdRef.current) return;
+        const d = res.data;
+        const nuevaCond = d.condicion_iva || 'Consumidor Final';
+        const nuevoCodigo = resolveAutoComprobanteForCondicion(
+          nuevaCond,
+          currentTipoComprobanteRef.current,
+          arcaStatus.condicion_iva_emisor,
+          arcaStatus.environment
+        );
+        const tInfo = tiposComprobante.find((t) => Number(t.codigo) === nuevoCodigo);
+        setFormData((prev) => ({
+          ...prev,
+          cuit_cliente: cleanCuit,
+          tipo_doc_receptor: CONDICIONES_CLASE_A.includes(nuevaCond)
+            ? 'CUIT'
+            : prev.tipo_doc_receptor,
+          razon_social_receptor: d.razon_social || prev.razon_social_receptor,
+          domicilio_receptor:
+            [d.domicilio_fiscal, d.localidad, d.provincia].filter(Boolean).join(', ') ||
+            prev.domicilio_receptor,
+          condicion_iva_receptor: d.condicion_iva || prev.condicion_iva_receptor,
+          tipo_comprobante: nuevoCodigo,
+          provincia_id: d.provincia_id_sugerida || prev.provincia_id,
+        }));
+        setPadronMsg(
+          `✅ Padrón ARCA: ${d.razon_social} — ${d.condicion_iva} (${d.estado_clave || d.estadoClave || 'ACTIVO'})`
+        );
+        setRuleNotice(
+          `Sugerencia automática: se seleccionó ${tInfo?.nombre || `Cód. ${nuevoCodigo}`} para receptor "${nuevaCond}" (podés modificarlo manualmente debajo).`
+        );
+      } catch (err) {
+        if (reqId !== padronReqIdRef.current) return;
+        if (err.response?.status === 404 && /^(20|23|24|27)/.test(cleanCuit)) {
+          const nuevoCodigo = resolveAutoComprobanteForCondicion(
+            'Consumidor Final',
+            currentTipoComprobanteRef.current,
+            arcaStatus.condicion_iva_emisor,
+            arcaStatus.environment
+          );
+          const tInfo = tiposComprobante.find((t) => Number(t.codigo) === nuevoCodigo);
+          setFormData((prev) => ({
+            ...prev,
+            condicion_iva_receptor: 'Consumidor Final',
+            tipo_comprobante: nuevoCodigo,
+          }));
+          setPadronMsg(
+            'ℹ️ El CUIL no registra impuestos activos en Padrón ARCA; se seleccionó Consumidor Final (Clase B).'
+          );
+          setRuleNotice(
+            `Sugerencia automática: se seleccionó ${tInfo?.nombre || `Cód. ${nuevoCodigo}`} para "Consumidor Final" (podés modificarlo manualmente debajo).`
+          );
+        } else {
+          setPadronMsg(
+            `⚠️ ${err.response?.data?.detail || 'No se pudo consultar el CUIT en Padrón ARCA.'}`
+          );
+        }
+      } finally {
+        if (reqId === padronReqIdRef.current) {
+          setConsultingPadron(false);
+        }
+      }
+    },
+    [arcaStatus.condicion_iva_emisor, arcaStatus.environment, tiposComprobante]
+  );
+
+  const handleConsultarPadronArca = () => {
+    consultarPadronCuit(formData.cuit_cliente, { isAuto: false });
+  };
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    if (!['CUIT', 'CUIL'].includes(formData.tipo_doc_receptor)) return;
     const cleanCuit = String(formData.cuit_cliente || '').replace(/\D/g, '');
-    if (cleanCuit.length !== 11) {
-      setPadronMsg('Ingrese un CUIT/CUIL válido de 11 dígitos para consultar en ARCA.');
-      return;
+    if (
+      cleanCuit.length === 11 &&
+      validarCuitMod11(cleanCuit) &&
+      cleanCuit !== lastAutoLookedUpCuitRef.current
+    ) {
+      const timer = setTimeout(() => {
+        consultarPadronCuit(cleanCuit, { isAuto: true });
+      }, 300);
+      return () => clearTimeout(timer);
     }
-    setConsultingPadron(true);
-    setPadronMsg('');
-    try {
-      const res = await axiosClient.get(`/api/v1/facturacion/consultar-cuit/${cleanCuit}`);
-      const d = res.data;
-      setFormData((prev) => ({
-        ...prev,
-        cuit_cliente: cleanCuit,
-        razon_social_receptor: d.razon_social || prev.razon_social_receptor,
-        domicilio_receptor:
-          [d.domicilio_fiscal, d.localidad, d.provincia].filter(Boolean).join(', ') ||
-          prev.domicilio_receptor,
-        condicion_iva_receptor: d.condicion_iva || prev.condicion_iva_receptor,
-        provincia_id: d.provincia_id_sugerida || prev.provincia_id,
-      }));
-      setPadronMsg(
-        `✅ Padrón ARCA: ${d.razon_social} — ${d.condicion_iva} (${d.estado_clave || d.estadoClave || 'ACTIVO'})`
+  }, [isModalOpen, formData.tipo_doc_receptor, formData.cuit_cliente, consultarPadronCuit]);
+
+  const handleTipoDocChange = (nuevoTipoDoc) => {
+    const soloClaseC = ['MONOTRIBUTISTA', 'EXENTO'].includes(arcaStatus.condicion_iva_emisor);
+    if (['DNI', 'CF'].includes(nuevoTipoDoc) && !soloClaseC) {
+      const esCompClaseAM =
+        CODIGOS_CLASE_A_SET.has(Number(formData.tipo_comprobante)) ||
+        CODIGOS_CLASE_M_SET.has(Number(formData.tipo_comprobante));
+      if (CONDICIONES_CLASE_A.includes(formData.condicion_iva_receptor) || esCompClaseAM) {
+        const nuevoCodigo = resolveAutoComprobanteForCondicion(
+          'Consumidor Final',
+          formData.tipo_comprobante,
+          arcaStatus.condicion_iva_emisor,
+          arcaStatus.environment
+        );
+        const tInfo = tiposComprobante.find((t) => Number(t.codigo) === nuevoCodigo);
+        setFormData((prev) => ({
+          ...prev,
+          tipo_doc_receptor: nuevoTipoDoc,
+          condicion_iva_receptor: 'Consumidor Final',
+          tipo_comprobante: nuevoCodigo,
+        }));
+        setRuleNotice(
+          `Regla fiscal aplicada: con documento ${nuevoTipoDoc} se seleccionó ${tInfo?.nombre || `Cód. ${nuevoCodigo}`} y "Consumidor Final".`
+        );
+        return;
+      }
+    }
+    setFormData((prev) => ({ ...prev, tipo_doc_receptor: nuevoTipoDoc }));
+  };
+
+  const handleCondicionIvaChange = (nuevaCond) => {
+    const nuevoCodigo = resolveAutoComprobanteForCondicion(
+      nuevaCond,
+      formData.tipo_comprobante,
+      arcaStatus.condicion_iva_emisor,
+      arcaStatus.environment
+    );
+    const nuevoTipoDoc =
+      CONDICIONES_CLASE_A.includes(nuevaCond) &&
+      ['DNI', 'CF'].includes(formData.tipo_doc_receptor)
+        ? 'CUIT'
+        : formData.tipo_doc_receptor;
+    setFormData((prev) => ({
+      ...prev,
+      condicion_iva_receptor: nuevaCond,
+      tipo_comprobante: nuevoCodigo,
+      tipo_doc_receptor: nuevoTipoDoc,
+    }));
+    if (nuevoCodigo !== Number(formData.tipo_comprobante)) {
+      const tInfo = tiposComprobante.find((t) => Number(t.codigo) === nuevoCodigo);
+      setRuleNotice(
+        `Regla fiscal aplicada: para "${nuevaCond}" se seleccionó ${tInfo?.nombre || `Cód. ${nuevoCodigo}`} (podés modificarlo si necesitás otra variante).`
       );
-    } catch (err) {
-      setPadronMsg(
-        `⚠️ ${err.response?.data?.detail || 'No se pudo consultar el CUIT en Padrón ARCA.'}`
+    } else {
+      setRuleNotice('');
+    }
+  };
+
+  const handleTipoComprobanteChange = (nuevoCodigo) => {
+    const infoNuevo = tiposComprobante.find((t) => Number(t.codigo) === nuevoCodigo);
+    const { condicion: nuevaCondIva, adjusted } = resolveAutoCondicionForLetra(
+      infoNuevo?.letra,
+      formData.condicion_iva_receptor
+    );
+    const nuevoTipoDoc =
+      (infoNuevo?.letra === 'A' || infoNuevo?.letra === 'M') &&
+      ['DNI', 'CF'].includes(formData.tipo_doc_receptor)
+        ? 'CUIT'
+        : formData.tipo_doc_receptor;
+
+    setFormData((prev) => ({
+      ...prev,
+      tipo_comprobante: nuevoCodigo,
+      condicion_iva_receptor: nuevaCondIva,
+      tipo_doc_receptor: nuevoTipoDoc,
+    }));
+
+    if (adjusted) {
+      setRuleNotice(
+        `Ajuste automático: ${infoNuevo?.nombre || `Cód. ${nuevoCodigo}`} (Clase ${infoNuevo?.letra}) no admite "${formData.condicion_iva_receptor}" en ARCA; se actualizó Condición frente al IVA a "${nuevaCondIva}".`
       );
-    } finally {
-      setConsultingPadron(false);
+    } else {
+      setRuleNotice('');
     }
   };
 
@@ -572,6 +921,10 @@ const FacturacionArcaFinanzasPage = () => {
 
   const handleSubmitEmision = async (e) => {
     e.preventDefault();
+    if (isArcaOffline) {
+      setModalError('No se puede emitir el comprobante porque ARCA se encuentra caído o sin conexión.');
+      return;
+    }
     setEmitting(true);
     setModalError('');
 
@@ -663,6 +1016,92 @@ const FacturacionArcaFinanzasPage = () => {
     await downloadFile('/api/v1/facturacion/descargar-masivo', params, 'facturas_arca.zip');
   };
 
+  const handleOpenContabiliumModal = () => {
+    setContabiliumModalError('');
+    setContabiliumCuentaDirty(false);
+    setContabiliumFormaDirty(false);
+    setContabiliumCuentaContable(
+      arcaStatus?.contabilium_cuenta_contable_default ?? '1.1.1.24'
+    );
+    setContabiliumFormaPago(
+      arcaStatus?.contabilium_forma_pago_default ?? 'Default: Banco a conciliar'
+    );
+    setIsContabiliumModalOpen(true);
+    if (!checkingArca) {
+      axiosClient
+        .get('/api/v1/system/arca/status', { params: { check_online: false } })
+        .then((res) => {
+          if (res?.data) {
+            setArcaStatus((prev) => ({
+              ...prev,
+              contabilium_cuenta_contable_default:
+                res.data.contabilium_cuenta_contable_default ?? '1.1.1.24',
+              contabilium_forma_pago_default:
+                res.data.contabilium_forma_pago_default ?? 'Default: Banco a conciliar',
+            }));
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleCloseContabiliumModal = () => {
+    if (downloadingContabilium) return;
+    setIsContabiliumModalOpen(false);
+    setContabiliumCuentaDirty(false);
+    setContabiliumFormaDirty(false);
+  };
+
+  useEffect(() => {
+    if (!isContabiliumModalOpen) return;
+    if (!contabiliumCuentaDirty) {
+      setContabiliumCuentaContable(
+        arcaStatus?.contabilium_cuenta_contable_default ?? '1.1.1.24'
+      );
+    }
+    if (!contabiliumFormaDirty) {
+      setContabiliumFormaPago(
+        arcaStatus?.contabilium_forma_pago_default ?? 'Default: Banco a conciliar'
+      );
+    }
+  }, [
+    isContabiliumModalOpen,
+    arcaStatus?.contabilium_cuenta_contable_default,
+    arcaStatus?.contabilium_forma_pago_default,
+    contabiliumCuentaDirty,
+    contabiliumFormaDirty,
+  ]);
+
+  const handleConfirmDescargarContabiliumCsv = async (e) => {
+    e.preventDefault();
+    setDownloadingContabilium(true);
+    setContabiliumModalError('');
+    try {
+      const params = {
+        codigo_cuenta_contable: contabiliumCuentaContable,
+        forma_pago: contabiliumFormaPago,
+      };
+      if (fechaDesde) params.fecha_desde = fechaDesde;
+      if (fechaHasta) params.fecha_hasta = fechaHasta;
+      await downloadFile(
+        '/api/v1/facturacion/contabilium-csv',
+        params,
+        'facturas_contabilium.csv'
+      );
+      setIsContabiliumModalOpen(false);
+      setContabiliumCuentaDirty(false);
+      setContabiliumFormaDirty(false);
+    } catch (err) {
+      setContabiliumModalError(
+        err?.response?.data?.detail ||
+          err?.message ||
+          'No se pudo generar el archivo CSV para Contabilium.'
+      );
+    } finally {
+      setDownloadingContabilium(false);
+    }
+  };
+
   return (
     <div className="page-container" style={{ padding: '24px', margin: '0 auto' }}>
       <header
@@ -683,33 +1122,15 @@ const FacturacionArcaFinanzasPage = () => {
           >
             <Receipt size={32} color="var(--accent-primary)" />
             Finanzas — Facturación Electrónica ARCA
-            <span
-              style={{
-                padding: '4px 12px',
-                borderRadius: '999px',
-                fontSize: '12px',
-                fontWeight: 700,
-                background:
-                  arcaStatus.environment === 'produccion'
-                    ? 'rgba(239, 68, 68, 0.15)'
-                    : arcaStatus.environment === 'homologacion'
-                    ? 'rgba(245, 158, 11, 0.15)'
-                    : 'rgba(100, 116, 139, 0.15)',
-                color:
-                  arcaStatus.environment === 'produccion'
-                    ? '#ef4444'
-                    : arcaStatus.environment === 'homologacion'
-                    ? '#f59e0b'
-                    : 'var(--text-muted)',
-                border: '1px solid currentColor',
-              }}
-            >
-              {arcaStatus.environment === 'produccion'
-                ? '🔴 PRODUCCIÓN ARCA'
-                : arcaStatus.environment === 'homologacion'
-                ? '🟡 HOMOLOGACIÓN ARCA'
-                : '🧪 MODO MOCK'}
-            </span>
+            <ArcaOnlineStatusPill
+              environment={arcaStatus.environment}
+              arcaOnline={arcaOnline}
+              checking={checkingArca}
+              detalle={arcaStatus.arca_detalle_conexion}
+              servidores={arcaStatus.arca_servidores}
+              fetchFailed={arcaFetchFailed}
+              onRefresh={() => refreshArcaStatus(true)}
+            />
           </h1>
           <p className="page-description" style={{ color: 'var(--text-muted)', fontSize: '15px', marginTop: '6px' }}>
             Emisión individual de comprobantes electrónicos de ARCA (Facturas A, B, C, M, Notas de Crédito/Débito, Recibos y FCE MiPyME) con impacto automático en Libro IVA, Posición IVA e IIBB.
@@ -732,8 +1153,18 @@ const FacturacionArcaFinanzasPage = () => {
             📦 Descargar PDFs (ZIP)
           </button>
           <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleOpenContabiliumModal}
+            style={{ height: '42px', padding: '0 16px' }}
+          >
+            📄 Descargar CSV (Contabilium)
+          </button>
+          <button
             className="btn-primary"
             onClick={() => handleOpenNewModal(null)}
+            disabled={isArcaOffline}
+            title={isArcaOffline ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión' : undefined}
             style={{ width: 'auto', height: '42px', padding: '0 20px' }}
           >
             <Plus size={18} />
@@ -741,6 +1172,14 @@ const FacturacionArcaFinanzasPage = () => {
           </button>
         </div>
       </header>
+
+      <ArcaOfflineWarningBanner
+        visible={isArcaOffline}
+        environment={arcaStatus.environment}
+        detalle={arcaStatus.arca_detalle_conexion}
+        checking={checkingArca}
+        onRetry={() => refreshArcaStatus(true)}
+      />
 
       {/* Tarjetas de KPIs */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '16px', marginBottom: '24px' }}>
@@ -1074,8 +1513,11 @@ const FacturacionArcaFinanzasPage = () => {
                             <button
                               className="btn-secondary"
                               style={{ padding: '4px 8px', fontSize: '14px', color: '#ef4444' }}
+                              disabled={isArcaOffline}
                               title={
-                                f.tiene_nc_parcial
+                                isArcaOffline
+                                  ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión'
+                                  : f.tiene_nc_parcial
                                   ? `Emitir Nota de Crédito por el saldo restante (${formatCurrency(f.saldo_pendiente_nc)})`
                                   : 'Emitir Nota de Crédito asociada a este comprobante'
                               }
@@ -1094,6 +1536,190 @@ const FacturacionArcaFinanzasPage = () => {
           </table>
         </div>
       </div>
+
+      {/* Modal de Exportación CSV para Contabilium */}
+      {isContabiliumModalOpen && (
+        <div
+          className="modal-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0,0,0,0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '16px',
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="contabilium-modal-title"
+            className="modal-content"
+            style={{
+              background: 'var(--surface-color)',
+              padding: '24px',
+              borderRadius: 'var(--radius-lg)',
+              width: '100%',
+              maxWidth: '520px',
+              boxShadow: '0 10px 30px rgba(0, 0, 0, 0.5)',
+              border: '1px solid var(--border-color)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '16px',
+              }}
+            >
+              <h2
+                id="contabilium-modal-title"
+                style={{
+                  fontSize: '18px',
+                  fontWeight: 'bold',
+                  margin: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <FileText size={20} color="var(--accent-primary)" />
+                Exportar CSV para Contabilium
+              </h2>
+              <button
+                type="button"
+                aria-label="Cerrar modal Contabilium"
+                onClick={handleCloseContabiliumModal}
+                disabled={downloadingContabilium}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: downloadingContabilium ? 'not-allowed' : 'pointer',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleConfirmDescargarContabiliumCsv}
+              style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+            >
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'rgba(59, 130, 246, 0.08)',
+                  border: '1px solid rgba(59, 130, 246, 0.25)',
+                  fontSize: '13px',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                Rango de fechas activo:{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {fechaDesde || 'Inicio'}
+                </strong>{' '}
+                a{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {fechaHasta || 'Hoy'}
+                </strong>
+              </div>
+
+              {contabiliumModalError && (
+                <div
+                  role="alert"
+                  className="alert alert-error"
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+                >
+                  <AlertCircle size={18} />
+                  <span>{contabiliumModalError}</span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="contabilium-codigo-cuenta"
+                  className="form-label"
+                >
+                  Código Cuenta Contable (CodigoCuentaContable)
+                </label>
+                <input
+                  id="contabilium-codigo-cuenta"
+                  type="text"
+                  maxLength={100}
+                  className="form-control"
+                  value={contabiliumCuentaContable}
+                  onChange={(e) => {
+                    setContabiliumCuentaDirty(true);
+                    setContabiliumCuentaContable(e.target.value);
+                  }}
+                  placeholder="Ej: 1.1.1.24"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="contabilium-forma-pago"
+                  className="form-label"
+                >
+                  Forma de Pago (Forma de Pago (Transferencia, Efectivo, Deposito))
+                </label>
+                <input
+                  id="contabilium-forma-pago"
+                  type="text"
+                  maxLength={100}
+                  list="contabilium-forma-pago-suggestions"
+                  className="form-control"
+                  value={contabiliumFormaPago}
+                  onChange={(e) => {
+                    setContabiliumFormaDirty(true);
+                    setContabiliumFormaPago(e.target.value);
+                  }}
+                  placeholder="Default: Banco a conciliar"
+                />
+                <datalist id="contabilium-forma-pago-suggestions">
+                  <option value="Default: Banco a conciliar" />
+                  <option value="Transferencia" />
+                  <option value="Efectivo" />
+                  <option value="Deposito" />
+                </datalist>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  gap: '10px',
+                  marginTop: '6px',
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleCloseContabiliumModal}
+                  disabled={downloadingContabilium}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={downloadingContabilium}
+                  style={{ width: 'auto', padding: '0 18px' }}
+                >
+                  {downloadingContabilium
+                    ? 'Generando CSV...'
+                    : 'Confirmar y Descargar CSV'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Emisión Individual ARCA */}
       {isModalOpen && (
@@ -1210,6 +1836,13 @@ const FacturacionArcaFinanzasPage = () => {
               </div>
             ) : (
               <form onSubmit={handleSubmitEmision} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                <ArcaOfflineWarningBanner
+                  visible={isArcaOffline}
+                  environment={arcaStatus.environment}
+                  detalle={arcaStatus.arca_detalle_conexion}
+                  checking={checkingArca}
+                  onRetry={() => refreshArcaStatus(true)}
+                />
                 {modalError && (
                   <div className="alert alert-error" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <AlertCircle size={18} />
@@ -1217,97 +1850,247 @@ const FacturacionArcaFinanzasPage = () => {
                   </div>
                 )}
 
-                {/* 1. Datos del Comprobante */}
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr', gap: '14px' }}>
-                  <div>
-                    <label className="form-label">Tipo de Comprobante ARCA *</label>
-                    <select
-                      required
-                      className="form-control"
-                      value={formData.tipo_comprobante}
-                      onChange={(e) => {
-                        const nuevoCodigo = Number(e.target.value);
-                        const infoNuevo = tiposComprobante.find((t) => Number(t.codigo) === nuevoCodigo);
-                        setFormData((prev) => {
-                          let nuevaCondIva = prev.condicion_iva_receptor;
-                          if (infoNuevo?.letra === 'A' || infoNuevo?.letra === 'M') {
-                            if (
-                              ![
-                                'Responsable Inscripto',
-                                'Monotributista',
-                                'Monotributista Social',
-                                'Monotributo Promovido',
-                              ].includes(nuevaCondIva)
-                            ) {
-                              nuevaCondIva = 'Responsable Inscripto';
-                            }
-                          } else if (infoNuevo?.letra === 'B') {
-                            if (nuevaCondIva === 'Responsable Inscripto') {
-                              nuevaCondIva = 'Consumidor Final';
-                            }
-                          } else if (infoNuevo?.letra === 'E') {
-                            if (!['Cliente del Exterior', 'Proveedor del Exterior'].includes(nuevaCondIva)) {
-                              nuevaCondIva = 'Cliente del Exterior';
-                            }
+                {/* 1. Datos del Receptor (identificación primero para sugerir reglas fiscales) */}
+                <div>
+                  <h4 style={{ margin: '0 0 10px 0', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Building2 size={16} /> Datos del Receptor
+                  </h4>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px', marginBottom: '12px' }}>
+                    <div>
+                      <label className="form-label">Filtrar entidad registrada</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="Buscar Socio, Proveedor, Inversor o Cliente..."
+                        value={receptorSearch}
+                        onChange={(e) => setReceptorSearch(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label">Autocompletar desde entidad del sistema (Opcional)</label>
+                      <select
+                        className="form-control"
+                        value={selectedReceptorKey}
+                        onChange={(e) => handleSelectReceptor(e.target.value)}
+                      >
+                        <option value="">-- Carga manual libre o seleccione una entidad --</option>
+                        {receptoresFiltrados.map((r) => (
+                          <option key={r.key} value={r.key}>
+                            [{r.tipo_entidad}] {r.razon_social} ({r.tipo_doc}: {r.nro_doc})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr 2fr 1.3fr', gap: '12px', marginBottom: '12px' }}>
+                    <div>
+                      <label className="form-label">Tipo Doc.</label>
+                      <select
+                        aria-label="Tipo Doc."
+                        className="form-control"
+                        value={formData.tipo_doc_receptor}
+                        onChange={(e) => handleTipoDocChange(e.target.value)}
+                      >
+                        <option value="CUIT">CUIT</option>
+                        <option value="CUIL">CUIL</option>
+                        <option value="DNI">DNI</option>
+                        <option value="CF">Cons. Final</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="form-label">
+                        Nro. Documento {tipoSeleccionadoInfo.requiere_cuit ? '*' : ''}
+                      </label>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <input
+                          aria-label="Nro. Documento"
+                          required={tipoSeleccionadoInfo.requiere_cuit}
+                          type="text"
+                          className="form-control"
+                          placeholder="11 dígitos sin guiones"
+                          value={formData.cuit_cliente}
+                          onChange={(e) =>
+                            setFormData((prev) => ({ ...prev, cuit_cliente: e.target.value }))
                           }
-                          return {
-                            ...prev,
-                            tipo_comprobante: nuevoCodigo,
-                            condicion_iva_receptor: nuevaCondIva,
-                          };
-                        });
+                        />
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          title="Consultar CUIT en Padrón ARCA (A5)"
+                          disabled={consultingPadron || String(formData.cuit_cliente || '').replace(/\D/g, '').length !== 11}
+                          onClick={handleConsultarPadronArca}
+                          style={{ padding: '0 10px', whiteSpace: 'nowrap', fontSize: '12px' }}
+                        >
+                          {consultingPadron ? '...' : '🔍 ARCA'}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="form-label">Razón Social / Apellido y Nombre *</label>
+                      <input
+                        aria-label="Razón Social / Apellido y Nombre"
+                        required
+                        type="text"
+                        className="form-control"
+                        placeholder="Nombre o Razón Social del receptor"
+                        value={formData.razon_social_receptor}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, razon_social_receptor: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label">Condición frente al IVA *</label>
+                      <select
+                        aria-label="Condición frente al IVA"
+                        className="form-control"
+                        value={formData.condicion_iva_receptor}
+                        onChange={(e) => handleCondicionIvaChange(e.target.value)}
+                      >
+                        {CONDICIONES_IVA.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
+                    <div>
+                      <label className="form-label">Domicilio Comercial</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="Calle, número, localidad..."
+                        value={formData.domicilio_receptor}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, domicilio_receptor: e.target.value }))
+                        }
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label">Jurisdicción / Provincia (IIBB)</label>
+                      <select
+                        className="form-control"
+                        value={formData.provincia_id}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, provincia_id: e.target.value }))
+                        }
+                      >
+                        <option value="">Sin especificar...</option>
+                        {provincias.map((pr) => (
+                          <option key={pr.id} value={pr.id}>
+                            {pr.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  {padronMsg && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        fontSize: '12px',
+                        padding: '6px 10px',
+                        borderRadius: '6px',
+                        background: padronMsg.startsWith('✅')
+                          ? 'rgba(34, 197, 94, 0.12)'
+                          : 'rgba(245, 158, 11, 0.12)',
+                        color: padronMsg.startsWith('✅') ? '#22c55e' : '#f59e0b',
                       }}
                     >
-                      {Object.entries(tiposPorClase).map(([clase, lista]) => (
-                        <optgroup key={clase} label={clase}>
-                          {lista.map((t) => (
-                            <option key={t.codigo} value={t.codigo}>
-                              [{t.letra}] {t.nombre} (Cód. {String(t.codigo).padStart(3, '0')})
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </div>
+                      {padronMsg}
+                    </div>
+                  )}
+                </div>
 
-                  <div>
-                    <label className="form-label">Punto de Venta *</label>
-                    <input
-                      required
-                      type="number"
-                      min="1"
-                      max="99999"
-                      className="form-control"
-                      value={formData.punto_venta}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, punto_venta: e.target.value }))}
-                    />
-                  </div>
+                <hr style={{ margin: '2px 0', borderColor: 'var(--border-color)' }} />
 
-                  <div>
-                    <label className="form-label">Fecha Emisión *</label>
-                    <input
-                      required
-                      type="date"
-                      className="form-control"
-                      value={formData.fecha_emision}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, fecha_emision: e.target.value }))}
-                    />
-                  </div>
+                {/* 2. Datos del Comprobante */}
+                <div>
+                  <h4 style={{ margin: '0 0 10px 0', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <FileText size={16} /> Datos del Comprobante
+                  </h4>
+                  <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr', gap: '14px' }}>
+                    <div>
+                      <label className="form-label">Tipo de Comprobante ARCA *</label>
+                      <select
+                        aria-label="Tipo de Comprobante ARCA"
+                        required
+                        className="form-control"
+                        value={formData.tipo_comprobante}
+                        onChange={(e) => handleTipoComprobanteChange(Number(e.target.value))}
+                      >
+                        {Object.entries(tiposPorClase).map(([clase, lista]) => (
+                          <optgroup key={clase} label={clase}>
+                            {lista.map((t) => (
+                              <option key={t.codigo} value={t.codigo}>
+                                [{t.letra}] {t.nombre} (Cód. {String(t.codigo).padStart(3, '0')})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </div>
 
-                  <div>
-                    <label className="form-label">Concepto ARCA *</label>
-                    <select
-                      className="form-control"
-                      value={formData.concepto_arca}
-                      onChange={(e) =>
-                        setFormData((prev) => ({ ...prev, concepto_arca: Number(e.target.value) }))
-                      }
+                    <div>
+                      <label className="form-label">Punto de Venta *</label>
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        max="99999"
+                        className="form-control"
+                        value={formData.punto_venta}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, punto_venta: e.target.value }))}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="form-label">Fecha Emisión *</label>
+                      <input
+                        required
+                        type="date"
+                        className="form-control"
+                        value={formData.fecha_emision}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, fecha_emision: e.target.value }))}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="form-label">Concepto ARCA *</label>
+                      <select
+                        className="form-control"
+                        value={formData.concepto_arca}
+                        onChange={(e) =>
+                          setFormData((prev) => ({ ...prev, concepto_arca: Number(e.target.value) }))
+                        }
+                      >
+                        <option value={1}>1 - Productos</option>
+                        <option value={2}>2 - Servicios</option>
+                        <option value={3}>3 - Productos y Servicios</option>
+                      </select>
+                    </div>
+                  </div>
+                  {ruleNotice && (
+                    <div
+                      role="status"
+                      style={{
+                        marginTop: '10px',
+                        fontSize: '12px',
+                        padding: '8px 12px',
+                        borderRadius: '6px',
+                        background: 'rgba(59, 130, 246, 0.12)',
+                        border: '1px solid rgba(59, 130, 246, 0.3)',
+                        color: '#93c5fd',
+                      }}
                     >
-                      <option value={1}>1 - Productos</option>
-                      <option value={2}>2 - Servicios</option>
-                      <option value={3}>3 - Productos y Servicios</option>
-                    </select>
-                  </div>
+                      {ruleNotice}
+                    </div>
+                  )}
                 </div>
 
                 {/* Fechas de servicio si Concepto ARCA es 2 o 3 */}
@@ -1565,165 +2348,6 @@ const FacturacionArcaFinanzasPage = () => {
 
                 <hr style={{ margin: '2px 0', borderColor: 'var(--border-color)' }} />
 
-                {/* 2. Selector Rápido de Receptor + Carga Manual */}
-                <div>
-                  <h4 style={{ margin: '0 0 10px 0', color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Building2 size={16} /> Datos del Receptor
-                  </h4>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '12px', marginBottom: '12px' }}>
-                    <div>
-                      <label className="form-label">Filtrar entidad registrada</label>
-                      <input
-                        type="text"
-                        className="form-control"
-                        placeholder="Buscar Socio, Proveedor, Inversor o Cliente..."
-                        value={receptorSearch}
-                        onChange={(e) => setReceptorSearch(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="form-label">Autocompletar desde entidad del sistema (Opcional)</label>
-                      <select
-                        className="form-control"
-                        value={selectedReceptorKey}
-                        onChange={(e) => handleSelectReceptor(e.target.value)}
-                      >
-                        <option value="">-- Carga manual libre o seleccione una entidad --</option>
-                        {receptoresFiltrados.map((r) => (
-                          <option key={r.key} value={r.key}>
-                            [{r.tipo_entidad}] {r.razon_social} ({r.tipo_doc}: {r.nro_doc})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr 2fr 1.3fr', gap: '12px', marginBottom: '12px' }}>
-                    <div>
-                      <label className="form-label">Tipo Doc.</label>
-                      <select
-                        className="form-control"
-                        value={formData.tipo_doc_receptor}
-                        onChange={(e) =>
-                          setFormData((prev) => ({ ...prev, tipo_doc_receptor: e.target.value }))
-                        }
-                      >
-                        <option value="CUIT">CUIT</option>
-                        <option value="CUIL">CUIL</option>
-                        <option value="DNI">DNI</option>
-                        <option value="CF">Cons. Final</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="form-label">
-                        Nro. Documento {tipoSeleccionadoInfo.requiere_cuit ? '*' : ''}
-                      </label>
-                      <div style={{ display: 'flex', gap: '6px' }}>
-                        <input
-                          required={tipoSeleccionadoInfo.requiere_cuit}
-                          type="text"
-                          className="form-control"
-                          placeholder="11 dígitos sin guiones"
-                          value={formData.cuit_cliente}
-                          onChange={(e) =>
-                            setFormData((prev) => ({ ...prev, cuit_cliente: e.target.value }))
-                          }
-                        />
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          title="Consultar CUIT en Padrón ARCA (A5)"
-                          disabled={consultingPadron || String(formData.cuit_cliente || '').replace(/\D/g, '').length !== 11}
-                          onClick={handleConsultarPadronArca}
-                          style={{ padding: '0 10px', whiteSpace: 'nowrap', fontSize: '12px' }}
-                        >
-                          {consultingPadron ? '...' : '🔍 ARCA'}
-                        </button>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="form-label">Razón Social / Apellido y Nombre *</label>
-                      <input
-                        required
-                        type="text"
-                        className="form-control"
-                        placeholder="Nombre o Razón Social del receptor"
-                        value={formData.razon_social_receptor}
-                        onChange={(e) =>
-                          setFormData((prev) => ({ ...prev, razon_social_receptor: e.target.value }))
-                        }
-                      />
-                    </div>
-                    <div>
-                      <label className="form-label">Condición frente al IVA *</label>
-                      <select
-                        className="form-control"
-                        value={formData.condicion_iva_receptor}
-                        onChange={(e) =>
-                          setFormData((prev) => ({ ...prev, condicion_iva_receptor: e.target.value }))
-                        }
-                      >
-                        {CONDICIONES_IVA.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
-                    <div>
-                      <label className="form-label">Domicilio Comercial</label>
-                      <input
-                        type="text"
-                        className="form-control"
-                        placeholder="Calle, número, localidad..."
-                        value={formData.domicilio_receptor}
-                        onChange={(e) =>
-                          setFormData((prev) => ({ ...prev, domicilio_receptor: e.target.value }))
-                        }
-                      />
-                    </div>
-                    <div>
-                      <label className="form-label">Jurisdicción / Provincia (IIBB)</label>
-                      <select
-                        className="form-control"
-                        value={formData.provincia_id}
-                        onChange={(e) =>
-                          setFormData((prev) => ({ ...prev, provincia_id: e.target.value }))
-                        }
-                      >
-                        <option value="">Sin especificar...</option>
-                        {provincias.map((pr) => (
-                          <option key={pr.id} value={pr.id}>
-                            {pr.nombre}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  {padronMsg && (
-                    <div
-                      style={{
-                        marginTop: '8px',
-                        fontSize: '12px',
-                        padding: '6px 10px',
-                        borderRadius: '6px',
-                        background: padronMsg.startsWith('✅')
-                          ? 'rgba(34, 197, 94, 0.12)'
-                          : 'rgba(245, 158, 11, 0.12)',
-                        color: padronMsg.startsWith('✅') ? '#22c55e' : '#f59e0b',
-                      }}
-                    >
-                      {padronMsg}
-                    </div>
-                  )}
-                </div>
-
-                <hr style={{ margin: '2px 0', borderColor: 'var(--border-color)' }} />
-
                 {/* 3. Grilla de Conceptos / Ítems */}
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
@@ -1904,7 +2528,8 @@ const FacturacionArcaFinanzasPage = () => {
                   <button
                     type="submit"
                     className="btn-primary"
-                    disabled={emitting || resumenCalculado.importe_total <= 0}
+                    disabled={emitting || resumenCalculado.importe_total <= 0 || isArcaOffline}
+                    title={isArcaOffline ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión' : undefined}
                     style={{ width: 'auto', padding: '0 24px', height: '42px', fontWeight: 600 }}
                   >
                     {emitting ? 'Autorizando en ARCA...' : `Emitir ${tipoSeleccionadoInfo.nombre} en ARCA ⚡`}

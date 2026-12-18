@@ -35,6 +35,8 @@ ARCA_TA_CACHE_PATH = ARCA_CERTS_DIR / "arca_ta_cache.json"
 
 VALID_ENVIRONMENTS = ("mock", "homologacion", "produccion")
 DEFAULT_DIAS_ALERTA_VENCIMIENTO = 5
+DEFAULT_CONTABILIUM_CUENTA_CONTABLE = "1.1.1.24"
+DEFAULT_CONTABILIUM_FORMA_PAGO = "Default: Banco a conciliar"
 
 CONDICIONES_IVA_EMISOR_VALIDAS = ("RESPONSABLE_INSCRIPTO", "MONOTRIBUTISTA", "EXENTO")
 FCE_SISTEMAS_CIRCULACION = ("ADC", "SCA")
@@ -72,7 +74,7 @@ CONDICIONES_IVA_RECEPTOR_CATALOGO: list[dict[str, Any]] = [
         "id": 6,
         "codigo": "MONOTRIBUTISTA",
         "descripcion": "Responsable Monotributo",
-        "clases_permitidas": ["A", "M", "B", "C"],
+        "clases_permitidas": ["A", "M", "C"],
     },
     {
         "id": 7,
@@ -102,7 +104,7 @@ CONDICIONES_IVA_RECEPTOR_CATALOGO: list[dict[str, Any]] = [
         "id": 13,
         "codigo": "MONOTRIBUTISTA SOCIAL",
         "descripcion": "Monotributista Social",
-        "clases_permitidas": ["A", "M", "B", "C"],
+        "clases_permitidas": ["A", "M", "C"],
     },
     {
         "id": 15,
@@ -114,7 +116,7 @@ CONDICIONES_IVA_RECEPTOR_CATALOGO: list[dict[str, Any]] = [
         "id": 16,
         "codigo": "MONOTRIBUTO PROMOVIDO",
         "descripcion": "Monotributo Trabajador Independiente Promovido",
-        "clases_permitidas": ["A", "M", "B", "C"],
+        "clases_permitidas": ["A", "M", "C"],
     },
 ]
 
@@ -185,6 +187,16 @@ _THREAD_LOCKS: dict[str, threading.RLock] = {}
 _THREAD_LOCAL_HELD = threading.local()
 _WSFE_HTTP_CLIENT_LOCK = threading.Lock()
 _WSFE_HTTP_CLIENT: httpx.Client | None = None
+_ARCA_ONLINE_CACHE_LOCK = threading.Lock()
+_ARCA_ONLINE_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+ARCA_ONLINE_CACHE_TTL_OK = 30.0
+ARCA_ONLINE_CACHE_TTL_ERR = 10.0
+
+
+def clear_arca_online_cache() -> None:
+    """Limpia la caché en memoria del estado de conectividad con ARCA."""
+    with _ARCA_ONLINE_CACHE_LOCK:
+        _ARCA_ONLINE_CACHE.clear()
 
 
 class ArcaServiceError(ValueError):
@@ -650,6 +662,14 @@ def resolve_condicion_iva_receptor_id(
     return 5  # Consumidor Final
 
 
+def _sanitize_contabilium_default(val: Any, default: str) -> str:
+    """Sanitiza un valor configurable para CSV Contabilium (máx 100 chars, sin CR/LF/;)."""
+    if val is None:
+        return default
+    cleaned = str(val).replace("\r", " ").replace("\n", " ").replace(";", ",").strip()
+    return cleaned[:100].strip()
+
+
 def get_arca_config() -> dict[str, Any]:
     """
     Lee la configuración local de ARCA desde data/certs/arca/arca_config.json.
@@ -668,6 +688,8 @@ def get_arca_config() -> dict[str, Any]:
         "inicio_actividades": "01/01/2020",
         "cbu_fce_default": "",
         "fce_sistema_circulacion": "ADC",
+        "contabilium_cuenta_contable_default": DEFAULT_CONTABILIUM_CUENTA_CONTABLE,
+        "contabilium_forma_pago_default": DEFAULT_CONTABILIUM_FORMA_PAGO,
     }
 
     if not ARCA_CONFIG_PATH.exists():
@@ -710,6 +732,15 @@ def get_arca_config() -> dict[str, Any]:
     if fce_sist not in FCE_SISTEMAS_CIRCULACION:
         fce_sist = "ADC"
 
+    cuenta_contable_raw = raw.get("contabilium_cuenta_contable_default")
+    cuenta_contable_val = _sanitize_contabilium_default(
+        cuenta_contable_raw, DEFAULT_CONTABILIUM_CUENTA_CONTABLE
+    )
+    forma_pago_raw = raw.get("contabilium_forma_pago_default")
+    forma_pago_val = _sanitize_contabilium_default(
+        forma_pago_raw, DEFAULT_CONTABILIUM_FORMA_PAGO
+    )
+
     return {
         "environment": env_val,
         "cuit": cuit_val,
@@ -721,6 +752,8 @@ def get_arca_config() -> dict[str, Any]:
         "inicio_actividades": inicio_act,
         "cbu_fce_default": cbu_fce,
         "fce_sistema_circulacion": fce_sist,
+        "contabilium_cuenta_contable_default": cuenta_contable_val,
+        "contabilium_forma_pago_default": forma_pago_val,
     }
 
 
@@ -795,6 +828,26 @@ def save_arca_config(data: dict[str, Any]) -> dict[str, Any]:
     if fce_sist_val not in FCE_SISTEMAS_CIRCULACION:
         raise ValueError("El sistema de circulación FCE debe ser 'ADC' o 'SCA'.")
 
+    cuenta_raw = data.get("contabilium_cuenta_contable_default")
+    cuenta_val = _sanitize_contabilium_default(
+        cuenta_raw
+        if cuenta_raw is not None
+        else current.get(
+            "contabilium_cuenta_contable_default", DEFAULT_CONTABILIUM_CUENTA_CONTABLE
+        ),
+        DEFAULT_CONTABILIUM_CUENTA_CONTABLE,
+    )
+
+    forma_raw = data.get("contabilium_forma_pago_default")
+    forma_val = _sanitize_contabilium_default(
+        forma_raw
+        if forma_raw is not None
+        else current.get(
+            "contabilium_forma_pago_default", DEFAULT_CONTABILIUM_FORMA_PAGO
+        ),
+        DEFAULT_CONTABILIUM_FORMA_PAGO,
+    )
+
     new_config = {
         "environment": env_val,
         "cuit": cuit_val,
@@ -806,6 +859,8 @@ def save_arca_config(data: dict[str, Any]) -> dict[str, Any]:
         "inicio_actividades": inicio_val,
         "cbu_fce_default": cbu_val,
         "fce_sistema_circulacion": fce_sist_val,
+        "contabilium_cuenta_contable_default": cuenta_val,
+        "contabilium_forma_pago_default": forma_val,
     }
 
     ARCA_CONFIG_PATH.write_text(
@@ -814,6 +869,7 @@ def save_arca_config(data: dict[str, Any]) -> dict[str, Any]:
     )
     if env_val != current.get("environment") or cuit_val != current.get("cuit"):
         invalidate_ta_cache()
+    clear_arca_online_cache()
     return new_config
 
 
@@ -1412,6 +1468,7 @@ def _call_wsfev1_soap(environment: str, action: str, body_inner_xml: str) -> ET.
             WSFEV1_URLS[env_clean],
             content=soap_envelope.encode("utf-8"),
             headers=headers,
+            timeout=6.0 if action == "FEDummy" else 30.0,
         )
     except httpx.HTTPError as exc:
         raise ArcaServiceError(
@@ -1518,6 +1575,68 @@ def _parse_comprobante_asociado_str(
     }
 
 
+def check_arca_online_status(force: bool = False) -> dict[str, Any]:
+    """
+    Consulta si los servidores de ARCA (WSFEv1 FEDummy) están en línea con caché corto en memoria.
+    Nunca lanza excepción ante caídas de red para no bloquear la carga del estado local.
+    """
+    cfg = get_arca_config()
+    env_clean = str(cfg.get("environment", "mock")).strip().lower()
+    checked_at = datetime.now(timezone.utc).isoformat()
+
+    if env_clean == "mock":
+        return {
+            "arca_online": True,
+            "arca_estado_conexion": "MOCK",
+            "arca_servidores": {"AppServer": "OK", "DbServer": "OK", "AuthServer": "OK"},
+            "arca_detalle_conexion": "Modo simulación local (Mock)",
+            "arca_checked_at": checked_at,
+        }
+
+    cache_key = (str(ARCA_CERTS_DIR), env_clean)
+    now_mono = time.monotonic()
+    if not force:
+        with _ARCA_ONLINE_CACHE_LOCK:
+            cached = _ARCA_ONLINE_CACHE.get(cache_key)
+            if cached and now_mono < cached[0]:
+                return dict(cached[1])
+
+    servidores = {"AppServer": "ERROR", "DbServer": "ERROR", "AuthServer": "ERROR"}
+    arca_online = False
+    detalle = ""
+
+    try:
+        dummy = ArcaService(use_mock=False).fe_dummy()
+        servidores = {
+            "AppServer": str(dummy.get("AppServer") or "ERROR"),
+            "DbServer": str(dummy.get("DbServer") or "ERROR"),
+            "AuthServer": str(dummy.get("AuthServer") or "ERROR"),
+        }
+        arca_online = bool(dummy.get("ok"))
+        if arca_online:
+            detalle = "Servidores ARCA operativos (AppServer: OK, DbServer: OK, AuthServer: OK)"
+        else:
+            detalle = (
+                "Servidores ARCA con fallas "
+                f"(App: {servidores['AppServer']}, DB: {servidores['DbServer']}, Auth: {servidores['AuthServer']})"
+            )
+    except Exception as exc:
+        arca_online = False
+        detalle = str(exc)
+
+    result = {
+        "arca_online": arca_online,
+        "arca_estado_conexion": "ONLINE" if arca_online else "OFFLINE",
+        "arca_servidores": servidores,
+        "arca_detalle_conexion": detalle,
+        "arca_checked_at": datetime.now(timezone.utc).isoformat(),
+    }
+    ttl = ARCA_ONLINE_CACHE_TTL_OK if arca_online else ARCA_ONLINE_CACHE_TTL_ERR
+    with _ARCA_ONLINE_CACHE_LOCK:
+        _ARCA_ONLINE_CACHE[cache_key] = (time.monotonic() + ttl, dict(result))
+    return dict(result)
+
+
 class ArcaService:
     """
     Servicio de integración con ARCA/AFIP (WSAA y WSFEv1).
@@ -1597,6 +1716,10 @@ class ArcaService:
 
     # Alias con nombre exacto del método SOAP
     FEDummy = fe_dummy
+
+    @staticmethod
+    def check_arca_online_status(force: bool = False) -> dict[str, Any]:
+        return check_arca_online_status(force=force)
 
     def fe_param_get_ptos_venta(self) -> list[dict[str, Any]]:
         """
@@ -1882,7 +2005,10 @@ class ArcaService:
             doc_tipo = 99
             doc_nro = 0
         elif clean_doc and len(clean_doc) == 11 and tipo_doc_str != "DNI":
-            doc_tipo = 86 if tipo_doc_str == "CUIL" else 80
+            if cbte_tipo_int in CODIGOS_CLASE_A or cbte_tipo_int in CODIGOS_CLASE_M:
+                doc_tipo = 80  # ARCA WSFEv1 exige DocTipo=80 (CUIT) en comprobantes Clase A/M
+            else:
+                doc_tipo = 86 if tipo_doc_str == "CUIL" else 80
             doc_nro = int(clean_doc)
         elif clean_doc and len(clean_doc) >= 7 and clean_doc != "0" * len(clean_doc):
             doc_tipo = 96  # DNI

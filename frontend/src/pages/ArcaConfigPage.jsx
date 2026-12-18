@@ -83,6 +83,8 @@ const ArcaConfigPage = () => {
     inicio_actividades: '01/01/2020',
     cbu_fce_default: '',
     fce_sistema_circulacion: 'ADC',
+    contabilium_cuenta_contable_default: '1.1.1.24',
+    contabilium_forma_pago_default: 'Default: Banco a conciliar',
   });
   const [savingConfig, setSavingConfig] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
@@ -110,6 +112,10 @@ const ArcaConfigPage = () => {
         inicio_actividades: data.inicio_actividades || '01/01/2020',
         cbu_fce_default: data.cbu_fce_default || '',
         fce_sistema_circulacion: data.fce_sistema_circulacion || 'ADC',
+        contabilium_cuenta_contable_default:
+          data.contabilium_cuenta_contable_default ?? '1.1.1.24',
+        contabilium_forma_pago_default:
+          data.contabilium_forma_pago_default ?? 'Default: Banco a conciliar',
       });
 
       setCsrForm((prev) => ({
@@ -263,6 +269,10 @@ const ArcaConfigPage = () => {
         inicio_actividades: configForm.inicio_actividades,
         cbu_fce_default: configForm.cbu_fce_default,
         fce_sistema_circulacion: configForm.fce_sistema_circulacion,
+        contabilium_cuenta_contable_default:
+          configForm.contabilium_cuenta_contable_default,
+        contabilium_forma_pago_default:
+          configForm.contabilium_forma_pago_default,
       });
       setFeedback({
         type: 'success',
@@ -1033,6 +1043,86 @@ const ArcaConfigPage = () => {
                   </div>
                 </div>
               </details>
+
+              <div
+                style={{
+                  marginBottom: '16px',
+                  padding: '12px',
+                  borderRadius: '8px',
+                  background: 'rgba(255,255,255,0.02)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: '600',
+                    color: 'var(--text-muted)',
+                    marginBottom: '10px',
+                  }}
+                >
+                  Valores por Defecto — Exportación CSV Contabilium
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '12px',
+                  }}
+                >
+                  <div>
+                    <label
+                      htmlFor="arca-contabilium-cuenta-default"
+                      style={{ display: 'block', fontSize: '12px', marginBottom: '4px' }}
+                    >
+                      CodigoCuentaContable por defecto
+                    </label>
+                    <input
+                      id="arca-contabilium-cuenta-default"
+                      type="text"
+                      maxLength={100}
+                      value={configForm.contabilium_cuenta_contable_default}
+                      onChange={(e) =>
+                        setConfigForm({
+                          ...configForm,
+                          contabilium_cuenta_contable_default: e.target.value,
+                        })
+                      }
+                      placeholder="1.1.1.24"
+                      style={{ width: '100%', fontSize: '13px' }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="arca-contabilium-forma-pago-default"
+                      style={{ display: 'block', fontSize: '12px', marginBottom: '4px' }}
+                    >
+                      Forma de Pago por defecto
+                    </label>
+                    <input
+                      id="arca-contabilium-forma-pago-default"
+                      type="text"
+                      maxLength={100}
+                      list="arca-contabilium-forma-pago-options"
+                      value={configForm.contabilium_forma_pago_default}
+                      onChange={(e) =>
+                        setConfigForm({
+                          ...configForm,
+                          contabilium_forma_pago_default: e.target.value,
+                        })
+                      }
+                      placeholder="Default: Banco a conciliar"
+                      style={{ width: '100%', fontSize: '13px' }}
+                    />
+                    <datalist id="arca-contabilium-forma-pago-options">
+                      <option value="Default: Banco a conciliar" />
+                      <option value="Transferencia" />
+                      <option value="Efectivo" />
+                      <option value="Deposito" />
+                    </datalist>
+                  </div>
+                </div>
+              </div>
 
               <button
                 type="submit"

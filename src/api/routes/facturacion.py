@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session, joinedload
 from datetime import date
 import pandas as pd
 import base64
+import csv
+import html
 import io
 import json
 import os
@@ -15,6 +17,7 @@ import zipfile
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import cm
+from reportlab.lib.utils import simpleSplit
 from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.graphics import renderPDF
@@ -30,7 +33,8 @@ from src.database.models.creditos.facturacion import (
     CODIGOS_FCE_MIPYME,
     get_info_tipo_comprobante,
 )
-from src.database.models.creditos.creditos import Cuota, Credito
+from src.database.models.creditos.creditos import Cuota, Credito, TipoCredito
+from src.database.models.creditos.carteras import Cartera
 from src.database.models.creditos.clientes import Cliente, Provincia
 from src.database.models.socios import SocioComercial
 from src.database.models.finance.comprobantes import Proveedor
@@ -40,6 +44,8 @@ from src.services.arca_service import (
     ArcaService,
     ArcaServiceError,
     CONDICIONES_IVA_RECEPTOR_CATALOGO,
+    DEFAULT_CONTABILIUM_CUENTA_CONTABLE,
+    DEFAULT_CONTABILIUM_FORMA_PAGO,
     TIPOS_TRIBUTO_CATALOGO,
     get_arca_config,
     registrar_cae_contingencia,
@@ -131,7 +137,10 @@ def generar_qr_afip_url(
     doc_rec_digits = re.sub(r"\D", "", str(f.cuit_cliente or ""))
     t_doc_str = str(f.tipo_doc_receptor or "").upper().strip()
     if doc_rec_digits and len(doc_rec_digits) == 11:
-        tipo_doc_rec = 86 if t_doc_str == "CUIL" else 80
+        is_clase_a_or_m = int(f.tipo_comprobante or 1) in {
+            1, 2, 3, 4, 51, 52, 53, 54, 201, 202, 203
+        }
+        tipo_doc_rec = 80 if (is_clase_a_or_m or t_doc_str != "CUIL") else 86
         nro_doc_rec = int(doc_rec_digits)
     elif doc_rec_digits and len(doc_rec_digits) >= 7:
         tipo_doc_rec = 96
@@ -272,17 +281,20 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
     c.setStrokeColorRGB(0.7, 0.7, 0.7)
     c.line(1 * cm, height - 7.0 * cm, width - 1 * cm, height - 7.0 * cm)
 
-    cliente_nombre = f.razon_social_receptor or "Consumidor Final"
-    cliente_domicilio = f.domicilio_receptor or "N/A"
-    condicion_iva = f.condicion_iva_receptor or (
-        "Responsable Inscripto" if info_tipo["letra"] in ("A", "M") else "Consumidor Final"
+    cliente_nombre = html.unescape(f.razon_social_receptor or "Consumidor Final")
+    cliente_domicilio = html.unescape(f.domicilio_receptor or "N/A")
+    condicion_iva = html.unescape(
+        f.condicion_iva_receptor
+        or ("Responsable Inscripto" if info_tipo["letra"] in ("A", "M") else "Consumidor Final")
     )
     if f.cobranza and f.cobranza.cuota and f.cobranza.cuota.credito and f.cobranza.cuota.credito.cliente:
         cli = f.cobranza.cuota.credito.cliente
         if not f.razon_social_receptor:
-            cliente_nombre = f"{cli.apellido}, {cli.nombre}"
+            cliente_nombre = html.unescape(f"{cli.apellido}, {cli.nombre}")
         if not f.domicilio_receptor and cli.calle:
-            cliente_domicilio = f"{cli.calle} {cli.calle_nro or ''}, {cli.localidad or ''}"
+            cliente_domicilio = html.unescape(
+                f"{cli.calle} {cli.calle_nro or ''}, {cli.localidad or ''}"
+            )
 
     c.setFillColorRGB(0, 0, 0)
     c.setFont("Helvetica-Bold", 9)
@@ -324,7 +336,7 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
     items = f.items_detalle if isinstance(f.items_detalle, list) and len(f.items_detalle) > 0 else None
     if items:
         for item in items[:15]:
-            desc = str(item.get("descripcion") or "Concepto facturado")[:65]
+            desc = html.unescape(str(item.get("descripcion") or "Concepto facturado"))[:65]
             cant = float(item.get("cantidad") or 1)
             p_unit = float(item.get("precio_unitario") or 0.0)
             sub = float(item.get("subtotal") or (cant * p_unit))
@@ -361,7 +373,9 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
             c.drawRightString(width - 1.5 * cm, y_pos, _format_currency_ar(monto_mostrar))
             y_pos -= 0.6 * cm
     else:
-        desc_default = f.observaciones or f"{info_tipo['nombre']} - Servicios Financieros"
+        desc_default = html.unescape(
+            str(f.observaciones or f"{info_tipo['nombre']} - Servicios Financieros")
+        )
         sub_base = (
             breakdown["neto_gravado_total"] + breakdown["importe_exento"] + breakdown["importe_no_gravado"]
             if info_tipo["discrimina_iva"]
@@ -373,11 +387,14 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
         c.drawRightString(width - 1.5 * cm, y_pos, _format_currency_ar(sub_base))
         y_pos -= 0.6 * cm
 
-    # Pie de Subtotales e Impuestos Discriminados
-    c.line(1 * cm, 7.2 * cm, width - 1 * cm, 7.2 * cm)
+    # Franja superior del pie (y = 3.8 cm a 7.4 cm): Observaciones (izq.) y Totales (der.)
+    c.setStrokeColorRGB(0.7, 0.7, 0.7)
+    c.line(1 * cm, 7.4 * cm, width - 1 * cm, 7.4 * cm)
+    c.setFillColorRGB(0, 0, 0)
+
     if info_tipo["discrimina_iva"]:
         c.setFont("Helvetica", 9)
-        y_tax = 6.6 * cm
+        y_tax = 6.8 * cm
         if breakdown["neto_gravado_total"] > 0:
             c.drawString(width - 8.5 * cm, y_tax, "Importe Neto Gravado:")
             c.drawRightString(width - 1.5 * cm, y_tax, _format_currency_ar(breakdown["neto_gravado_total"]))
@@ -407,10 +424,10 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
             c.drawRightString(width - 1.5 * cm, y_tax, _format_currency_ar(breakdown["otros_tributos_total"]))
 
     c.setFont("Helvetica-Bold", 13)
-    c.drawString(width - 8.5 * cm, 4.0 * cm, "Importe Total:")
-    c.drawRightString(width - 1.5 * cm, 4.0 * cm, _format_currency_ar(breakdown["importe_total"]))
+    c.drawString(width - 8.5 * cm, 4.15 * cm, "Importe Total:")
+    c.drawRightString(width - 1.5 * cm, 4.15 * cm, _format_currency_ar(breakdown["importe_total"]))
 
-    # Observaciones
+    # Observaciones (columna izquierda, separada por encima de la línea del QR)
     obs_text = f.observaciones
     if not obs_text and f.cobranza and f.cobranza.cuota and f.cobranza.cuota.credito:
         obs_text = (
@@ -418,12 +435,21 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
             f"correspondiente al Crédito Nro. {f.cobranza.cuota.credito.id}"
         )
     if obs_text:
+        obs_clean = html.unescape(str(obs_text)).strip()
         c.setFont("Helvetica-Bold", 9.5)
-        c.drawString(1.5 * cm, 3.2 * cm, "Observaciones:")
-        c.setFont("Helvetica", 9.5)
-        c.drawString(4.3 * cm, 3.2 * cm, str(obs_text)[:85])
+        c.drawString(1.5 * cm, 6.8 * cm, "Observaciones:")
+        c.setFont("Helvetica", 9)
+        obs_lines = simpleSplit(obs_clean, "Helvetica", 9, 10.2 * cm)[:5]
+        y_obs = 6.32 * cm
+        for line in obs_lines:
+            c.drawString(1.5 * cm, y_obs, line)
+            y_obs -= 0.42 * cm
 
-    # Código QR Reglamentario RG 4892/2020 + CAE y Vencimiento CAE
+    # Franja inferior fiscal (y = 1.0 cm a 3.8 cm): Código QR + CAE y Vencimiento CAE
+    c.setStrokeColorRGB(0.82, 0.82, 0.82)
+    c.line(1 * cm, 3.8 * cm, width - 1 * cm, 3.8 * cm)
+    c.setStrokeColorRGB(0, 0, 0)
+
     qr_url = generar_qr_afip_url(f, company_data_db, breakdown=breakdown)
     qr_widget = QrCodeWidget(qr_url)
     bounds = qr_widget.getBounds()
@@ -433,23 +459,30 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
     qr_drawing = Drawing(
         qr_size,
         qr_size,
-        transform=[qr_size / qr_w, 0, 0, qr_size / qr_h, 0, 0],
+        transform=[
+            qr_size / qr_w,
+            0,
+            0,
+            qr_size / qr_h,
+            -bounds[0] * (qr_size / qr_w),
+            -bounds[1] * (qr_size / qr_h),
+        ],
     )
     qr_drawing.add(qr_widget)
-    renderPDF.draw(qr_drawing, c, 1.3 * cm, 1.15 * cm)
+    renderPDF.draw(qr_drawing, c, 1.35 * cm, 1.2 * cm)
 
     c.setFont("Helvetica-Bold", 9.5)
-    c.drawString(4.0 * cm, 2.7 * cm, "Comprobante Autorizado por ARCA")
+    c.drawString(4.1 * cm, 2.85 * cm, "Comprobante Autorizado por ARCA")
     c.setFont("Helvetica-Bold", 10)
-    c.drawString(4.0 * cm, 2.15 * cm, "CAE Nro:")
+    c.drawString(4.1 * cm, 2.25 * cm, "CAE Nro:")
     c.setFont("Helvetica", 10)
-    c.drawString(5.8 * cm, 2.15 * cm, f"{f.cae or '-'}")
+    c.drawString(5.9 * cm, 2.25 * cm, f"{f.cae or '-'}")
 
     if f.vencimiento_cae:
         c.setFont("Helvetica-Bold", 10)
-        c.drawString(4.0 * cm, 1.65 * cm, "Fecha Vto. CAE:")
+        c.drawString(4.1 * cm, 1.65 * cm, "Fecha Vto. CAE:")
         c.setFont("Helvetica", 10)
-        c.drawString(6.9 * cm, 1.65 * cm, f"{f.vencimiento_cae.strftime('%d/%m/%Y')}")
+        c.drawString(7.0 * cm, 1.65 * cm, f"{f.vencimiento_cae.strftime('%d/%m/%Y')}")
 
     c.showPage()
     c.save()
@@ -485,9 +518,24 @@ def get_receptores_facturacion(db: Session = Depends(get_db)):
             "condicion_iva": "Responsable Inscripto",
         })
 
+    cond_iva_proveedor_map = {
+        "RI": "Responsable Inscripto",
+        "RESPONSABLE INSCRIPTO": "Responsable Inscripto",
+        "RESPONSABLE_INSCRIPTO": "Responsable Inscripto",
+        "MONOTRIBUTISTA": "Monotributista",
+        "MONOTRIBUTO": "Monotributista",
+        "EXENTO": "IVA Exento",
+        "IVA EXENTO": "IVA Exento",
+        "IVA NO ALCANZADO": "IVA No Alcanzado",
+        "IVA_NO_ALCANZADO": "IVA No Alcanzado",
+        "ORGANISMO ESTATAL": "IVA No Alcanzado",
+        "CONSUMIDOR FINAL": "Consumidor Final",
+        "CONSUMIDOR_FINAL": "Consumidor Final",
+    }
     proveedores = db.query(Proveedor).order_by(Proveedor.razon_social).all()
     for p in proveedores:
-        cat_iva = p.categoria_impositiva.value if hasattr(p.categoria_impositiva, "value") else str(p.categoria_impositiva)
+        cat_iva_raw = p.categoria_impositiva.value if hasattr(p.categoria_impositiva, "value") else str(p.categoria_impositiva or "")
+        cat_iva_label = cond_iva_proveedor_map.get(cat_iva_raw.strip().upper(), cat_iva_raw.title())
         t_doc = p.tipo_documento.value if hasattr(p.tipo_documento, "value") else "CUIT"
         receptores.append({
             "key": f"PROVEEDOR:{p.id}",
@@ -497,7 +545,7 @@ def get_receptores_facturacion(db: Session = Depends(get_db)):
             "razon_social": p.razon_social,
             "domicilio": f"{p.domicilio or ''} {p.localidad or ''}".strip(),
             "provincia_id": p.provincia_id,
-            "condicion_iva": cat_iva.title(),
+            "condicion_iva": cat_iva_label,
         })
 
     inversores = db.query(Inversor).order_by(Inversor.razon_social).all()
@@ -1497,4 +1545,464 @@ def descargar_pdfs_masivo(
     headers = {"Content-Disposition": 'attachment; filename="facturas.zip"'}
     return StreamingResponse(
         iter([zip_buffer.getvalue()]), media_type="application/zip", headers=headers
+    )
+
+
+CONTABILIUM_CSV_HEADERS: tuple[str, ...] = (
+    "RazonSocial",
+    "Nombre de fantasia",
+    "Email",
+    "Tipo de Documento",
+    "Nro de documento",
+    "Condicion del IVA",
+    "Provincia",
+    "Ciudad",
+    "Domicilio",
+    "Web",
+    "Concepto",
+    "Fecha",
+    "Modo",
+    "Tipo Comprobante",
+    "Punto de venta",
+    "Nro",
+    "CAE",
+    "Importe Neto",
+    "Total No Gravado",
+    "IVA 27%",
+    "IVA 21%",
+    "IVA 10,5%",
+    "IVA 5%",
+    "IVA 2,5%",
+    "IVA 0,0%",
+    "Percepción IVA %",
+    "Percepcion IIBB %",
+    " Total ",
+    "Forma de Pago (Transferencia, Efectivo, Deposito)",
+    "Banco (Nro de Cuenta)",
+    "Caja (Nombre)",
+    "FechaPago",
+    "Monto pagado",
+    "CodigoCuentaContable",
+    "Observaciones",
+    "División de negocio",
+)
+
+CONTABILIUM_PROVINCIAS_MAP: dict[str, str] = {
+    "BUENOS AIRES": "Buenos Aires",
+    "CATAMARCA": "Catamarca",
+    "CORDOBA": "Córdoba",
+    "CÓRDOBA": "Córdoba",
+    "CAPITAL FEDERAL": "Capital Federal",
+    "CABA": "Capital Federal",
+    "CIUDAD AUTONOMA DE BUENOS AIRES": "Capital Federal",
+    "CIUDAD AUTÓNOMA DE BUENOS AIRES": "Capital Federal",
+    "CHACO": "Chaco",
+    "CORRIENTES": "Corrientes",
+    "CHUBUT": "Chubut",
+    "ENTRE RIOS": "Entre Ríos",
+    "ENTRE RÍOS": "Entre Ríos",
+    "FORMOSA": "Formosa",
+    "JUJUY": "Jujuy",
+    "LA PAMPA": "La Pampa",
+    "LA RIOJA": "La Rioja",
+    "MISIONES": "Misiones",
+    "MENDOZA": "Mendoza",
+    "NEUQUEN": "Neuquén",
+    "NEUQUÉN": "Neuquén",
+    "RIO NEGRO": "Río Negro",
+    "RÍO NEGRO": "Río Negro",
+    "SALTA": "Salta",
+    "SANTA CRUZ": "Santa Cruz",
+    "SANTIAGO DEL ESTERO": "Santiago del Estero",
+    "SANTA FE": "Santa Fe",
+    "SAN JUAN": "San Juan",
+    "SAN LUIS": "San Luis",
+    "TIERRA DEL FUEGO": "Tierra del Fuego",
+    "TUCUMAN": "Tucumán",
+    "TUCUMÁN": "Tucumán",
+}
+
+
+def _sanitize_csv_text(val: Any) -> str:
+    if val is None:
+        return ""
+    cleaned = html.unescape(str(val))
+    return cleaned.replace("\r", " ").replace("\n", " ").replace(";", ",").strip()
+
+
+def _format_contabilium_amount(val: float | int | None) -> str:
+    if val is None:
+        return ""
+    num = round(abs(float(val)), 2)
+    if num < 0.005:
+        return ""
+    return f"{num:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def _normalize_contabilium_provincia(nombre: str | None) -> str:
+    raw = _sanitize_csv_text(nombre)
+    if not raw:
+        return ""
+    mapped = CONTABILIUM_PROVINCIAS_MAP.get(raw.upper())
+    if mapped:
+        return mapped
+    return raw.title()
+
+
+def _resolve_contabilium_condicion_iva(f: Factura, info_tipo: dict[str, Any]) -> str:
+    cond_id = getattr(f, "condicion_iva_receptor_id", None)
+    if cond_id is not None:
+        try:
+            cid = int(cond_id)
+            if cid == 1:
+                return "RI"
+            if cid in (6, 13, 16):
+                return "MO"
+            if cid in (4, 8, 9, 10, 15):
+                return "EX"
+            if cid in (5, 7):
+                return "CF"
+        except (TypeError, ValueError):
+            pass
+
+    raw = " ".join(
+        str(getattr(f, "condicion_iva_receptor", "") or "")
+        .upper()
+        .replace("_", " ")
+        .split()
+    )
+    if raw:
+        if raw in (
+            "RI",
+            "1",
+            "RESPONSABLE INSCRIPTO",
+            "RESPONSABLE_INSCRIPTO",
+            "IVA RESPONSABLE INSCRIPTO",
+        ) or "RESPONSABLE INSCRIPTO" in raw:
+            return "RI"
+        if raw in (
+            "MO",
+            "6",
+            "13",
+            "16",
+            "MONOTRIBUTO",
+            "MONOTRIBUTISTA",
+            "RESPONSABLE MONOTRIBUTO",
+            "MONOTRIBUTISTA SOCIAL",
+            "MONOTRIBUTO PROMOVIDO",
+        ) or "MONOTRIBUT" in raw:
+            return "MO"
+        if raw in (
+            "EX",
+            "4",
+            "8",
+            "9",
+            "10",
+            "15",
+            "EXENTO",
+            "IVA EXENTO",
+            "SUJETO EXENTO",
+            "IVA SUJETO EXENTO",
+            "IVA NO ALCANZADO",
+            "IVA_NO_ALCANZADO",
+            "NO ALCANZADO",
+            "ORGANISMO ESTATAL",
+            "ESTATAL",
+            "PROVEEDOR DEL EXTERIOR",
+            "CLIENTE DEL EXTERIOR",
+            "IVA LIBERADO",
+        ) or any(k in raw for k in ("EXENTO", "NO ALCANZADO", "EXTERIOR", "LIBERADO")):
+            return "EX"
+        if raw in (
+            "CF",
+            "5",
+            "7",
+            "CONSUMIDOR FINAL",
+            "CONSUMIDOR_FINAL",
+            "SUJETO NO CATEGORIZADO",
+            "NO CATEGORIZADO",
+        ) or "CONSUMIDOR FINAL" in raw or "NO CATEGORIZADO" in raw:
+            return "CF"
+
+    letra = str(info_tipo.get("letra") or "").upper()
+    if letra in ("A", "M"):
+        return "RI"
+    if letra == "E":
+        return "EX"
+    return "CF"
+
+
+def _resolve_contabilium_tipo_comprobante(f: Factura, info_tipo: dict[str, Any]) -> str:
+    letra = str(info_tipo.get("letra") or "B").upper()
+    if info_tipo.get("es_nota_credito") or f.tipo_comprobante in CODIGOS_NOTA_CREDITO:
+        prefix = "NC"
+    elif info_tipo.get("es_nota_debito") or f.tipo_comprobante in CODIGOS_NOTA_DEBITO:
+        prefix = "ND"
+    else:
+        prefix = "FC"
+    return f"{prefix}{letra}"
+
+
+def generar_contabilium_csv_bytes(
+    facturas: List[Factura],
+    *,
+    codigo_cuenta_contable: Optional[str] = None,
+    forma_pago: Optional[str] = None,
+    arca_config: Optional[dict[str, Any]] = None,
+) -> bytes:
+    """
+    Genera el archivo CSV compatible con Contabilium (36 columnas exactas,
+    delimitador ';', coma decimal, celdas numéricas en 0 vacías, codificación cp1252
+    sin BOM y fin de línea CRLF).
+    """
+    cfg = arca_config if arca_config is not None else get_arca_config()
+    cuenta_contable_val = (
+        _sanitize_csv_text(codigo_cuenta_contable)[:100].strip()
+        if codigo_cuenta_contable is not None
+        else _sanitize_csv_text(
+            cfg.get("contabilium_cuenta_contable_default", DEFAULT_CONTABILIUM_CUENTA_CONTABLE)
+        )[:100].strip()
+    )
+    forma_pago_val = (
+        _sanitize_csv_text(forma_pago)[:100].strip()
+        if forma_pago is not None
+        else _sanitize_csv_text(
+            cfg.get("contabilium_forma_pago_default", DEFAULT_CONTABILIUM_FORMA_PAGO)
+        )[:100].strip()
+    )
+
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(
+        buffer,
+        delimiter=";",
+        lineterminator="\r\n",
+        quoting=csv.QUOTE_MINIMAL,
+    )
+    writer.writerow(CONTABILIUM_CSV_HEADERS)
+
+    for f in facturas:
+        info = get_info_tipo_comprobante(f.tipo_comprobante)
+        bd = _extract_factura_breakdown(f)
+        cob = f.cobranza
+        cuota = cob.cuota if cob else None
+        credito = cuota.credito if cuota else None
+        cli = credito.cliente if credito else None
+
+        # 0. RazonSocial
+        rs_raw = html.unescape(f.razon_social_receptor or "").strip()
+        if cli is not None:
+            comma_fmt = f"{cli.apellido or ''}, {cli.nombre or ''}".strip()
+            if not rs_raw or rs_raw == comma_fmt:
+                razon_social = _sanitize_csv_text(
+                    f"{cli.apellido or ''} {cli.nombre or ''}".strip()
+                ) or "Consumidor Final"
+            else:
+                razon_social = _sanitize_csv_text(rs_raw) or "Consumidor Final"
+        else:
+            razon_social = _sanitize_csv_text(rs_raw) or "Consumidor Final"
+
+        # 2. Email
+        email_val = _sanitize_csv_text(cli.mail) if (cli is not None and cli.mail) else ""
+
+        # 5. Condicion del IVA
+        cond_iva = _resolve_contabilium_condicion_iva(f, info)
+
+        # 3 & 4. Tipo de Documento & Nro de documento
+        cli_doc_digits = re.sub(r"\D", "", str(cli.documento or "")) if cli is not None else ""
+        cli_cuil_digits = re.sub(r"\D", "", str(cli.cuil or "")) if cli is not None else ""
+        f_doc_digits = re.sub(r"\D", "", str(f.cuit_cliente or ""))
+        f_tipo_upper = str(f.tipo_doc_receptor or "").strip().upper()
+        origen_eff = str(f.origen or ("COBRANZA" if f.cobranza_id else "FINANZAS")).strip().upper()
+
+        if (
+            cond_iva == "CF"
+            and cli is not None
+            and cli_doc_digits
+            and set(cli_doc_digits) != {"0"}
+            and (origen_eff == "COBRANZA" or f_tipo_upper == "CF")
+        ):
+            tipo_doc = "DNI"
+            nro_doc = cli_doc_digits
+        else:
+            raw_digits = f_doc_digits or cli_cuil_digits or cli_doc_digits
+            if not raw_digits or set(raw_digits) == {"0"}:
+                tipo_doc = "DNI"
+                nro_doc = ""
+            else:
+                nro_doc = raw_digits
+                if 7 <= len(raw_digits) <= 10:
+                    tipo_doc = "DNI"
+                elif len(raw_digits) == 11:
+                    tipo_doc = f_tipo_upper if f_tipo_upper in ("CUIT", "CUIL") else "CUIL"
+                else:
+                    tipo_doc = "DNI"
+
+        # 6. Provincia
+        prov_nombre = (
+            f.provincia.nombre
+            if f.provincia is not None
+            else (cli.provincia.nombre if (cli is not None and cli.provincia is not None) else None)
+        )
+        provincia_val = _normalize_contabilium_provincia(prov_nombre)
+
+        # 7. Ciudad & 8. Domicilio
+        ciudad_val = _sanitize_csv_text(cli.localidad) if (cli is not None and cli.localidad) else ""
+        domicilio_val = _sanitize_csv_text(f.domicilio_receptor)
+
+        # 10. Concepto
+        concepto_val = ""
+        if isinstance(f.items_detalle, list) and len(f.items_detalle) > 0:
+            descs = [
+                _sanitize_csv_text(it.get("descripcion"))
+                for it in f.items_detalle
+                if isinstance(it, dict) and str(it.get("descripcion") or "").strip()
+            ]
+            if descs:
+                concepto_val = ", ".join(descs)[:250].strip()
+
+        if not concepto_val:
+            if cob is not None:
+                es_penalty = False
+                if credito is not None:
+                    c_tipo = getattr(credito.tipo_credito, "value", str(credito.tipo_credito))
+                    if c_tipo == TipoCredito.PENALTY.value or "PENALTY" in str(c_tipo).upper():
+                        es_penalty = True
+                concepto_val = "Penalty" if es_penalty else "Capital + Intereses"
+            else:
+                concepto_val = (
+                    _sanitize_csv_text(f.observaciones)
+                    or f"{info['nombre']} - Servicios Financieros"
+                )
+
+        # 11 & 31. Fecha y FechaPago
+        fecha_str = f.fecha_emision.strftime("%d/%m/%Y")
+
+        # 13. Tipo Comprobante
+        tipo_cbte_str = _resolve_contabilium_tipo_comprobante(f, info)
+
+        # 14, 15, 16
+        pv_str = str(int(f.punto_venta or 0))
+        nro_str = str(int(f.nro_comprobante or 0))
+        cae_str = _sanitize_csv_text(f.cae)
+
+        # 17..27, 32. Importes
+        total_no_gravado_val = round(
+            bd["importe_no_gravado"] + bd["importe_exento"] + bd["otros_impuestos"],
+            2,
+        )
+
+        # 34. Observaciones
+        obs_val = _sanitize_csv_text(f.observaciones)
+        if not obs_val:
+            if cob is not None and cuota is not None and credito is not None:
+                if credito.socio_originador is not None and credito.socio_originador.razon_social:
+                    socio_nombre = credito.socio_originador.razon_social
+                elif (
+                    credito.cartera is not None
+                    and credito.cartera.socio is not None
+                    and credito.cartera.socio.razon_social
+                ):
+                    socio_nombre = credito.cartera.socio.razon_social
+                else:
+                    socio_nombre = "Propio"
+                fecha_cob = cob.fecha or f.fecha_emision
+                fecha_cob_str = fecha_cob.strftime("%Y-%m-%d")
+                obs_val = _sanitize_csv_text(
+                    f"Cobranza {socio_nombre} - {fecha_cob_str} - Credito: {credito.id} - Cuota: {cuota.nro_cuota}"
+                )
+            else:
+                obs_val = _sanitize_csv_text(f.comprobante_asociado_str)
+
+        writer.writerow([
+            razon_social,                                          # 0: RazonSocial
+            "",                                                    # 1: Nombre de fantasia
+            email_val,                                             # 2: Email
+            tipo_doc,                                              # 3: Tipo de Documento
+            nro_doc,                                               # 4: Nro de documento
+            cond_iva,                                              # 5: Condicion del IVA
+            provincia_val,                                         # 6: Provincia
+            ciudad_val,                                            # 7: Ciudad
+            domicilio_val,                                         # 8: Domicilio
+            "",                                                    # 9: Web
+            concepto_val,                                          # 10: Concepto
+            fecha_str,                                             # 11: Fecha
+            "T",                                                   # 12: Modo
+            tipo_cbte_str,                                         # 13: Tipo Comprobante
+            pv_str,                                                # 14: Punto de venta
+            nro_str,                                               # 15: Nro
+            cae_str,                                               # 16: CAE
+            _format_contabilium_amount(bd["neto_gravado_total"]),  # 17: Importe Neto
+            _format_contabilium_amount(total_no_gravado_val),      # 18: Total No Gravado
+            _format_contabilium_amount(bd["iva_27"]),              # 19: IVA 27%
+            _format_contabilium_amount(bd["iva_21"]),              # 20: IVA 21%
+            _format_contabilium_amount(bd["iva_105"]),             # 21: IVA 10,5%
+            "",                                                    # 22: IVA 5%
+            "",                                                    # 23: IVA 2,5%
+            "",                                                    # 24: IVA 0,0%
+            _format_contabilium_amount(bd["percepcion_iva"]),      # 25: Percepción IVA %
+            _format_contabilium_amount(bd["percepcion_iibb"]),     # 26: Percepcion IIBB %
+            _format_contabilium_amount(bd["importe_total"]),       # 27:  Total 
+            forma_pago_val,                                        # 28: Forma de Pago (Transferencia, Efectivo, Deposito)
+            "",                                                    # 29: Banco (Nro de Cuenta)
+            "",                                                    # 30: Caja (Nombre)
+            fecha_str,                                             # 31: FechaPago
+            _format_contabilium_amount(bd["importe_total"]),       # 32: Monto pagado
+            cuenta_contable_val,                                   # 33: CodigoCuentaContable
+            obs_val,                                               # 34: Observaciones
+            "",                                                    # 35: División de negocio
+        ])
+
+    return buffer.getvalue().encode("cp1252", errors="replace")
+
+
+@router.get("/contabilium-csv")
+def descargar_contabilium_csv(
+    fecha_desde: Optional[date] = Query(None),
+    fecha_hasta: Optional[date] = Query(None),
+    codigo_cuenta_contable: Optional[str] = Query(None),
+    forma_pago: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    """
+    Exporta las facturas emitidas en formato CSV compatible con Contabilium (36 columnas),
+    aplicando exactamente el mismo criterio de selección y filtrado que Libro IVA Ventas
+    y la descarga masiva de PDFs en ZIP.
+    """
+    cfg = get_arca_config()
+    query = db.query(Factura).options(
+        joinedload(Factura.provincia),
+        joinedload(Factura.cobranza)
+        .joinedload(Cobranza.cuota)
+        .joinedload(Cuota.credito)
+        .joinedload(Credito.cliente)
+        .joinedload(Cliente.provincia),
+        joinedload(Factura.cobranza)
+        .joinedload(Cobranza.cuota)
+        .joinedload(Cuota.credito)
+        .joinedload(Credito.socio_originador),
+        joinedload(Factura.cobranza)
+        .joinedload(Cobranza.cuota)
+        .joinedload(Cuota.credito)
+        .joinedload(Credito.cartera)
+        .joinedload(Cartera.socio),
+    )
+    if cfg.get("environment") in ("homologacion", "produccion"):
+        query = query.filter(or_(Factura.estado_arca.is_(None), Factura.estado_arca != "MOCK"))
+    if fecha_desde:
+        query = query.filter(Factura.fecha_emision >= fecha_desde)
+    if fecha_hasta:
+        query = query.filter(Factura.fecha_emision <= fecha_hasta)
+
+    facturas = query.order_by(Factura.fecha_emision.asc(), Factura.id.asc()).all()
+
+    csv_bytes = generar_contabilium_csv_bytes(
+        facturas,
+        codigo_cuenta_contable=codigo_cuenta_contable,
+        forma_pago=forma_pago,
+        arca_config=cfg,
+    )
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=windows-1252",
+        headers={"Content-Disposition": 'attachment; filename="facturas_contabilium.csv"'},
     )

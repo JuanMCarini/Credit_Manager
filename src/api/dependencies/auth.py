@@ -381,6 +381,7 @@ def _is_shared_facturacion_path(path: str) -> bool:
     if path.startswith((
         "/api/v1/facturacion/libro-iva",
         "/api/v1/facturacion/descargar-masivo",
+        "/api/v1/facturacion/contabilium-csv",
         "/api/v1/facturacion/ultima-fecha",
     )):
         return True

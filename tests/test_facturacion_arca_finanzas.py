@@ -17,6 +17,20 @@ from src.api.routes.facturacion import (
 )
 from src.api.routes.posicion_iva import calcular_posicion as calcular_posicion_iva
 from src.api.routes.posicion_iibb import calcular_posicion as calcular_posicion_iibb
+import src.services.arca_service as arca_service
+
+
+@pytest.fixture(autouse=True)
+def isolated_arca_dir(tmp_path, monkeypatch):
+    """Redirige los archivos de ARCA a un directorio temporal aislado (modo mock por defecto) para no tocar data/certs/arca real."""
+    certs_dir = tmp_path / "certs" / "arca"
+    monkeypatch.setattr(arca_service, "ARCA_CERTS_DIR", certs_dir)
+    monkeypatch.setattr(arca_service, "ARCA_CONFIG_PATH", certs_dir / "arca_config.json")
+    monkeypatch.setattr(arca_service, "ARCA_KEY_PATH", certs_dir / "arca.key")
+    monkeypatch.setattr(arca_service, "ARCA_CSR_PATH", certs_dir / "arca.csr")
+    monkeypatch.setattr(arca_service, "ARCA_CRT_PATH", certs_dir / "arca.crt")
+    monkeypatch.setattr(arca_service, "ARCA_TA_CACHE_PATH", certs_dir / "arca_ta_cache.json")
+    return certs_dir
 
 
 def test_catalogo_tipos_y_receptores(db_session):
@@ -645,6 +659,687 @@ def test_circuit_breaker_lote_cobranzas_ante_error_estructural_vs_puntual(
     assert res_cont["lote_abortado"] is False
     assert res_cont["motivo_aborto"] is None
     assert db_session.query(Cobranza).filter(Cobranza.id.in_(cob_ids), Cobranza.facturada == False).count() == 1
+
+
+def test_pdf_footer_no_overlap_observaciones_qr_and_unescapes_html():
+    from types import SimpleNamespace
+    from pypdf import PdfReader
+    from reportlab.lib.units import cm
+    from src.api.routes.facturacion import generar_factura_pdf_bytes
+    from src.database.models.creditos.facturacion import Factura
+
+    factura = Factura(
+        id=999,
+        origen="FINANZAS",
+        punto_venta=4,
+        tipo_comprobante=1,
+        nro_comprobante=1,
+        fecha_emision=date(2026, 12, 18),
+        concepto_arca=2,
+        tipo_doc_receptor="CUIT",
+        cuit_cliente="20363297588",
+        razon_social_receptor="CARINI JUAN MARTIN",
+        domicilio_receptor="D&apos;ORBIGNY 312, BAHIA BLANCA, BUENOS AIRES",
+        condicion_iva_receptor="Monotributista",
+        neto_gravado_21=1000.0,
+        iva_21=210.0,
+        importe_total=1210.0,
+        cae="86518567356400",
+        vencimiento_cae=date(2026, 12, 28),
+        observaciones="Test",
+        items_detalle=[
+            {
+                "descripcion": "Servicios Informaticos",
+                "cantidad": 1,
+                "precio_unitario": 1000.0,
+                "subtotal": 1000.0,
+            }
+        ],
+    )
+    company = SimpleNamespace(
+        razon_social="Neocredit S.A.",
+        cuit="30717558142",
+        domicilio="19 de Mayo 486, Bahía Blanca, Bs. As.",
+    )
+
+    pdf_bytes = generar_factura_pdf_bytes(factura, company)
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    assert len(reader.pages) == 1
+
+    extracted = reader.pages[0].extract_text()
+    assert "D'ORBIGNY 312" in extracted
+    assert "&apos;" not in extracted
+
+    import re
+    stream_text = reader.pages[0].get_contents().get_data().decode("latin1")
+    y_by_label = {}
+    for label in ("Observaciones:", "Comprobante Autorizado por ARCA", "CAE Nro:"):
+        m = re.search(rf"1 0 0 1 [\d.]+ ([\d.]+) Tm \({re.escape(label)}\) Tj", stream_text)
+        assert m is not None, f"No se encontró coordenada Tm para '{label}'"
+        y_by_label[label] = float(m.group(1))
+
+    # Observaciones debe quedar en la franja superior por encima de la línea del QR (3.8 cm)
+    assert y_by_label["Observaciones:"] > 3.8 * cm
+    assert y_by_label["Comprobante Autorizado por ARCA"] < 3.8 * cm
+    assert y_by_label["Observaciones:"] > y_by_label["Comprobante Autorizado por ARCA"]
+    assert y_by_label["Comprobante Autorizado por ARCA"] > y_by_label["CAE Nro:"]
+
+
+EXPECTED_CONTABILIUM_HEADERS = [
+    "RazonSocial",
+    "Nombre de fantasia",
+    "Email",
+    "Tipo de Documento",
+    "Nro de documento",
+    "Condicion del IVA",
+    "Provincia",
+    "Ciudad",
+    "Domicilio",
+    "Web",
+    "Concepto",
+    "Fecha",
+    "Modo",
+    "Tipo Comprobante",
+    "Punto de venta",
+    "Nro",
+    "CAE",
+    "Importe Neto",
+    "Total No Gravado",
+    "IVA 27%",
+    "IVA 21%",
+    "IVA 10,5%",
+    "IVA 5%",
+    "IVA 2,5%",
+    "IVA 0,0%",
+    "Percepción IVA %",
+    "Percepcion IIBB %",
+    " Total ",
+    "Forma de Pago (Transferencia, Efectivo, Deposito)",
+    "Banco (Nro de Cuenta)",
+    "Caja (Nombre)",
+    "FechaPago",
+    "Monto pagado",
+    "CodigoCuentaContable",
+    "Observaciones",
+    "División de negocio",
+]
+
+
+def _make_facturacion_test_client_and_tokens(db_session):
+    from fastapi.testclient import TestClient
+    from src.api.dependencies.auth import create_access_token, get_password_hash
+    from src.api.main import app
+    from src.database.connection import get_db
+    from src.database.models.auth import ModoAlcanceExternoEnum, Rol, TipoRolEnum, Usuario
+
+    def create_token(email: str, rol_enum: TipoRolEnum) -> str:
+        rol = db_session.query(Rol).filter(Rol.nombre == rol_enum).first()
+        if not rol:
+            rol = Rol(nombre=rol_enum)
+            db_session.add(rol)
+            db_session.flush()
+        modo = (
+            ModoAlcanceExternoEnum.PROPIO
+            if rol_enum == TipoRolEnum.COMERCIALIZADOR
+            else None
+        )
+        user = Usuario(
+            email=email,
+            hashed_password=get_password_hash("TestPass123!"),
+            nombre_completo=f"User {rol_enum.value}",
+            is_active=True,
+            rol_id=rol.id,
+            modo_alcance=modo,
+        )
+        db_session.add(user)
+        db_session.commit()
+        return create_access_token({"sub": user.email})
+
+    def override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = override_get_db
+    return app, TestClient(app), create_token
+
+
+def test_contabilium_csv_format_encoding_cobranza_finanzas_nc_and_defaults(db_session):
+    """
+    Valida el contrato completo del CSV Contabilium en GET /api/v1/facturacion/contabilium-csv:
+      - Exactamente 36 encabezados en orden y ortografía exacta (' Total ', Percepción IVA %, etc.)
+      - Codificación cp1252 sin BOM y fin de línea CRLF (\\r\\n) con delimitador ';'
+      - Decimales con coma sin '$' ni separador de miles, y celdas numéricas sin importe vacías (sin '0')
+      - Condicion del IVA: CF, RI, MO, EX
+      - Facturas reales de COBRANZA (DNI, provincia Title Case con tildes, Capital + Intereses / Penalty,
+        Modo=T, FCB, Punto de venta y Nro sin ceros a la izquierda, FechaPago, Observaciones real y fallback Propio)
+      - Facturas de FINANZAS (items, percepciones ARS, otros_impuestos en Total No Gravado, NC en positivo)
+    """
+    import csv
+    from src.database.models import (
+        Cartera,
+        Cliente,
+        Cobranza,
+        Credito,
+        Cuota,
+        EstadoCuota,
+        TipoCobranzaEnum,
+        TipoCredito,
+        TipoOperacionCartera,
+    )
+    from src.database.models.auth import TipoRolEnum
+    from src.database.models.creditos.facturacion import Factura
+
+    prov_chubut = Provincia(nombre="CHUBUT")
+    prov_cordoba = Provincia(nombre="CORDOBA")
+    prov_entre_rios = Provincia(nombre="ENTRE RIOS")
+    prov_caba = Provincia(nombre="CAPITAL FEDERAL")
+    db_session.add_all([prov_chubut, prov_cordoba, prov_entre_rios, prov_caba])
+    db_session.flush()
+
+    socio_amuf = SocioComercial(
+        razon_social="AMUF",
+        cuit="30700000001",
+        domicilio_legal="Av. Roca 100",
+    )
+    db_session.add(socio_amuf)
+    db_session.flush()
+
+    cli_cf = Cliente(
+        cuil="27171294771",
+        documento="17129477",
+        apellido="LATORRE",
+        nombre="VIVIANA ANGELICA",
+        fecha_nacimiento=date(1970, 5, 1),
+        id_provincia=prov_chubut.id,
+        localidad="Rawson",
+        mail="viviana@test.com",
+    )
+    cli_propio = Cliente(
+        cuil="20101469062",
+        documento="10146906",
+        apellido="QUINTEROS",
+        nombre="MARIA TERESA",
+        fecha_nacimiento=date(1965, 3, 10),
+        id_provincia=prov_cordoba.id,
+        localidad="Córdoba",
+    )
+    db_session.add_all([cli_cf, cli_propio])
+    db_session.flush()
+
+    cred_amuf = Credito(
+        cliente_cuil=cli_cf.cuil,
+        socio_originador_id=socio_amuf.id,
+        capital=100000.0,
+        tna_c_iva=0.5,
+        plazo=12,
+        fecha_emision=date(2026, 5, 1),
+        tipo_credito=TipoCredito.FRANCES,
+        dia_vencimiento=10,
+    )
+    cred_propio = Credito(
+        cliente_cuil=cli_propio.cuil,
+        socio_originador_id=None,
+        cartera_id=None,
+        capital=50000.0,
+        tna_c_iva=0.5,
+        plazo=12,
+        fecha_emision=date(2026, 5, 1),
+        tipo_credito=TipoCredito.PENALTY,
+        dia_vencimiento=10,
+    )
+    db_session.add_all([cred_amuf, cred_propio])
+    db_session.flush()
+
+    cuota_amuf = Cuota(
+        credito_id=cred_amuf.id,
+        nro_cuota=7,
+        fecha_vencimiento=date(2026, 12, 10),
+        capital=35755.73,
+        interes=84568.11,
+        iva=17759.30,
+        estado=EstadoCuota.CANCELADA,
+    )
+    cuota_propio = Cuota(
+        credito_id=cred_propio.id,
+        nro_cuota=16,
+        fecha_vencimiento=date(2026, 12, 10),
+        capital=13964.87,
+        interes=0.0,
+        iva=0.0,
+        estado=EstadoCuota.CANCELADA,
+    )
+    db_session.add_all([cuota_amuf, cuota_propio])
+    db_session.flush()
+
+    cob_amuf = Cobranza(
+        cuota_id=cuota_amuf.id,
+        tipo_cobranza=TipoCobranzaEnum.COMUN,
+        capital=35755.73,
+        interes=84568.11,
+        iva=17759.30,
+        fecha=date(2026, 12, 11),
+        facturada=True,
+    )
+    cob_propio = Cobranza(
+        cuota_id=cuota_propio.id,
+        tipo_cobranza=TipoCobranzaEnum.COMUN,
+        capital=13964.87,
+        interes=0.0,
+        iva=0.0,
+        fecha=date(2026, 12, 11),
+        facturada=True,
+    )
+    db_session.add_all([cob_amuf, cob_propio])
+    db_session.flush()
+
+    # 1. Factura COBRANZA real (CF, DNI, Chubut, AMUF, decimales coma)
+    f_cob_amuf = Factura(
+        cobranza_id=cob_amuf.id,
+        origen="COBRANZA",
+        punto_venta=3,
+        tipo_comprobante=6,
+        nro_comprobante=6446,
+        fecha_emision=date(2026, 12, 12),
+        tipo_doc_receptor="CF",
+        cuit_cliente=cli_cf.cuil,
+        razon_social_receptor="LATORRE, VIVIANA ANGELICA",
+        domicilio_receptor="Av. Fontana 123",
+        condicion_iva_receptor="Consumidor Final",
+        condicion_iva_receptor_id=5,
+        provincia_id=prov_chubut.id,
+        importe_no_gravado=35755.73,
+        neto_gravado_21=84568.11,
+        iva_21=17759.30,
+        importe_total=138083.14,
+        cae="",
+        estado_arca="AUTORIZADA_PRODUCCION",
+    )
+
+    # 2. Factura COBRANZA sin socio (fallback "Propio"), crédito PENALTY, neto=0 e iva=0 -> celdas vacías
+    f_cob_propio = Factura(
+        cobranza_id=cob_propio.id,
+        origen="COBRANZA",
+        punto_venta=3,
+        tipo_comprobante=6,
+        nro_comprobante=6447,
+        fecha_emision=date(2026, 12, 12),
+        tipo_doc_receptor="CF",
+        cuit_cliente=cli_propio.cuil,
+        razon_social_receptor="QUINTEROS, MARIA TERESA",
+        condicion_iva_receptor="Consumidor Final",
+        condicion_iva_receptor_id=5,
+        provincia_id=prov_cordoba.id,
+        importe_no_gravado=13964.87,
+        neto_gravado_21=0.0,
+        iva_21=0.0,
+        importe_total=13964.87,
+        cae=None,
+        estado_arca="AUTORIZADA_PRODUCCION",
+    )
+
+    # 3. Factura FINANZAS RI con percepciones + otros_impuestos + Entre Ríos + ';' en concepto
+    f_fin_ri = Factura(
+        origen="FINANZAS",
+        punto_venta=4,
+        tipo_comprobante=1,
+        nro_comprobante=12,
+        fecha_emision=date(2026, 12, 13),
+        tipo_doc_receptor="CUIT",
+        cuit_cliente="30-71112223-3",
+        razon_social_receptor="Fiduciaria Litoral &amp; Co",
+        domicilio_receptor="D&apos;Orbigny 312",
+        condicion_iva_receptor="Responsable Inscripto",
+        condicion_iva_receptor_id=1,
+        provincia_id=prov_entre_rios.id,
+        neto_gravado_21=10000.0,
+        iva_21=2100.0,
+        percepcion_iva=500.0,
+        percepcion_iibb=300.0,
+        otros_impuestos=200.0,
+        importe_total=13100.0,
+        cae="75111122223333",
+        estado_arca="AUTORIZADA_PRODUCCION",
+        items_detalle=[
+            {"descripcion": "Comisión; estructuración", "cantidad": 1, "precio_unitario": 10000.0}
+        ],
+        observaciones="Liquidación mensual",
+    )
+
+    # 4. Nota de Crédito A (MO) -> magnitudes positivas en CSV, Tipo Comprobante = NCA, Condicion = MO
+    f_fin_nc_mo = Factura(
+        origen="FINANZAS",
+        punto_venta=4,
+        tipo_comprobante=3,
+        nro_comprobante=5,
+        fecha_emision=date(2026, 12, 14),
+        tipo_doc_receptor="CUIT",
+        cuit_cliente="20363297588",
+        razon_social_receptor="Juan Monotributo",
+        condicion_iva_receptor="Monotributista",
+        condicion_iva_receptor_id=6,
+        provincia_id=prov_caba.id,
+        neto_gravado_21=1000.0,
+        iva_21=210.0,
+        importe_total=1210.0,
+        cae="75999988887777",
+        estado_arca="AUTORIZADA_PRODUCCION",
+        items_detalle=[{"descripcion": "Bonificación", "cantidad": 1, "precio_unitario": 1000.0}],
+    )
+
+    # 5. Factura B Exento (EX)
+    f_fin_ex = Factura(
+        origen="FINANZAS",
+        punto_venta=4,
+        tipo_comprobante=6,
+        nro_comprobante=1,
+        fecha_emision=date(2026, 12, 15),
+        tipo_doc_receptor="CUIT",
+        cuit_cliente="30717558142",
+        razon_social_receptor="Entidad Exenta SA",
+        condicion_iva_receptor="IVA Exento",
+        condicion_iva_receptor_id=4,
+        provincia_id=prov_caba.id,
+        importe_exento=5000.0,
+        importe_total=5000.0,
+        cae="75000011112222",
+        estado_arca="AUTORIZADA_PRODUCCION",
+        items_detalle=[{"descripcion": "Servicio exento", "cantidad": 1, "precio_unitario": 5000.0}],
+    )
+
+    db_session.add_all([f_cob_amuf, f_cob_propio, f_fin_ri, f_fin_nc_mo, f_fin_ex])
+    db_session.commit()
+
+    app, client, create_token = _make_facturacion_test_client_and_tokens(db_session)
+    try:
+        token = create_token("finanzas_csv@test.com", TipoRolEnum.RESPONSABLE_FINANZAS)
+        with client:
+            res = client.get(
+                "/api/v1/facturacion/contabilium-csv",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        assert res.status_code == 200
+        assert "text/csv" in res.headers["content-type"].lower()
+        assert "facturas_contabilium.csv" in res.headers.get("content-disposition", "")
+
+        raw = res.content
+        assert not raw.startswith(b"\xef\xbb\xbf")
+        text_cp1252 = raw.decode("cp1252")
+        assert "\r\n" in text_cp1252
+        # Toda línea debe terminar en CRLF (sin LF sueltos)
+        assert text_cp1252.replace("\r\n", "").count("\n") == 0
+
+        rows = list(csv.reader(io.StringIO(text_cp1252), delimiter=";"))
+        assert len(rows) == 6
+        assert rows[0] == EXPECTED_CONTABILIUM_HEADERS
+        assert len(rows[0]) == 36
+        for r in rows[1:]:
+            assert len(r) == 36
+
+        idx = {h: i for i, h in enumerate(EXPECTED_CONTABILIUM_HEADERS)}
+
+        # Fila 1: COBRANZA LATORRE
+        r1 = rows[1]
+        assert r1[idx["RazonSocial"]] == "LATORRE VIVIANA ANGELICA"
+        assert r1[idx["Email"]] == "viviana@test.com"
+        assert r1[idx["Tipo de Documento"]] == "DNI"
+        assert r1[idx["Nro de documento"]] == "17129477"
+        assert r1[idx["Condicion del IVA"]] == "CF"
+        assert r1[idx["Provincia"]] == "Chubut"
+        assert r1[idx["Ciudad"]] == "Rawson"
+        assert r1[idx["Domicilio"]] == "Av. Fontana 123"
+        assert r1[idx["Concepto"]] == "Capital + Intereses"
+        assert r1[idx["Fecha"]] == "12/12/2026"
+        assert r1[idx["Modo"]] == "T"
+        assert r1[idx["Tipo Comprobante"]] == "FCB"
+        assert r1[idx["Punto de venta"]] == "3"
+        assert r1[idx["Nro"]] == "6446"
+        assert r1[idx["CAE"]] == ""
+        assert r1[idx["Importe Neto"]] == "84568,11"
+        assert r1[idx["Total No Gravado"]] == "35755,73"
+        assert r1[idx["IVA 21%"]] == "17759,3"
+        for empty_col in ("IVA 27%", "IVA 10,5%", "IVA 5%", "IVA 2,5%", "IVA 0,0%", "Percepción IVA %", "Percepcion IIBB %"):
+            assert r1[idx[empty_col]] == ""
+        assert r1[idx[" Total "]] == "138083,14"
+        assert r1[idx["Forma de Pago (Transferencia, Efectivo, Deposito)"]] == "Default: Banco a conciliar"
+        assert r1[idx["FechaPago"]] == "12/12/2026"
+        assert r1[idx["Monto pagado"]] == "138083,14"
+        assert r1[idx["CodigoCuentaContable"]] == "1.1.1.24"
+        assert r1[idx["Observaciones"]] == f"Cobranza AMUF - 2026-12-11 - Credito: {cred_amuf.id} - Cuota: 7"
+
+        # Fila 2: COBRANZA Propio (PENALTY), Importe Neto e IVA 21% son 0 -> deben quedar "" (sin "0")
+        r2 = rows[2]
+        assert r2[idx["Condicion del IVA"]] == "CF"
+        assert r2[idx["Provincia"]] == "Córdoba"
+        assert r2[idx["Concepto"]] == "Penalty"
+        assert r2[idx["Importe Neto"]] == ""
+        assert r2[idx["Total No Gravado"]] == "13964,87"
+        assert r2[idx["IVA 21%"]] == ""
+        assert r2[idx[" Total "]] == "13964,87"
+        assert r2[idx["Observaciones"]] == f"Cobranza Propio - 2026-12-11 - Credito: {cred_propio.id} - Cuota: 16"
+
+        # Fila 3: FINANZAS RI con percepciones y otros_impuestos plegado en Total No Gravado
+        r3 = rows[3]
+        assert r3[idx["RazonSocial"]] == "Fiduciaria Litoral & Co"
+        assert r3[idx["Tipo de Documento"]] == "CUIT"
+        assert r3[idx["Nro de documento"]] == "30711122233"
+        assert r3[idx["Condicion del IVA"]] == "RI"
+        assert r3[idx["Provincia"]] == "Entre Ríos"
+        assert r3[idx["Domicilio"]] == "D'Orbigny 312"
+        assert ";" not in r3[idx["Concepto"]]
+        assert "Comisión" in r3[idx["Concepto"]]
+        assert r3[idx["Tipo Comprobante"]] == "FCA"
+        assert r3[idx["Punto de venta"]] == "4"
+        assert r3[idx["Nro"]] == "12"
+        assert r3[idx["CAE"]] == "75111122223333"
+        assert r3[idx["Importe Neto"]] == "10000"
+        assert r3[idx["Total No Gravado"]] == "200"
+        assert r3[idx["IVA 21%"]] == "2100"
+        assert r3[idx["Percepción IVA %"]] == "500"
+        assert r3[idx["Percepcion IIBB %"]] == "300"
+        assert r3[idx[" Total "]] == "13100"
+        assert r3[idx["Monto pagado"]] == "13100"
+        assert "$" not in ";".join(r3)
+
+        # Fila 4: Nota de Crédito A (MO) en magnitudes positivas
+        r4 = rows[4]
+        assert r4[idx["Condicion del IVA"]] == "MO"
+        assert r4[idx["Provincia"]] == "Capital Federal"
+        assert r4[idx["Tipo Comprobante"]] == "NCA"
+        assert r4[idx["Importe Neto"]] == "1000"
+        assert r4[idx["IVA 21%"]] == "210"
+        assert r4[idx[" Total "]] == "1210"
+        assert r4[idx["Monto pagado"]] == "1210"
+
+        # Fila 5: Factura B Exento (EX)
+        r5 = rows[5]
+        assert r5[idx["Condicion del IVA"]] == "EX"
+        assert r5[idx["Tipo Comprobante"]] == "FCB"
+        assert r5[idx["Total No Gravado"]] == "5000"
+        assert r5[idx[" Total "]] == "5000"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_contabilium_csv_selection_parity_overrides_and_rbac(db_session):
+    """
+    Valida:
+      - Paridad de selección con /libro-iva y /descargar-masivo (rango de fechas y exclusión MOCK en producción)
+      - Defaults de arca_config.json vs overrides explícitos por query params (incluyendo cadena vacía "")
+      - CSV vacío (0 facturas) devuelve únicamente los 36 encabezados
+      - RBAC: 401 sin token, 403 COMERCIALIZADOR, 200 RESPONSABLE_FINANZAS y ADMINISTRADOR
+    """
+    import csv
+    import zipfile
+    from src.database.models.auth import TipoRolEnum
+    from src.database.models.creditos.facturacion import Factura
+
+    f_mock = Factura(
+        origen="FINANZAS",
+        punto_venta=1,
+        tipo_comprobante=1,
+        nro_comprobante=90,
+        fecha_emision=date(2026, 11, 15),
+        cuit_cliente="30711122233",
+        razon_social_receptor="Mock Excluida SA",
+        condicion_iva_receptor="Responsable Inscripto",
+        neto_gravado_21=1000.0,
+        iva_21=210.0,
+        importe_total=1210.0,
+        estado_arca="MOCK",
+    )
+    f_in_range = Factura(
+        origen="FINANZAS",
+        punto_venta=1,
+        tipo_comprobante=1,
+        nro_comprobante=10,
+        fecha_emision=date(2026, 11, 10),
+        cuit_cliente="30711122233",
+        razon_social_receptor="Real En Rango SA",
+        condicion_iva_receptor="Responsable Inscripto",
+        neto_gravado_21=2000.0,
+        iva_21=420.0,
+        importe_total=2420.0,
+        estado_arca="AUTORIZADA_PRODUCCION",
+    )
+    f_out_range = Factura(
+        origen="FINANZAS",
+        punto_venta=1,
+        tipo_comprobante=1,
+        nro_comprobante=11,
+        fecha_emision=date(2026, 10, 5),
+        cuit_cliente="30711122233",
+        razon_social_receptor="Real Fuera Rango SA",
+        condicion_iva_receptor="Responsable Inscripto",
+        neto_gravado_21=3000.0,
+        iva_21=630.0,
+        importe_total=3630.0,
+        estado_arca="AUTORIZADA_PRODUCCION",
+    )
+    db_session.add_all([f_mock, f_in_range, f_out_range])
+    db_session.commit()
+
+    arca_service.save_arca_config(
+        {
+            "environment": "produccion",
+            "cuit": "30712345678",
+            "punto_venta_default": 1,
+            "contabilium_cuenta_contable_default": "1.1.1.88",
+            "contabilium_forma_pago_default": "Efectivo",
+        }
+    )
+
+    app, client, create_token = _make_facturacion_test_client_and_tokens(db_session)
+    try:
+        fin_token = create_token("fin_parity@test.com", TipoRolEnum.RESPONSABLE_FINANZAS)
+        adm_token = create_token("adm_parity@test.com", TipoRolEnum.ADMINISTRADOR)
+        com_token = create_token("com_parity@test.com", TipoRolEnum.COMERCIALIZADOR)
+
+        with client:
+            # RBAC
+            assert client.get("/api/v1/facturacion/contabilium-csv").status_code == 401
+            assert (
+                client.get(
+                    "/api/v1/facturacion/contabilium-csv",
+                    headers={"Authorization": f"Bearer {com_token}"},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.get(
+                    "/api/v1/facturacion/contabilium-csv",
+                    headers={"Authorization": f"Bearer {adm_token}"},
+                ).status_code
+                == 200
+            )
+
+            params_rango = {"fecha_desde": "2026-11-01", "fecha_hasta": "2026-11-30"}
+            headers = {"Authorization": f"Bearer {fin_token}"}
+
+            res_csv = client.get(
+                "/api/v1/facturacion/contabilium-csv",
+                params=params_rango,
+                headers=headers,
+            )
+            res_libro = client.get(
+                "/api/v1/facturacion/libro-iva",
+                params=params_rango,
+                headers=headers,
+            )
+            res_zip = client.get(
+                "/api/v1/facturacion/descargar-masivo",
+                params=params_rango,
+                headers=headers,
+            )
+            assert res_csv.status_code == 200
+            assert res_libro.status_code == 200
+            assert res_zip.status_code == 200
+
+            df_libro = pd.read_excel(io.BytesIO(res_libro.content))
+            with zipfile.ZipFile(io.BytesIO(res_zip.content)) as zf:
+                zip_count = len(zf.namelist())
+
+            rows_default = list(
+                csv.reader(io.StringIO(res_csv.content.decode("cp1252")), delimiter=";")
+            )
+            idx = {h: i for i, h in enumerate(EXPECTED_CONTABILIUM_HEADERS)}
+
+            # Paridad exacta: 1 comprobante (MOCK excluido y Octubre fuera de rango)
+            assert len(df_libro) == 1
+            assert zip_count == 1
+            assert len(rows_default) == 2
+            assert rows_default[1][idx["RazonSocial"]] == "Real En Rango SA"
+            assert rows_default[1][idx["CodigoCuentaContable"]] == "1.1.1.88"
+            assert rows_default[1][idx["Forma de Pago (Transferencia, Efectivo, Deposito)"]] == "Efectivo"
+
+            # Override explícito por query params
+            res_override = client.get(
+                "/api/v1/facturacion/contabilium-csv",
+                params={
+                    **params_rango,
+                    "codigo_cuenta_contable": "4.1.1.05",
+                    "forma_pago": "Transferencia",
+                },
+                headers=headers,
+            )
+            rows_override = list(
+                csv.reader(io.StringIO(res_override.content.decode("cp1252")), delimiter=";")
+            )
+            assert rows_override[1][idx["CodigoCuentaContable"]] == "4.1.1.05"
+            assert rows_override[1][idx["Forma de Pago (Transferencia, Efectivo, Deposito)"]] == "Transferencia"
+
+            # Override explícito con cadena vacía "" pisa los defaults configurados
+            res_empty_override = client.get(
+                "/api/v1/facturacion/contabilium-csv",
+                params={
+                    **params_rango,
+                    "codigo_cuenta_contable": "",
+                    "forma_pago": "",
+                },
+                headers=headers,
+            )
+            rows_empty_override = list(
+                csv.reader(io.StringIO(res_empty_override.content.decode("cp1252")), delimiter=";")
+            )
+            assert rows_empty_override[1][idx["CodigoCuentaContable"]] == ""
+            assert rows_empty_override[1][idx["Forma de Pago (Transferencia, Efectivo, Deposito)"]] == ""
+
+            # Rango sin resultados -> solo línea de encabezados (36 columnas)
+            res_no_rows = client.get(
+                "/api/v1/facturacion/contabilium-csv",
+                params={"fecha_desde": "2025-01-01", "fecha_hasta": "2025-01-31"},
+                headers=headers,
+            )
+            assert res_no_rows.status_code == 200
+            rows_no_rows = list(
+                csv.reader(io.StringIO(res_no_rows.content.decode("cp1252")), delimiter=";")
+            )
+            assert rows_no_rows == [EXPECTED_CONTABILIUM_HEADERS]
+    finally:
+        app.dependency_overrides.clear()
+
+
 
 
 

@@ -460,6 +460,8 @@ class ArcaConfigUpdateSchema(BaseModel):
     inicio_actividades: str | None = None
     cbu_fce_default: str | None = None
     fce_sistema_circulacion: str | None = None
+    contabilium_cuenta_contable_default: str | None = None
+    contabilium_forma_pago_default: str | None = None
 
 
 class ArcaGenerarCsrSchema(BaseModel):
@@ -469,10 +471,16 @@ class ArcaGenerarCsrSchema(BaseModel):
 
 
 @router.get("/arca/status")
-def get_arca_system_status(current_user: Usuario = Depends(get_current_user)):
+def get_arca_system_status(
+    check_online: bool = False,
+    force: bool = False,
+    current_user: Usuario = Depends(get_current_user),
+):
     """
     Devuelve la configuración actual de ARCA (sin exponer rutas internas ni claves)
     junto con el estado de vigencia del certificado digital X.509.
+    Cuando check_online=True, consulta además FEDummy (con caché corto en memoria)
+    para indicar si los servidores ARCA están en línea.
     Accesible para cualquier usuario autenticado.
     """
     try:
@@ -491,7 +499,7 @@ def get_arca_system_status(current_user: Usuario = Depends(get_current_user)):
         else True
     )
 
-    return {
+    payload = {
         "environment": cfg["environment"],
         "cuit": cfg["cuit"],
         "cuit_empresa": cuit_empresa,
@@ -510,6 +518,14 @@ def get_arca_system_status(current_user: Usuario = Depends(get_current_user)):
         "inicio_actividades": cfg.get("inicio_actividades", "01/01/2020"),
         "cbu_fce_default": cfg.get("cbu_fce_default", ""),
         "fce_sistema_circulacion": cfg.get("fce_sistema_circulacion", "ADC"),
+        "contabilium_cuenta_contable_default": cfg.get(
+            "contabilium_cuenta_contable_default",
+            arca_service.DEFAULT_CONTABILIUM_CUENTA_CONTABLE,
+        ),
+        "contabilium_forma_pago_default": cfg.get(
+            "contabilium_forma_pago_default",
+            arca_service.DEFAULT_CONTABILIUM_FORMA_PAGO,
+        ),
         "config": cfg,
         "estado_vigencia": cert_info["estado"],
         "status": cert_info["status"],
@@ -526,6 +542,9 @@ def get_arca_system_status(current_user: Usuario = Depends(get_current_user)):
         "serial_number": cert_info["serial_number"],
         "cae_contingencia_pendientes": arca_service.count_cae_contingencia_pendientes(),
     }
+    if check_online is True:
+        payload.update(arca_service.check_arca_online_status(force=(force is True)))
+    return payload
 
 
 @router.put("/arca/config", dependencies=[Depends(admin_only)])

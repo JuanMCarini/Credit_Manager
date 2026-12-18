@@ -199,9 +199,9 @@ class ArcaConsultaService:
 
         tipo_persona = (_find_text_local(datos_gen, "tipoPersona") or "JURIDICA").upper()
         estado_clave = (_find_text_local(datos_gen, "estadoClave") or "ACTIVO").upper()
-        razon_social_xml = _find_text_local(datos_gen, "razonSocial") or ""
-        apellido_xml = _find_text_local(datos_gen, "apellido") or ""
-        nombre_xml = _find_text_local(datos_gen, "nombre") or ""
+        razon_social_xml = html.unescape(_find_text_local(datos_gen, "razonSocial") or "")
+        apellido_xml = html.unescape(_find_text_local(datos_gen, "apellido") or "")
+        nombre_xml = html.unescape(_find_text_local(datos_gen, "nombre") or "")
 
         if razon_social_xml:
             razon_social = razon_social_xml
@@ -215,16 +215,16 @@ class ArcaConsultaService:
         id_prov = 0
         desc_prov = ""
         if dom_fiscal is not None:
-            direccion = (
+            direccion = html.unescape(
                 _find_text_local(dom_fiscal, "direccion")
                 or _find_text_local(dom_fiscal, "dirección")
                 or ""
             )
-            localidad = _find_text_local(dom_fiscal, "localidad") or ""
+            localidad = html.unescape(_find_text_local(dom_fiscal, "localidad") or "")
             cod_postal = _find_text_local(dom_fiscal, "codPostal") or ""
             id_prov_str = _find_text_local(dom_fiscal, "idProvincia")
             id_prov = int(id_prov_str) if id_prov_str and id_prov_str.isdigit() else 0
-            desc_prov = _find_text_local(dom_fiscal, "descripcionProvincia") or ""
+            desc_prov = html.unescape(_find_text_local(dom_fiscal, "descripcionProvincia") or "")
 
         # Impuestos en Régimen General
         datos_rg = _find_child_local(persona_return, "datosRegimenGeneral")
