@@ -1,34 +1,62 @@
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import useAppStore from '../store/useAppStore';
-import { useNavigate } from 'react-router-dom';
-import { Menu, BookOpen } from 'lucide-react';
+import { Menu, BookOpen, CheckCircle2, X } from 'lucide-react';
 import ChangeMyPasswordModal from './ChangeMyPasswordModal';
+import FacturacionBatchModal from './FacturacionBatchModal';
 import { useAuthStore } from '../store/useAuthStore';
+import { useFacturacionLoteStore } from '../store/useFacturacionLoteStore';
 import axiosClient from '../api/axiosClient';
 import { isExternalUser } from '../utils/roles';
 
 const INACTIVITY_TIME = 30 * 60 * 1000; // 30 minutes
 const REFRESH_INTERVAL = 14 * 60 * 1000; // 14 minutes (before backend expiration)
 const ACTIVITY_THROTTLE_MS = 1000; // Throttle timer resets for high-frequency events
+const ACTIVE_BATCH_POLL_MS = 1500;
+const IDLE_BATCH_POLL_MS = 10000;
 
 const MainLayout = () => {
   const queryClient = useQueryClient();
   const { fetchAuxiliares, checkApiStatus, fetchSystemModules } = useAppStore();
-  const { user, login, logout } = useAuthStore();
+  const { user, login, refreshSession, logout } = useAuthStore();
+  const {
+    activo,
+    isLocked,
+    summaryLote,
+    completionToast,
+    pollActiveLote,
+    dismissToast,
+  } = useFacturacionLoteStore();
+  const location = useLocation();
   const navigate = useNavigate();
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [arcaAlertData, setArcaAlertData] = useState(null);
   const [downloadingInstructivo, setDownloadingInstructivo] = useState(false);
   const isExternal = isExternalUser(user);
+  const isBatchModalOpen = Boolean(isLocked || activo || summaryLote);
 
   const timeoutRef = useRef(null);
   const intervalRef = useRef(null);
   const lastActivityRef = useRef(0);
   const handleLogoutRef = useRef(null);
+  const isBatchModalOpenRef = useRef(isBatchModalOpen);
+  const userRef = useRef(user);
+  const pathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    isBatchModalOpenRef.current = isBatchModalOpen;
+  }, [isBatchModalOpen]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    pathnameRef.current = location.pathname;
+  }, [location.pathname]);
 
   const handleLogout = useCallback(async (isAuto = false) => {
     const auto = isAuto === true;
@@ -39,6 +67,7 @@ const MainLayout = () => {
     } catch (e) {
       console.error('Logout failed', e);
     }
+    useFacturacionLoteStore.getState().resetAll();
     logout();
     queryClient.clear();
     if (auto) {
@@ -52,6 +81,13 @@ const MainLayout = () => {
   }, [handleLogout]);
 
   const resetInactivityTimer = useCallback((force = false) => {
+    if (isBatchModalOpenRef.current) {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+      return;
+    }
     const now = Date.now();
     if (!force && now - lastActivityRef.current < ACTIVITY_THROTTLE_MS) {
       return;
@@ -59,6 +95,7 @@ const MainLayout = () => {
     lastActivityRef.current = now;
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => {
+      if (isBatchModalOpenRef.current) return;
       handleLogoutRef.current?.(true);
     }, INACTIVITY_TIME);
   }, []);
@@ -151,11 +188,87 @@ const MainLayout = () => {
   }, [resetInactivityTimer]);
 
   useEffect(() => {
+    if (isBatchModalOpen) {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
+    } else {
+      resetInactivityTimer(true);
+    }
+  }, [isBatchModalOpen, resetInactivityTimer]);
+
+  const hasUser = Boolean(user);
+
+  useEffect(() => {
+    if (!hasUser) return undefined;
+
+    const triggerPoll = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden' &&
+        !isLocked &&
+        !activo
+      ) {
+        return;
+      }
+      pollActiveLote({
+        user: userRef.current,
+        pathname: pathnameRef.current,
+      });
+    };
+
+    pollActiveLote({ user: userRef.current, pathname: location.pathname });
+
+    const onVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      pollActiveLote({
+        user: userRef.current,
+        pathname: pathnameRef.current,
+      });
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onVisibilityOrFocus);
+    }
+
+    const pollMs = isLocked || activo ? ACTIVE_BATCH_POLL_MS : IDLE_BATCH_POLL_MS;
+    const pollInterval = setInterval(triggerPoll, pollMs);
+
+    return () => {
+      clearInterval(pollInterval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onVisibilityOrFocus);
+      }
+    };
+  }, [user?.id, hasUser, isLocked, activo, pollActiveLote, location.pathname]);
+
+  useEffect(() => {
+    if (!completionToast) return undefined;
+    const timer = setTimeout(() => {
+      dismissToast();
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [completionToast, dismissToast]);
+
+  useEffect(() => {
     intervalRef.current = setInterval(async () => {
       try {
         const response = await axiosClient.post('/api/auth/refresh');
         if (response.data && response.data.access_token) {
-          login(response.data.user, response.data.access_token);
+          if (typeof refreshSession === 'function') {
+            refreshSession(response.data.user, response.data.access_token);
+          } else {
+            login(response.data.user, response.data.access_token);
+          }
         }
       } catch (error) {
         console.error("Error refreshing token", error);
@@ -166,7 +279,7 @@ const MainLayout = () => {
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [login]);
+  }, [login, refreshSession]);
 
 
   return (
@@ -216,6 +329,48 @@ const MainLayout = () => {
           </div>
         </div>
         <Outlet />
+        <FacturacionBatchModal />
+        {completionToast && (
+          <div
+            role="status"
+            data-testid="facturacion-completion-toast"
+            style={{
+              position: 'fixed',
+              bottom: '24px',
+              right: '24px',
+              zIndex: 9998,
+              maxWidth: '420px',
+              padding: '14px 16px',
+              borderRadius: 'var(--radius-md)',
+              background: 'rgba(15, 23, 42, 0.96)',
+              border: '1px solid rgba(16, 185, 129, 0.5)',
+              boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)',
+              color: '#ecfdf5',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              fontSize: '13px',
+            }}
+          >
+            <CheckCircle2 size={18} color="#34d399" style={{ flexShrink: 0 }} />
+            <span style={{ flex: 1 }}>{completionToast.message}</span>
+            <button
+              type="button"
+              onClick={dismissToast}
+              aria-label="Cerrar aviso"
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#94a3b8',
+                cursor: 'pointer',
+                padding: '2px',
+                display: 'inline-flex',
+              }}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         {showPasswordModal && (
           <ChangeMyPasswordModal 
             onClose={() => setShowPasswordModal(false)} 

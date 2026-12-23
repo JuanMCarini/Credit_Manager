@@ -1,3 +1,4 @@
+import re
 import threading
 import time
 import uuid
@@ -10,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from src.database.connection import get_db
 from src.database.models.auth import Usuario, Rol, TipoRolEnum, RegistroAuditoria
+from src.database.models.creditos.facturacion import LoteFacturacion
 from src.database.models.system import ModuloSistema
 from src.config import API_SETTINGS
 
@@ -588,6 +590,35 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
     
     current_user = get_current_user(request=request, token=token, db=db)
 
+    # Rutas de sesión y de consulta/cancelación de lotes de facturación masiva
+    # (se evalúan antes de _resolve_module_code y están exentas del bloqueo global 423)
+    if path in {"/api/auth/logout", "/api/auth/refresh"}:
+        return current_user
+
+    if request.method == "GET" and (
+        path == "/api/v1/facturacion/lotes/activo"
+        or re.fullmatch(r"/api/v1/facturacion/lotes/\d+", path)
+    ):
+        return current_user
+
+    if request.method == "POST" and re.fullmatch(r"/api/v1/facturacion/lotes/\d+/cancelar", path):
+        return current_user
+
+    # Bloqueo global de escritura (423 Locked) mientras exista un lote de facturación activo
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        has_active_lote = (
+            db.query(LoteFacturacion.id)
+            .filter(LoteFacturacion.activo_lock == 1)
+            .first()
+            is not None
+        )
+        if has_active_lote:
+            raise HTTPException(
+                status_code=status.HTTP_423_LOCKED,
+                detail="Operación bloqueada temporalmente: existe un lote de facturación masiva en curso.",
+                headers={"X-Facturacion-Lote-Activo": "true"},
+            )
+
     # Verificar si el módulo asociado a la ruta está activo
     mod_code = _resolve_module_code(path)
     if mod_code == "finanzas_or_creditos":
@@ -609,12 +640,8 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
                 detail=f"El módulo '{mod.nombre}' se encuentra desactivado.",
             )
 
-    # Rutas propias de sesión habilitadas para cualquier usuario autenticado
-    if path in {
-        "/api/usuarios/me/password",
-        "/api/auth/logout",
-        "/api/auth/refresh",
-    }:
+    # Ruta propia de usuario habilitada para cualquier usuario autenticado (post-bloqueo 423)
+    if path == "/api/usuarios/me/password":
         return current_user
 
     if request.method == "GET" and path in {

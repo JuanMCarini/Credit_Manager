@@ -197,11 +197,19 @@ def validar_y_desvincular_facturas_arca(
                     if not (f.condicion_iva_receptor or "").strip():
                         f.condicion_iva_receptor = "Consumidor Final"
 
+            f.cobranza_id_origen = f.cobranza_id_origen or f.cobranza_id
             f.cobranza_id = None
 
         db.flush()
 
         # Resguardo adicional ante cualquier otra fila de Factura que apuntara a cobranza_ids
+        db.query(Factura).filter(
+            Factura.cobranza_id.in_(cobranza_ids),
+            Factura.cobranza_id_origen.is_(None),
+        ).update(
+            {Factura.cobranza_id_origen: Factura.cobranza_id},
+            synchronize_session=False,
+        )
         db.query(Factura).filter(Factura.cobranza_id.in_(cobranza_ids)).update(
             {Factura.cobranza_id: None}, synchronize_session=False
         )

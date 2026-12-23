@@ -203,20 +203,299 @@ const ALICUOTAS_IVA = [
 const NC_CODE_BY_FACTURA = {
   1: 3,
   2: 3,
+  4: 3,
   6: 8,
   7: 8,
+  9: 8,
   11: 13,
   12: 13,
+  15: 13,
   19: 21,
   20: 21,
   51: 53,
   52: 53,
+  54: 53,
   201: 203,
   202: 203,
   206: 208,
   207: 208,
   211: 213,
   212: 213,
+};
+
+const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
+const computeResumenCalculado = (
+  items,
+  esClaseCoE,
+  discrimina,
+  percepcionIva = 0,
+  percepcionIibb = 0,
+  otrosImpuestos = 0
+) => {
+  let no_gravado = 0;
+  let exento = 0;
+  let neto_0 = 0;
+  let neto_21 = 0;
+  let neto_105 = 0;
+  let neto_27 = 0;
+  let bruto_21 = 0;
+  let bruto_105 = 0;
+  let bruto_27 = 0;
+
+  items.forEach((it) => {
+    const cant = parseFloat(it.cantidad) || 0;
+    const unit = parseFloat(it.precio_unitario) || 0;
+    const sub = Math.round(cant * unit * 100) / 100;
+    const alic = String(it.alicuota_iva || '21').toUpperCase();
+
+    if (esClaseCoE || alic === 'EXENTO') {
+      exento += sub;
+    } else if (alic === '0') {
+      neto_0 += sub;
+    } else if (alic === 'NO_GRAVADO') {
+      no_gravado += sub;
+    } else if (alic === '10.5') {
+      bruto_105 += sub;
+      neto_105 += discrimina ? sub : sub / 1.105;
+    } else if (alic === '27') {
+      bruto_27 += sub;
+      neto_27 += discrimina ? sub : sub / 1.27;
+    } else {
+      bruto_21 += sub;
+      neto_21 += discrimina ? sub : sub / 1.21;
+    }
+  });
+
+  no_gravado = Math.round(no_gravado * 100) / 100;
+  exento = Math.round(exento * 100) / 100;
+  neto_0 = Math.round(neto_0 * 100) / 100;
+  neto_21 = Math.round(neto_21 * 100) / 100;
+  neto_105 = Math.round(neto_105 * 100) / 100;
+  neto_27 = Math.round(neto_27 * 100) / 100;
+  bruto_21 = Math.round(bruto_21 * 100) / 100;
+  bruto_105 = Math.round(bruto_105 * 100) / 100;
+  bruto_27 = Math.round(bruto_27 * 100) / 100;
+
+  const iva_21 = esClaseCoE
+    ? 0
+    : discrimina
+    ? Math.round(neto_21 * 0.21 * 100) / 100
+    : Math.round((bruto_21 - neto_21) * 100) / 100;
+  const iva_105 = esClaseCoE
+    ? 0
+    : discrimina
+    ? Math.round(neto_105 * 0.105 * 100) / 100
+    : Math.round((bruto_105 - neto_105) * 100) / 100;
+  const iva_27 = esClaseCoE
+    ? 0
+    : discrimina
+    ? Math.round(neto_27 * 0.27 * 100) / 100
+    : Math.round((bruto_27 - neto_27) * 100) / 100;
+
+  const perc_iva = parseFloat(percepcionIva) || 0;
+  const perc_iibb = parseFloat(percepcionIibb) || 0;
+  const otros_imp = parseFloat(otrosImpuestos) || 0;
+
+  const neto_total = Math.round((neto_0 + neto_21 + neto_105 + neto_27) * 100) / 100;
+  const iva_total = Math.round((iva_21 + iva_105 + iva_27) * 100) / 100;
+  const otros_total = Math.round((perc_iva + perc_iibb + otros_imp) * 100) / 100;
+  const importe_total =
+    Math.round((no_gravado + exento + neto_total + iva_total + otros_total) * 100) / 100;
+
+  return {
+    importe_no_gravado: no_gravado,
+    importe_exento: exento,
+    neto_gravado_0: neto_0,
+    neto_gravado_21: neto_21,
+    neto_gravado_105: neto_105,
+    neto_gravado_27: neto_27,
+    neto_total,
+    iva_21,
+    iva_105,
+    iva_27,
+    iva_total,
+    otros_total,
+    importe_total,
+  };
+};
+
+const buildNcPresetItems = (
+  presetFactura,
+  saldoTotal,
+  ratioSaldo,
+  ncCodigo,
+  percIva,
+  percIibb,
+  otrosImp
+) => {
+  const ncDiscriminaIva = [3, 53, 203].includes(Number(ncCodigo));
+  const esClaseCoE = [13, 21, 213].includes(Number(ncCodigo));
+  const refLabel = `${presetFactura.tipo_comprobante_nombre} ${presetFactura.comprobante_formateado}`;
+
+  const noGrav = Number(presetFactura.importe_no_gravado) || 0;
+  const exento = Number(presetFactura.importe_exento) || 0;
+  const neto0 = Number(presetFactura.neto_gravado_0) || 0;
+  const neto21 = Number(presetFactura.neto_gravado_21) || 0;
+  const iva21 = Number(presetFactura.iva_21) || 0;
+  const neto105 = Number(presetFactura.neto_gravado_105) || 0;
+  const iva105 = Number(presetFactura.iva_105) || 0;
+  const neto27 = Number(presetFactura.neto_gravado_27) || 0;
+  const iva27 = Number(presetFactura.iva_27) || 0;
+
+  const hasDetailedBreakdown =
+    noGrav + exento + neto0 + neto21 + iva21 + neto105 + iva105 + neto27 + iva27 > 0;
+
+  if (!hasDetailedBreakdown) {
+    const basePrecio =
+      presetFactura.letra === 'A' || presetFactura.letra === 'M'
+        ? round2((presetFactura.neto_gravado || presetFactura.importe_total) * ratioSaldo)
+        : round2(saldoTotal);
+    return [
+      {
+        descripcion: `Nota de Crédito sobre ${refLabel}`,
+        cantidad: 1,
+        precio_unitario: basePrecio,
+        alicuota_iva: esClaseCoE ? 'EXENTO' : '21',
+      },
+    ];
+  }
+
+  const ncItems = [];
+  if (noGrav > 0) {
+    ncItems.push({
+      descripcion: `Capital / No Gravado — ${refLabel}`,
+      cantidad: 1,
+      precio_unitario: round2(noGrav * ratioSaldo),
+      alicuota_iva: 'NO_GRAVADO',
+    });
+  }
+  if (exento > 0) {
+    ncItems.push({
+      descripcion: `Conceptos Exentos — ${refLabel}`,
+      cantidad: 1,
+      precio_unitario: round2(exento * ratioSaldo),
+      alicuota_iva: 'EXENTO',
+    });
+  }
+  if (neto0 > 0) {
+    ncItems.push({
+      descripcion: `Conceptos Gravados 0% — ${refLabel}`,
+      cantidad: 1,
+      precio_unitario: round2(neto0 * ratioSaldo),
+      alicuota_iva: esClaseCoE ? 'EXENTO' : '0',
+    });
+  }
+
+  const taxedBuckets = [
+    { rateStr: '21', neto: neto21, iva: iva21 },
+    { rateStr: '10.5', neto: neto105, iva: iva105 },
+    { rateStr: '27', neto: neto27, iva: iva27 },
+  ];
+
+  taxedBuckets.forEach(({ rateStr, neto, iva }) => {
+    if (neto > 0 || iva > 0) {
+      const precio = ncDiscriminaIva
+        ? round2(neto * ratioSaldo)
+        : round2((neto + iva) * ratioSaldo);
+      ncItems.push({
+        descripcion: `Conceptos Gravados IVA ${rateStr}% — ${refLabel}`,
+        cantidad: 1,
+        precio_unitario: precio,
+        alicuota_iva: esClaseCoE ? 'EXENTO' : rateStr,
+      });
+    }
+  });
+
+  if (ncItems.length === 0) {
+    ncItems.push({
+      descripcion: `Nota de Crédito sobre ${refLabel}`,
+      cantidad: 1,
+      precio_unitario: round2(saldoTotal),
+      alicuota_iva: esClaseCoE ? 'EXENTO' : 'NO_GRAVADO',
+    });
+  }
+
+  const simInitial = computeResumenCalculado(
+    ncItems,
+    esClaseCoE,
+    ncDiscriminaIva,
+    percIva,
+    percIibb,
+    otrosImp
+  );
+  const diff = round2(saldoTotal - simInitial.importe_total);
+
+  if (diff !== 0) {
+    const nonTaxedIndexes = ncItems
+      .map((it, idx) => ({ it, idx }))
+      .filter(({ it }) => ['NO_GRAVADO', 'EXENTO', '0'].includes(it.alicuota_iva));
+
+    if (nonTaxedIndexes.length > 0) {
+      nonTaxedIndexes.sort((a, b) => b.it.precio_unitario - a.it.precio_unitario);
+      const targetIdx = nonTaxedIndexes[0].idx;
+      ncItems[targetIdx] = {
+        ...ncItems[targetIdx],
+        precio_unitario: Math.max(0, round2(ncItems[targetIdx].precio_unitario + diff)),
+      };
+    } else if (!ncDiscriminaIva) {
+      let maxIdx = 0;
+      ncItems.forEach((it, idx) => {
+        if (it.precio_unitario > ncItems[maxIdx].precio_unitario) maxIdx = idx;
+      });
+      ncItems[maxIdx] = {
+        ...ncItems[maxIdx],
+        precio_unitario: Math.max(0, round2(ncItems[maxIdx].precio_unitario + diff)),
+      };
+    } else {
+      let maxIdx = 0;
+      ncItems.forEach((it, idx) => {
+        if (it.precio_unitario > ncItems[maxIdx].precio_unitario) maxIdx = idx;
+      });
+      const targetItem = ncItems[maxIdx];
+      const rate = (parseFloat(targetItem.alicuota_iva) || 0) / 100;
+      const basePrice = targetItem.precio_unitario;
+      const approxPrice = round2(basePrice + diff / (1 + rate));
+
+      let bestPrice = basePrice;
+      let bestTotal = simInitial.importe_total;
+      let foundExact = false;
+
+      for (let step = -3; step <= 3; step += 1) {
+        const candPrice = Math.max(0, round2(approxPrice + step * 0.01));
+        const candItems = ncItems.map((it, idx) =>
+          idx === maxIdx ? { ...it, precio_unitario: candPrice } : it
+        );
+        const candTotal = computeResumenCalculado(
+          candItems,
+          esClaseCoE,
+          ncDiscriminaIva,
+          percIva,
+          percIibb,
+          otrosImp
+        ).importe_total;
+
+        if (candTotal === saldoTotal) {
+          bestPrice = candPrice;
+          foundExact = true;
+          break;
+        }
+        if (
+          candTotal <= saldoTotal &&
+          (bestTotal > saldoTotal || candTotal > bestTotal)
+        ) {
+          bestTotal = candTotal;
+          bestPrice = candPrice;
+        }
+      }
+
+      if (foundExact || bestTotal <= saldoTotal) {
+        ncItems[maxIdx] = { ...targetItem, precio_unitario: bestPrice };
+      }
+    }
+  }
+
+  return ncItems;
 };
 
 const FacturacionArcaFinanzasPage = () => {
@@ -528,94 +807,16 @@ const FacturacionArcaFinanzasPage = () => {
 
   // Cálculo en tiempo real de desglose fiscal según ítems y tipo de comprobante
   const resumenCalculado = useMemo(() => {
-    let no_gravado = 0;
-    let exento = 0;
-    let neto_0 = 0;
-    let neto_21 = 0;
-    let neto_105 = 0;
-    let neto_27 = 0;
-    let bruto_21 = 0;
-    let bruto_105 = 0;
-    let bruto_27 = 0;
-
     const esClaseCoE = ['C', 'E'].includes(tipoSeleccionadoInfo.letra);
     const discrimina = Boolean(tipoSeleccionadoInfo.discrimina_iva);
-
-    items.forEach((it) => {
-      const cant = parseFloat(it.cantidad) || 0;
-      const unit = parseFloat(it.precio_unitario) || 0;
-      const sub = Math.round(cant * unit * 100) / 100;
-      const alic = String(it.alicuota_iva || '21').toUpperCase();
-
-      if (esClaseCoE || alic === 'EXENTO') {
-        exento += sub;
-      } else if (alic === '0') {
-        neto_0 += sub;
-      } else if (alic === 'NO_GRAVADO') {
-        no_gravado += sub;
-      } else if (alic === '10.5') {
-        bruto_105 += sub;
-        neto_105 += discrimina ? sub : sub / 1.105;
-      } else if (alic === '27') {
-        bruto_27 += sub;
-        neto_27 += discrimina ? sub : sub / 1.27;
-      } else {
-        bruto_21 += sub;
-        neto_21 += discrimina ? sub : sub / 1.21;
-      }
-    });
-
-    no_gravado = Math.round(no_gravado * 100) / 100;
-    exento = Math.round(exento * 100) / 100;
-    neto_0 = Math.round(neto_0 * 100) / 100;
-    neto_21 = Math.round(neto_21 * 100) / 100;
-    neto_105 = Math.round(neto_105 * 100) / 100;
-    neto_27 = Math.round(neto_27 * 100) / 100;
-    bruto_21 = Math.round(bruto_21 * 100) / 100;
-    bruto_105 = Math.round(bruto_105 * 100) / 100;
-    bruto_27 = Math.round(bruto_27 * 100) / 100;
-
-    const iva_21 = esClaseCoE
-      ? 0
-      : discrimina
-      ? Math.round(neto_21 * 0.21 * 100) / 100
-      : Math.round((bruto_21 - neto_21) * 100) / 100;
-    const iva_105 = esClaseCoE
-      ? 0
-      : discrimina
-      ? Math.round(neto_105 * 0.105 * 100) / 100
-      : Math.round((bruto_105 - neto_105) * 100) / 100;
-    const iva_27 = esClaseCoE
-      ? 0
-      : discrimina
-      ? Math.round(neto_27 * 0.27 * 100) / 100
-      : Math.round((bruto_27 - neto_27) * 100) / 100;
-
-    const perc_iva = parseFloat(formData.percepcion_iva) || 0;
-    const perc_iibb = parseFloat(formData.percepcion_iibb) || 0;
-    const otros_imp = parseFloat(formData.otros_impuestos) || 0;
-
-    const neto_total = Math.round((neto_0 + neto_21 + neto_105 + neto_27) * 100) / 100;
-    const iva_total = Math.round((iva_21 + iva_105 + iva_27) * 100) / 100;
-    const otros_total = Math.round((perc_iva + perc_iibb + otros_imp) * 100) / 100;
-    const importe_total =
-      Math.round((no_gravado + exento + neto_total + iva_total + otros_total) * 100) / 100;
-
-    return {
-      importe_no_gravado: no_gravado,
-      importe_exento: exento,
-      neto_gravado_0: neto_0,
-      neto_gravado_21: neto_21,
-      neto_gravado_105: neto_105,
-      neto_gravado_27: neto_27,
-      neto_total,
-      iva_21,
-      iva_105,
-      iva_27,
-      iva_total,
-      otros_total,
-      importe_total,
-    };
+    return computeResumenCalculado(
+      items,
+      esClaseCoE,
+      discrimina,
+      formData.percepcion_iva,
+      formData.percepcion_iibb,
+      formData.otros_impuestos
+    );
   }, [items, tipoSeleccionadoInfo, formData.percepcion_iva, formData.percepcion_iibb, formData.otros_impuestos]);
 
   const handleOpenNewModal = (presetFactura = null) => {
@@ -634,6 +835,17 @@ const FacturacionArcaFinanzasPage = () => {
     if (presetFactura) {
       lastAutoLookedUpCuitRef.current = String(presetFactura.cuit_cliente || '').replace(/\D/g, '');
       const ncCodigo = NC_CODE_BY_FACTURA[presetFactura.tipo_comprobante] || 3;
+      const saldoTotal = round2(
+        typeof presetFactura.saldo_pendiente_nc === 'number' && presetFactura.saldo_pendiente_nc > 0
+          ? presetFactura.saldo_pendiente_nc
+          : presetFactura.importe_total
+      );
+      const ratioSaldo =
+        presetFactura.importe_total > 0 ? saldoTotal / presetFactura.importe_total : 1;
+      const percIva = round2((Number(presetFactura.percepcion_iva) || 0) * ratioSaldo);
+      const percIibb = round2((Number(presetFactura.percepcion_iibb) || 0) * ratioSaldo);
+      const otrosImp = round2((Number(presetFactura.otros_impuestos) || 0) * ratioSaldo);
+
       setFormData({
         punto_venta: presetFactura.punto_venta || ptoVtaDefault,
         tipo_comprobante: ncCodigo,
@@ -645,7 +857,7 @@ const FacturacionArcaFinanzasPage = () => {
         tipo_doc_receptor: presetFactura.tipo_doc_receptor || 'CUIT',
         cuit_cliente: presetFactura.cuit_cliente || '',
         razon_social_receptor: presetFactura.razon_social_receptor || 'Consumidor Final',
-        domicilio_receptor: '',
+        domicilio_receptor: presetFactura.domicilio_receptor || '',
         condicion_iva_receptor: presetFactura.condicion_iva_receptor || 'Responsable Inscripto',
         provincia_id: presetFactura.provincia_id || '',
         comprobante_asociado_id: presetFactura.id,
@@ -657,29 +869,22 @@ const FacturacionArcaFinanzasPage = () => {
         cbu_emisor: cbuDefault,
         fce_sistema_circulacion: fceCircDefault,
         fce_anulacion: 'N',
-        percepcion_iva: 0,
-        percepcion_iibb: 0,
-        otros_impuestos: 0,
+        percepcion_iva: percIva,
+        percepcion_iibb: percIibb,
+        otros_impuestos: otrosImp,
         observaciones: `Anulación / Nota de Crédito s/ ${presetFactura.tipo_comprobante_nombre} ${presetFactura.comprobante_formateado}`,
       });
-      const saldoTotal =
-        typeof presetFactura.saldo_pendiente_nc === 'number' && presetFactura.saldo_pendiente_nc > 0
-          ? presetFactura.saldo_pendiente_nc
-          : presetFactura.importe_total;
-      const ratioSaldo =
-        presetFactura.importe_total > 0 ? saldoTotal / presetFactura.importe_total : 1;
-      const basePrecio =
-        presetFactura.letra === 'A' || presetFactura.letra === 'M'
-          ? Math.round(((presetFactura.neto_gravado || presetFactura.importe_total) * ratioSaldo) * 100) / 100
-          : Math.round(saldoTotal * 100) / 100;
-      setItems([
-        {
-          descripcion: `Nota de Crédito sobre ${presetFactura.tipo_comprobante_nombre} ${presetFactura.comprobante_formateado}`,
-          cantidad: 1,
-          precio_unitario: basePrecio,
-          alicuota_iva: '21',
-        },
-      ]);
+      setItems(
+        buildNcPresetItems(
+          presetFactura,
+          saldoTotal,
+          ratioSaldo,
+          ncCodigo,
+          percIva,
+          percIibb,
+          otrosImp
+        )
+      );
     } else {
       lastAutoLookedUpCuitRef.current = '';
       setFormData({

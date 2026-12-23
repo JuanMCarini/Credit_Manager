@@ -45,7 +45,7 @@ def calcular_posicion(
     from src.database.models.creditos.creditos import Credito, Cuota
     from src.database.models.creditos.clientes import Cliente, Provincia
     from src.database.models.creditos.facturacion import CODIGOS_NOTA_CREDITO
-    from src.api.routes.facturacion import _extract_factura_breakdown
+    from src.api.routes.facturacion import _extract_factura_breakdown, _load_cobranzas_origen_map
     from src.services.arca_service import get_arca_config
 
     facturas_query = (
@@ -68,21 +68,27 @@ def calcular_posicion(
             or_(Factura.estado_arca.is_(None), Factura.estado_arca != "MOCK")
         )
     facturas_mes = facturas_query.all()
+    cobranzas_origen_map = _load_cobranzas_origen_map(db, facturas_mes)
 
     totales_por_prov: dict[tuple, float] = {}
     for fac in facturas_mes:
-        bd = _extract_factura_breakdown(fac)
+        cob_eff = fac.cobranza or (
+            cobranzas_origen_map.get(int(fac.cobranza_id_origen))
+            if fac.cobranza_id_origen is not None
+            else None
+        )
+        bd = _extract_factura_breakdown(fac, cobranza_origen=cob_eff)
         signo = -1.0 if fac.tipo_comprobante in CODIGOS_NOTA_CREDITO else 1.0
 
         prov_obj = fac.provincia
         if (
             prov_obj is None
-            and fac.cobranza
-            and fac.cobranza.cuota
-            and fac.cobranza.cuota.credito
-            and fac.cobranza.cuota.credito.cliente
+            and cob_eff is not None
+            and cob_eff.cuota
+            and cob_eff.cuota.credito
+            and cob_eff.cuota.credito.cliente
         ):
-            prov_obj = fac.cobranza.cuota.credito.cliente.provincia
+            prov_obj = cob_eff.cuota.credito.cliente.provincia
 
         prov_id = prov_obj.id if prov_obj else fac.provincia_id
         prov_nombre = prov_obj.nombre if prov_obj else "Sin Provincia"

@@ -29,7 +29,7 @@ from .auth import (
 from .creditos.creditos import Transferencia, DocumentoLegajo
 from .creditos.papeleria import DocumentoPapeleria, DocumentoVariable
 from .creditos.repet import RepetPerson, RepetEntity, RepetAuditLog
-from .creditos.facturacion import Factura
+from .creditos.facturacion import Factura, LoteFacturacion, LoteFacturacionItem
 from .creditos.perfil_trans import PerfilTransaccional, ReglasPerfilTransaccional
 from .creditos.penalty import Penalty, TipoInteres
 from .finance.bancos import Banco, Cuenta, Concepto, Clasificacion, Movimiento, CategoriaMovimiento, RolSistemaConcepto
@@ -50,7 +50,7 @@ __all__ = [
     "TipoOperacionCartera", "EstadoCartera", "Cartera", "OperacionCartera", "DocumentoCartera",
     "TipoProcesoEnum", "EstadoProcesoEnum", "Proceso", "TipoCobranzaEnum", "Cobranza", "TipoLiquidacionEnum", "LiquidacionCuotaCedida",
     "TipoRolEnum", "ModoAlcanceExternoEnum", "Rol", "Usuario", "RegistroAuditoria", "usuarios_socios", "usuarios_comercializadores_asignados", "Transferencia", "DocumentoLegajo",
-    "DocumentoPapeleria", "DocumentoVariable", "RepetPerson", "RepetEntity", "RepetAuditLog", "Factura",
+    "DocumentoPapeleria", "DocumentoVariable", "RepetPerson", "RepetEntity", "RepetAuditLog", "Factura", "LoteFacturacion", "LoteFacturacionItem",
     "Banco", "Cuenta", "Concepto", "Clasificacion", "Movimiento", "CategoriaMovimiento", "RolSistemaConcepto", "EstadoComprobante",
     "Proveedor", "Comprobante", "Plan", "SistemaMatematico", "Denominador", "PosicionIva", "EstadoPosicionIva", "PosicionIibb", "EstadoPosicionIibb",
     "EstadoCheque", "CalificacionEmisor", "OperadorCheque", "Cheque", "TipoOperacionCheque", "OperacionCheque",

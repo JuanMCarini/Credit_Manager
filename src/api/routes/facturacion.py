@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Any
@@ -22,10 +22,13 @@ from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.graphics import renderPDF
 
+from src.api.dependencies.auth import get_current_user, require_role
 from src.database import get_db
+from src.database.models.auth import TipoRolEnum, Usuario
 from src.database.models.creditos.cobranzas import Cobranza
 from src.database.models.creditos.facturacion import (
     Factura,
+    LoteFacturacion,
     TIPOS_COMPROBANTE_ARCA,
     TIPOS_COMPROBANTE_MAP,
     CODIGOS_NOTA_CREDITO,
@@ -39,7 +42,21 @@ from src.database.models.creditos.clientes import Cliente, Provincia
 from src.database.models.socios import SocioComercial
 from src.database.models.finance.comprobantes import Proveedor
 from src.database.models.deuda.inversores import Inversor
-from src.logic.creditos.facturacion import procesar_facturacion_pendiente
+from src.logic.creditos.facturacion import (
+    aplicar_reapertura_si_nc_cubre_100,
+    extract_factura_breakdown,
+    procesar_facturacion_pendiente,
+)
+from src.logic.creditos.facturacion_lotes import (
+    ACTIVE_BATCH_ESTADOS,
+    build_lote_external_projection,
+    build_lote_internal_projection,
+    crear_y_lanzar_lote,
+    iniciar_lote_anulacion_nc,
+    preview_lote_anulacion_nc,
+    recuperar_lotes_estancados,
+)
+from src.services.external_scope import get_user_role_enum, is_external_user
 from src.services.arca_service import (
     ArcaService,
     ArcaServiceError,
@@ -61,57 +78,60 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/facturacion", tags=["Facturación"])
 
 
-def _extract_factura_breakdown(f: Factura) -> dict[str, float]:
+def _load_cobranzas_origen_map(
+    db: Session,
+    facturas: list[Factura],
+) -> dict[int, Cobranza]:
+    """
+    Carga en lotes (<= 500 IDs por consulta para respetar el límite de parámetros de SQLite)
+    las cobranzas referenciadas por `cobranza_id_origen` cuando `Factura.cobranza` es None.
+    """
+    cob_ids = list(
+        {
+            int(f.cobranza_id_origen)
+            for f in facturas
+            if f.cobranza is None and f.cobranza_id_origen is not None
+        }
+    )
+    if not cob_ids:
+        return {}
+
+    result: dict[int, Cobranza] = {}
+    for idx in range(0, len(cob_ids), 500):
+        chunk = cob_ids[idx : idx + 500]
+        rows = (
+            db.query(Cobranza)
+            .options(
+                joinedload(Cobranza.cuota)
+                .joinedload(Cuota.credito)
+                .joinedload(Credito.cliente)
+                .joinedload(Cliente.provincia),
+                joinedload(Cobranza.cuota)
+                .joinedload(Cuota.credito)
+                .joinedload(Credito.socio_originador),
+                joinedload(Cobranza.cuota)
+                .joinedload(Cuota.credito)
+                .joinedload(Credito.cartera)
+                .joinedload(Cartera.socio),
+            )
+            .filter(Cobranza.id.in_(chunk))
+            .all()
+        )
+        for cob in rows:
+            result[int(cob.id)] = cob
+    return result
+
+
+def _extract_factura_breakdown(
+    f: Factura,
+    cobranza_origen: Cobranza | None = None,
+) -> dict[str, float]:
     """
     Obtiene el desglose impositivo de una Factura.
     Si es una factura histórica de cobranza sin desglose propio cargado en las nuevas
-    columnas, toma capital/interés/iva de la Cobranza vinculada.
+    columnas, toma capital/interés/iva de la Cobranza vinculada o de `cobranza_origen`.
     """
-    no_gravado = float(f.importe_no_gravado or 0.0)
-    exento = float(f.importe_exento or 0.0)
-    neto_0 = float(getattr(f, "neto_gravado_0", 0.0) or 0.0)
-    neto_21 = float(f.neto_gravado_21 or 0.0)
-    neto_105 = float(f.neto_gravado_105 or 0.0)
-    neto_27 = float(f.neto_gravado_27 or 0.0)
-    iva_21 = float(f.iva_21 or 0.0)
-    iva_105 = float(f.iva_105 or 0.0)
-    iva_27 = float(f.iva_27 or 0.0)
-    perc_iva = float(f.percepcion_iva or 0.0)
-    perc_iibb = float(f.percepcion_iibb or 0.0)
-    otros_imp = float(f.otros_impuestos or 0.0)
-
-    own_sum = (
-        no_gravado + exento + neto_0 + neto_21 + neto_105 + neto_27
-        + iva_21 + iva_105 + iva_27 + perc_iva + perc_iibb + otros_imp
-    )
-    if own_sum == 0.0 and f.cobranza is not None:
-        no_gravado = float(f.cobranza.capital or 0.0)
-        neto_21 = float(f.cobranza.interes or 0.0)
-        iva_21 = float(f.cobranza.iva or 0.0)
-
-    neto_gravado_total = round(neto_0 + neto_21 + neto_105 + neto_27, 2)
-    iva_total = round(iva_21 + iva_105 + iva_27, 2)
-    otros_tributos_total = round(perc_iva + perc_iibb + otros_imp, 2)
-    importe_total = round(float(f.importe_total or 0.0), 2)
-
-    return {
-        "importe_no_gravado": round(no_gravado, 2),
-        "importe_exento": round(exento, 2),
-        "neto_gravado_0": round(neto_0, 2),
-        "neto_gravado_21": round(neto_21, 2),
-        "neto_gravado_105": round(neto_105, 2),
-        "neto_gravado_27": round(neto_27, 2),
-        "neto_gravado_total": neto_gravado_total,
-        "iva_21": round(iva_21, 2),
-        "iva_105": round(iva_105, 2),
-        "iva_27": round(iva_27, 2),
-        "iva_total": iva_total,
-        "percepcion_iva": round(perc_iva, 2),
-        "percepcion_iibb": round(perc_iibb, 2),
-        "otros_impuestos": round(otros_imp, 2),
-        "otros_tributos_total": otros_tributos_total,
-        "importe_total": importe_total,
-    }
+    return extract_factura_breakdown(f, cobranza_origen=cobranza_origen)
 
 
 def _format_currency_ar(val: float) -> str:
@@ -179,13 +199,18 @@ def generar_qr_afip_url(
     return f"https://www.afip.gob.ar/fe/qr/?p={qr_b64}"
 
 
-def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
+def generar_factura_pdf_bytes(
+    f: Factura,
+    company_data_db,
+    cobranza_origen: Cobranza | None = None,
+) -> bytes:
     """
     Genera el PDF reglamentario A4 para cualquier comprobante ARCA (Factura A/B/C/M/E,
     Nota de Crédito/Débito, Recibo o FCE MiPyME).
     """
     info_tipo = get_info_tipo_comprobante(f.tipo_comprobante)
-    breakdown = _extract_factura_breakdown(f)
+    cob_eff = f.cobranza if f.cobranza is not None else cobranza_origen
+    breakdown = _extract_factura_breakdown(f, cobranza_origen=cob_eff)
 
     pdf_buffer = io.BytesIO()
     c = canvas.Canvas(pdf_buffer, pagesize=A4)
@@ -287,8 +312,8 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
         f.condicion_iva_receptor
         or ("Responsable Inscripto" if info_tipo["letra"] in ("A", "M") else "Consumidor Final")
     )
-    if f.cobranza and f.cobranza.cuota and f.cobranza.cuota.credito and f.cobranza.cuota.credito.cliente:
-        cli = f.cobranza.cuota.credito.cliente
+    if cob_eff and cob_eff.cuota and cob_eff.cuota.credito and cob_eff.cuota.credito.cliente:
+        cli = cob_eff.cuota.credito.cliente
         if not f.razon_social_receptor:
             cliente_nombre = html.unescape(f"{cli.apellido}, {cli.nombre}")
         if not f.domicilio_receptor and cli.calle:
@@ -345,25 +370,25 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
             c.drawRightString(width - 4.5 * cm, y_pos, _format_currency_ar(p_unit))
             c.drawRightString(width - 1.5 * cm, y_pos, _format_currency_ar(sub))
             y_pos -= 0.6 * cm
-    elif f.cobranza:
+    elif cob_eff and int(f.tipo_comprobante) not in CODIGOS_NOTA_CREDITO:
         es_penalty = False
-        if f.cobranza.cuota and f.cobranza.cuota.credito:
-            credito = f.cobranza.cuota.credito
+        if cob_eff.cuota and cob_eff.cuota.credito:
+            credito = cob_eff.cuota.credito
             c_tipo = getattr(credito.tipo_credito, "value", str(credito.tipo_credito))
             if "PENALTY" in c_tipo:
                 es_penalty = True
 
-        if f.cobranza.capital and float(f.cobranza.capital) > 0:
+        if cob_eff.capital and float(cob_eff.capital) > 0:
             label_capital = "Penalty" if es_penalty else "Capital"
-            cap_val = float(f.cobranza.capital)
+            cap_val = float(cob_eff.capital)
             c.drawString(1.5 * cm, y_pos, label_capital)
             c.drawRightString(width - 7.5 * cm, y_pos, "1")
             c.drawRightString(width - 4.5 * cm, y_pos, _format_currency_ar(cap_val))
             c.drawRightString(width - 1.5 * cm, y_pos, _format_currency_ar(cap_val))
             y_pos -= 0.6 * cm
 
-        monto_interes = float(f.cobranza.interes or 0)
-        monto_iva = float(getattr(f.cobranza, "iva", 0) or 0)
+        monto_interes = float(cob_eff.interes or 0)
+        monto_iva = float(getattr(cob_eff, "iva", 0) or 0)
         monto_mostrar = monto_interes if info_tipo["discrimina_iva"] else (monto_interes + monto_iva)
         if monto_mostrar > 0:
             label_interes = "Penalty" if es_penalty else "Interés Financiero"
@@ -429,10 +454,10 @@ def generar_factura_pdf_bytes(f: Factura, company_data_db) -> bytes:
 
     # Observaciones (columna izquierda, separada por encima de la línea del QR)
     obs_text = f.observaciones
-    if not obs_text and f.cobranza and f.cobranza.cuota and f.cobranza.cuota.credito:
+    if not obs_text and cob_eff and cob_eff.cuota and cob_eff.cuota.credito:
         obs_text = (
-            f"Cancelación de Cuota {f.cobranza.cuota.nro_cuota} "
-            f"correspondiente al Crédito Nro. {f.cobranza.cuota.credito.id}"
+            f"Cancelación de Cuota {cob_eff.cuota.nro_cuota} "
+            f"correspondiente al Crédito Nro. {cob_eff.cuota.credito.id}"
         )
     if obs_text:
         obs_clean = html.unescape(str(obs_text)).strip()
@@ -985,10 +1010,17 @@ def emitir_factura_individual(
     cbu_emisor_val = payload.cbu_emisor or arca_service.config.get("cbu_fce_default") or None
     estado_arca_val = "MOCK" if arca_service.use_mock else f"AUTORIZADA_{arca_service.environment.upper()}"
     obs_val = (payload.observaciones or "").strip() or None
+    if fact_asoc is not None and payload.tipo_comprobante in CODIGOS_NOTA_CREDITO:
+        cob_origen_id = fact_asoc.cobranza_id or fact_asoc.cobranza_id_origen
+        origen_val = "COBRANZA" if cob_origen_id is not None else "FINANZAS"
+    else:
+        cob_origen_id = None
+        origen_val = "FINANZAS"
 
     nueva_factura = Factura(
         cobranza_id=None,
-        origen="FINANZAS",
+        cobranza_id_origen=cob_origen_id,
+        origen=origen_val,
         punto_venta=res_arca["punto_venta"],
         tipo_comprobante=res_arca["tipo_comprobante"],
         nro_comprobante=res_arca["nro_comprobante"],
@@ -1028,6 +1060,9 @@ def emitir_factura_individual(
     )
     try:
         db.add(nueva_factura)
+        db.flush()
+        if fact_asoc is not None and payload.tipo_comprobante in CODIGOS_NOTA_CREDITO:
+            aplicar_reapertura_si_nc_cubre_100(db, fact_asoc, nueva_factura)
         db.commit()
         db.refresh(nueva_factura)
     except Exception as db_exc:
@@ -1036,7 +1071,9 @@ def emitir_factura_individual(
             res_arca,
             str(db_exc),
             extra_data={
-                "origen": "FINANZAS",
+                "origen": origen_val,
+                "cobranza_id": None,
+                "cobranza_id_origen": cob_origen_id,
                 "concepto_arca": payload.concepto_arca,
                 "fecha_servicio_desde": fecha_serv_desde,
                 "fecha_servicio_hasta": fecha_serv_hasta,
@@ -1155,22 +1192,25 @@ def get_facturas_emitidas(
     facturas = query.order_by(Factura.fecha_emision.desc(), Factura.id.desc()).all()
 
     # Calcular Notas de Crédito emitidas asociadas a cada comprobante para determinar saldo pendiente / anulación total
-    factura_ids = [f.id for f in facturas]
+    factura_ids = [int(f.id) for f in facturas]
     nc_por_comprobante: dict[int, float] = {}
-    if factura_ids:
+    for idx in range(0, len(factura_ids), 500):
+        chunk = factura_ids[idx : idx + 500]
         ncs_asociadas = (
             db.query(Factura.comprobante_asociado_id, Factura.importe_total)
             .filter(
-                Factura.comprobante_asociado_id.in_(factura_ids),
+                Factura.comprobante_asociado_id.in_(chunk),
                 Factura.tipo_comprobante.in_(CODIGOS_NOTA_CREDITO),
             )
             .all()
         )
         for comp_id, imp in ncs_asociadas:
             if comp_id is not None:
-                nc_por_comprobante[comp_id] = round(
-                    nc_por_comprobante.get(comp_id, 0.0) + float(imp or 0.0), 2
+                nc_por_comprobante[int(comp_id)] = round(
+                    nc_por_comprobante.get(int(comp_id), 0.0) + float(imp or 0.0), 2
                 )
+
+    cobranzas_origen_map = _load_cobranzas_origen_map(db, facturas)
 
     items = []
     total_facturado_neto = 0.0
@@ -1181,13 +1221,18 @@ def get_facturas_emitidas(
 
     for f in facturas:
         info = get_info_tipo_comprobante(f.tipo_comprobante)
-        bd = _extract_factura_breakdown(f)
+        cob_eff = f.cobranza or (
+            cobranzas_origen_map.get(int(f.cobranza_id_origen))
+            if f.cobranza_id_origen is not None
+            else None
+        )
+        bd = _extract_factura_breakdown(f, cobranza_origen=cob_eff)
         es_nc = f.tipo_comprobante in CODIGOS_NOTA_CREDITO
         signo = -1.0 if es_nc else 1.0
 
         razon_social = f.razon_social_receptor
-        if not razon_social and f.cobranza and f.cobranza.cuota and f.cobranza.cuota.credito and f.cobranza.cuota.credito.cliente:
-            cli = f.cobranza.cuota.credito.cliente
+        if not razon_social and cob_eff and cob_eff.cuota and cob_eff.cuota.credito and cob_eff.cuota.credito.cliente:
+            cli = cob_eff.cuota.credito.cliente
             razon_social = f"{cli.apellido}, {cli.nombre}"
         razon_social = razon_social or "Consumidor Final"
 
@@ -1216,9 +1261,10 @@ def get_facturas_emitidas(
 
         items.append({
             "id": f.id,
-            "origen": f.origen or ("COBRANZA" if f.cobranza_id else "FINANZAS"),
+            "origen": f.origen or ("COBRANZA" if (f.cobranza_id or f.cobranza_id_origen) else "FINANZAS"),
             "estado_arca": estado_arca_val,
             "cobranza_id": f.cobranza_id,
+            "cobranza_id_origen": f.cobranza_id_origen,
             "punto_venta": f.punto_venta,
             "tipo_comprobante": f.tipo_comprobante,
             "tipo_comprobante_nombre": info["nombre"],
@@ -1230,6 +1276,7 @@ def get_facturas_emitidas(
             "tipo_doc_receptor": f.tipo_doc_receptor or "CUIT",
             "cuit_cliente": f.cuit_cliente,
             "razon_social_receptor": razon_social,
+            "domicilio_receptor": f.domicilio_receptor,
             "condicion_iva_receptor": f.condicion_iva_receptor or "Consumidor Final",
             "provincia_id": f.provincia_id,
             "provincia_nombre": f.provincia.nombre if f.provincia else None,
@@ -1237,8 +1284,18 @@ def get_facturas_emitidas(
             "comprobante_asociado_str": f.comprobante_asociado_str,
             "importe_no_gravado": bd["importe_no_gravado"],
             "importe_exento": bd["importe_exento"],
+            "neto_gravado_0": bd["neto_gravado_0"],
+            "neto_gravado_21": bd["neto_gravado_21"],
+            "neto_gravado_105": bd["neto_gravado_105"],
+            "neto_gravado_27": bd["neto_gravado_27"],
             "neto_gravado": bd["neto_gravado_total"],
+            "iva_21": bd["iva_21"],
+            "iva_105": bd["iva_105"],
+            "iva_27": bd["iva_27"],
             "iva_total": bd["iva_total"],
+            "percepcion_iva": bd["percepcion_iva"],
+            "percepcion_iibb": bd["percepcion_iibb"],
+            "otros_impuestos": bd["otros_impuestos"],
             "otros_tributos": bd["otros_tributos_total"],
             "importe_total": bd["importe_total"],
             "monto_nc_aplicado": monto_nc_aplicado,
@@ -1281,7 +1338,15 @@ def descargar_pdf_individual(factura_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Comprobante no encontrado.")
 
     company_data_db = get_company_data(db)
-    pdf_bytes = generar_factura_pdf_bytes(factura, company_data_db)
+    cobranzas_origen_map = _load_cobranzas_origen_map(db, [factura])
+    cob_origen = (
+        cobranzas_origen_map.get(int(factura.cobranza_id_origen))
+        if factura.cobranza is None and factura.cobranza_id_origen is not None
+        else None
+    )
+    pdf_bytes = generar_factura_pdf_bytes(
+        factura, company_data_db, cobranza_origen=cob_origen
+    )
     info = get_info_tipo_comprobante(factura.tipo_comprobante)
     safe_tipo = info["nombre"].replace(" ", "_")
     filename = f"{safe_tipo}_{factura.punto_venta:04d}_{factura.nro_comprobante:08d}.pdf"
@@ -1397,8 +1462,12 @@ class ProcesarRequest(BaseModel):
     confirmar_real: bool = False
 
 
-@router.post("/procesar")
-def procesar_facturacion(request: ProcesarRequest, db: Session = Depends(get_db)):
+@router.post("/procesar", status_code=status.HTTP_202_ACCEPTED)
+def procesar_facturacion(
+    request: ProcesarRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario | None = Depends(get_current_user),
+):
     cfg = get_arca_config()
     if cfg.get("environment") in ("homologacion", "produccion") and not request.confirmar_real:
         raise HTTPException(
@@ -1408,28 +1477,210 @@ def procesar_facturacion(request: ProcesarRequest, db: Session = Depends(get_db)
                 "Debe confirmar explícitamente la emisión de facturas reales (confirmar_real=true)."
             ),
         )
-    res_lote = procesar_facturacion_pendiente(
+    user_eff = current_user if isinstance(current_user, Usuario) else None
+    lote = crear_y_lanzar_lote(
         db,
+        current_user=user_eff,
         cobranza_ids=request.cobranza_ids,
         fecha_emision=request.fecha_emision,
         punto_venta=request.punto_venta,
         tipo_comprobante=request.tipo_comprobante,
-        retornar_detalle=True,
     )
-    cantidad = res_lote["procesadas"]
-    errores = res_lote["errores"]
-    msg = f"Se procesaron {cantidad} facturas."
-    if res_lote.get("lote_abortado"):
-        msg += (
-            f" Lote detenido automáticamente por error global de conexión/configuración con ARCA: "
-            f"{res_lote.get('motivo_aborto')}"
-        )
-    elif errores:
-        msg += f" ({len(errores)} con error)."
     return {
-        "message": msg,
-        **res_lote,
+        "lote_id": lote.id,
+        "message": f"Lote de facturación #{lote.id} iniciado en segundo plano ({lote.total_items} cobranzas).",
+        "lote": build_lote_internal_projection(lote, user_eff, include_errors=False),
     }
+
+
+class AnularMasivoPreviewRequest(BaseModel):
+    lote_origen_id: Optional[int] = None
+    proceso_origen_id: Optional[int] = None
+    fecha_emision: Optional[date] = None
+
+
+class AnularMasivoRequest(BaseModel):
+    lote_origen_id: Optional[int] = None
+    proceso_origen_id: Optional[int] = None
+    fecha_emision: Optional[date] = None
+    motivo: Optional[str] = Field(default=None, max_length=500)
+    confirmar_real: bool = False
+
+
+@router.post("/anular-masivo/preview")
+def preview_anulacion_masiva_nc(
+    request: AnularMasivoPreviewRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(
+        require_role(
+            [
+                TipoRolEnum.ADMINISTRADOR,
+                TipoRolEnum.GERENTE,
+                TipoRolEnum.RESPONSABLE_FINANZAS,
+            ]
+        )
+    ),
+):
+    return preview_lote_anulacion_nc(
+        db,
+        lote_origen_id=request.lote_origen_id,
+        proceso_origen_id=request.proceso_origen_id,
+        fecha_emision=request.fecha_emision,
+    )
+
+
+@router.post("/anular-masivo", status_code=status.HTTP_202_ACCEPTED)
+def iniciar_anulacion_masiva_nc(
+    request: AnularMasivoRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(
+        require_role(
+            [
+                TipoRolEnum.ADMINISTRADOR,
+                TipoRolEnum.GERENTE,
+                TipoRolEnum.RESPONSABLE_FINANZAS,
+            ]
+        )
+    ),
+):
+    cfg = get_arca_config()
+    if cfg.get("environment") in ("homologacion", "produccion") and not request.confirmar_real:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"El sistema está en modo '{cfg.get('environment').upper()}'. "
+                "Debe confirmar explícitamente la emisión de Notas de Crédito reales (confirmar_real=true)."
+            ),
+        )
+    user_eff = current_user if isinstance(current_user, Usuario) else None
+    lote = iniciar_lote_anulacion_nc(
+        db,
+        current_user=user_eff,
+        lote_origen_id=request.lote_origen_id,
+        proceso_origen_id=request.proceso_origen_id,
+        fecha_emision=request.fecha_emision,
+        motivo=request.motivo,
+    )
+    return {
+        "lote_id": lote.id,
+        "message": f"Lote de anulación con Notas de Crédito #{lote.id} iniciado en segundo plano ({lote.total_items} comprobantes).",
+        "lote": build_lote_internal_projection(lote, user_eff, include_errors=False, db=db),
+    }
+
+
+@router.get("/lotes")
+def get_lotes_facturacion(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    tipo_lote: Optional[str] = None,
+    estado: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(
+        require_role(
+            [
+                TipoRolEnum.ADMINISTRADOR,
+                TipoRolEnum.GERENTE,
+                TipoRolEnum.AUDITOR,
+                TipoRolEnum.RESPONSABLE_FINANZAS,
+            ]
+        )
+    ),
+):
+    recuperar_lotes_estancados(db)
+    query = db.query(LoteFacturacion).options(joinedload(LoteFacturacion.proceso_origen))
+    if tipo_lote:
+        query = query.filter(LoteFacturacion.tipo_lote == tipo_lote.strip().upper())
+    if estado:
+        query = query.filter(LoteFacturacion.estado == estado.strip().upper())
+
+    total = query.count()
+    lotes = query.order_by(LoteFacturacion.id.desc()).offset(skip).limit(limit).all()
+    items = [
+        build_lote_internal_projection(l, current_user, include_errors=False, db=db)
+        for l in lotes
+    ]
+    return {"items": items, "total": total}
+
+
+@router.get("/lotes/activo")
+def get_lote_facturacion_activo(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    recuperar_lotes_estancados(db)
+    lote = (
+        db.query(LoteFacturacion)
+        .filter(LoteFacturacion.estado.in_(ACTIVE_BATCH_ESTADOS))
+        .order_by(LoteFacturacion.id.desc())
+        .first()
+    )
+    if lote is None:
+        return {"activo": False, "lote": None}
+
+    if is_external_user(current_user):
+        return {
+            "activo": True,
+            "lote": build_lote_external_projection(lote, active=True),
+        }
+
+    return {
+        "activo": True,
+        "lote": build_lote_internal_projection(lote, current_user, include_errors=False),
+    }
+
+
+@router.get("/lotes/{lote_id:int}")
+def get_lote_facturacion_detalle(
+    lote_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    lote = db.query(LoteFacturacion).filter(LoteFacturacion.id == lote_id).first()
+    if lote is None:
+        raise HTTPException(status_code=404, detail="Lote de facturación no encontrado.")
+
+    if is_external_user(current_user):
+        return build_lote_external_projection(lote)
+
+    return build_lote_internal_projection(lote, current_user, include_errors=True, db=db)
+
+
+@router.post("/lotes/{lote_id:int}/cancelar")
+def cancelar_lote_facturacion(
+    lote_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    lote = db.query(LoteFacturacion).filter(LoteFacturacion.id == lote_id).first()
+    if lote is None:
+        raise HTTPException(status_code=404, detail="Lote de facturación no encontrado.")
+
+    is_initiator = (
+        current_user.id is not None and lote.iniciado_por_usuario_id == current_user.id
+    )
+    is_admin = get_user_role_enum(current_user) == TipoRolEnum.ADMINISTRADOR
+    if not (is_initiator or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo quien inició el lote o un Administrador puede cancelarlo.",
+        )
+
+    if lote.estado == "CANCELADO":
+        return build_lote_internal_projection(lote, current_user, include_errors=False)
+
+    if lote.estado not in ACTIVE_BATCH_ESTADOS:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El lote ya finalizó y no puede cancelarse.",
+        )
+
+    lote.cancelacion_solicitada = True
+    lote.cancelado_por_usuario_id = current_user.id
+    lote.cancelado_por_nombre = current_user.nombre_completo or current_user.email
+    db.commit()
+    db.refresh(lote)
+
+    return build_lote_internal_projection(lote, current_user, include_errors=False)
 
 
 @router.get("/libro-iva")
@@ -1453,14 +1704,19 @@ def descargar_libro_iva(
         query = query.filter(Factura.fecha_emision <= fecha_hasta)
 
     facturas = query.order_by(Factura.fecha_emision.asc(), Factura.id.asc()).all()
+    cobranzas_origen_map = _load_cobranzas_origen_map(db, facturas)
 
     data = []
     for f in facturas:
         info = get_info_tipo_comprobante(f.tipo_comprobante)
-        bd = _extract_factura_breakdown(f)
+        cobranza = f.cobranza or (
+            cobranzas_origen_map.get(int(f.cobranza_id_origen))
+            if f.cobranza_id_origen is not None
+            else None
+        )
+        bd = _extract_factura_breakdown(f, cobranza_origen=cobranza)
         signo = -1.0 if f.tipo_comprobante in CODIGOS_NOTA_CREDITO else 1.0
 
-        cobranza = f.cobranza
         cuota = cobranza.cuota if cobranza else None
         credito = cuota.credito if cuota else None
         socio = credito.socio_originador if credito else None
@@ -1471,7 +1727,7 @@ def descargar_libro_iva(
 
         data.append({
             "Fecha": f.fecha_emision.strftime("%d/%m/%Y"),
-            "Origen": f.origen or ("COBRANZA" if f.cobranza_id else "FINANZAS"),
+            "Origen": f.origen or ("COBRANZA" if (f.cobranza_id or f.cobranza_id_origen) else "FINANZAS"),
             "Tipo Comprobante": info["nombre"],
             "Punto Venta": f.punto_venta,
             "Nro Comprobante": f.nro_comprobante,
@@ -1527,14 +1783,22 @@ def descargar_pdfs_masivo(
         query = query.filter(Factura.fecha_emision <= fecha_hasta)
 
     facturas = query.all()
+    cobranzas_origen_map = _load_cobranzas_origen_map(db, facturas)
 
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "a", zipfile.ZIP_DEFLATED, False) as zip_file:
         for f in facturas:
-            pdf_bytes = generar_factura_pdf_bytes(f, company_data_db)
+            cob_eff = f.cobranza or (
+                cobranzas_origen_map.get(int(f.cobranza_id_origen))
+                if f.cobranza_id_origen is not None
+                else None
+            )
+            pdf_bytes = generar_factura_pdf_bytes(
+                f, company_data_db, cobranza_origen=cob_eff
+            )
             nro_credito_str = ""
-            if f.cobranza and f.cobranza.cuota and f.cobranza.cuota.credito:
-                nro_credito_str = f"_Credito_{f.cobranza.cuota.credito.id}"
+            if cob_eff and cob_eff.cuota and cob_eff.cuota.credito:
+                nro_credito_str = f"_Credito_{cob_eff.cuota.credito.id}"
             c_cuil_str = f"_CUIT_{f.cuit_cliente}" if f.cuit_cliente else ""
             info = get_info_tipo_comprobante(f.tipo_comprobante)
             safe_tipo = info["nombre"].replace(" ", "_")
@@ -1749,6 +2013,7 @@ def generar_contabilium_csv_bytes(
     codigo_cuenta_contable: Optional[str] = None,
     forma_pago: Optional[str] = None,
     arca_config: Optional[dict[str, Any]] = None,
+    cobranzas_origen_map: Optional[dict[int, Cobranza]] = None,
 ) -> bytes:
     """
     Genera el archivo CSV compatible con Contabilium (36 columnas exactas,
@@ -1782,8 +2047,12 @@ def generar_contabilium_csv_bytes(
 
     for f in facturas:
         info = get_info_tipo_comprobante(f.tipo_comprobante)
-        bd = _extract_factura_breakdown(f)
-        cob = f.cobranza
+        cob = f.cobranza or (
+            cobranzas_origen_map.get(int(f.cobranza_id_origen))
+            if cobranzas_origen_map and f.cobranza_id_origen is not None
+            else None
+        )
+        bd = _extract_factura_breakdown(f, cobranza_origen=cob)
         cuota = cob.cuota if cob else None
         credito = cuota.credito if cuota else None
         cli = credito.cliente if credito else None
@@ -1812,7 +2081,9 @@ def generar_contabilium_csv_bytes(
         cli_cuil_digits = re.sub(r"\D", "", str(cli.cuil or "")) if cli is not None else ""
         f_doc_digits = re.sub(r"\D", "", str(f.cuit_cliente or ""))
         f_tipo_upper = str(f.tipo_doc_receptor or "").strip().upper()
-        origen_eff = str(f.origen or ("COBRANZA" if f.cobranza_id else "FINANZAS")).strip().upper()
+        origen_eff = str(
+            f.origen or ("COBRANZA" if (f.cobranza_id or f.cobranza_id_origen) else "FINANZAS")
+        ).strip().upper()
 
         if (
             cond_iva == "CF"
@@ -1994,12 +2265,14 @@ def descargar_contabilium_csv(
         query = query.filter(Factura.fecha_emision <= fecha_hasta)
 
     facturas = query.order_by(Factura.fecha_emision.asc(), Factura.id.asc()).all()
+    cobranzas_origen_map = _load_cobranzas_origen_map(db, facturas)
 
     csv_bytes = generar_contabilium_csv_bytes(
         facturas,
         codigo_cuenta_contable=codigo_cuenta_contable,
         forma_pago=forma_pago,
         arca_config=cfg,
+        cobranzas_origen_map=cobranzas_origen_map,
     )
     return Response(
         content=csv_bytes,

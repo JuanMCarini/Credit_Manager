@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { useFacturacionLoteStore } from '../store/useFacturacionLoteStore';
 
 const API_URL = ""; // Vite proxy will handle /api
 
@@ -48,6 +49,11 @@ axiosClient.interceptors.response.use(
   async (error) => {
     console.error("API Error:", error.response || error.message);
     
+    // Trigger global billing lock immediately on 423 Locked without triggering 401 logout
+    if (error.response && error.response.status === 423) {
+      useFacturacionLoteStore.getState().triggerLockFrom423();
+    }
+
     // Redirect to login if token is expired or unauthorized
     if (error.response && error.response.status === 401) {
       const requestUrl = error.config?.url || '';
@@ -84,6 +90,7 @@ axiosClient.interceptors.response.use(
 
         if (!isRedirecting401) {
           isRedirecting401 = true;
+          useFacturacionLoteStore.getState().resetAll();
           alert("Su sesión ha expirado por inactividad. Por favor, vuelva a iniciar sesión.");
           localStorage.removeItem('token');
           localStorage.removeItem('user');

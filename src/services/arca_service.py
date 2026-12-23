@@ -353,10 +353,18 @@ def reconciliar_cae_contingencia(db) -> dict[str, Any]:
     """
     Reprocesa los registros de data/certs/arca/cae_recovery.jsonl e inserta en
     PostgreSQL los comprobantes con CAE otorgado que aún no existan en `facturas`.
-    Si el registro pertenece a una cobranza (`cobranza_id`), marca `facturada = True`.
+    Si el registro pertenece a una cobranza (`cobranza_id`) y no es Nota de Crédito,
+    marca `facturada = True` y preserva `cobranza_id_origen`.
+    Si el registro es Nota de Crédito, lo inserta con `cobranza_id = None`,
+    `cobranza_id_origen` y `comprobante_asociado_id`, sin marcar `cob.facturada = True`,
+    y ejecuta la reapertura automática si cubre el 100% de la factura asociada.
     """
     from src.database.models.creditos.cobranzas import Cobranza
-    from src.database.models.creditos.facturacion import Factura
+    from src.database.models.creditos.facturacion import (
+        CODIGOS_NOTA_CREDITO,
+        Factura,
+    )
+    from src.logic.creditos.facturacion import aplicar_reapertura_si_nc_cubre_100
 
     recovery_path = ARCA_CERTS_DIR / "cae_recovery.jsonl"
     if not recovery_path.is_file():
@@ -385,8 +393,70 @@ def reconciliar_cae_contingencia(db) -> dict[str, Any]:
                 if not cae_val:
                     raise ValueError("Registro de contingencia sin CAE válido.")
 
+                es_nc = tipo_val in CODIGOS_NOTA_CREDITO
                 cob_id_raw = item.get("cobranza_id")
                 cob_id = int(cob_id_raw) if cob_id_raw is not None else None
+                cob_id_origen_raw = item.get("cobranza_id_origen")
+                cob_id_origen = (
+                    int(cob_id_origen_raw) if cob_id_origen_raw is not None else cob_id
+                )
+
+                comp_asoc_id_raw = item.get("comprobante_asociado_id")
+                comp_asoc_id = (
+                    int(comp_asoc_id_raw) if comp_asoc_id_raw is not None else None
+                )
+                comp_asoc_str = item.get("comprobante_asociado_str")
+
+                fact_asoc = None
+                if es_nc:
+                    if comp_asoc_id is not None:
+                        fact_asoc = (
+                            db.query(Factura).filter(Factura.id == comp_asoc_id).first()
+                        )
+                    if fact_asoc is None and comp_asoc_str:
+                        parsed_ca = _parse_comprobante_asociado_str(
+                            comp_asoc_str, tipo_val, pv_val
+                        )
+                        if parsed_ca:
+                            fact_asoc = (
+                                db.query(Factura)
+                                .filter(
+                                    Factura.punto_venta == int(parsed_ca["punto_venta"]),
+                                    Factura.tipo_comprobante
+                                    == int(parsed_ca["tipo_comprobante"]),
+                                    Factura.nro_comprobante
+                                    == int(parsed_ca["nro_comprobante"]),
+                                )
+                                .first()
+                            )
+                            if fact_asoc is not None:
+                                comp_asoc_id = fact_asoc.id
+                    if fact_asoc is None and isinstance(
+                        item.get("comprobante_asociado"), dict
+                    ):
+                        ca_dict = item["comprobante_asociado"]
+                        if (
+                            ca_dict.get("punto_venta") is not None
+                            and ca_dict.get("tipo_comprobante") is not None
+                            and ca_dict.get("nro_comprobante") is not None
+                        ):
+                            fact_asoc = (
+                                db.query(Factura)
+                                .filter(
+                                    Factura.punto_venta == int(ca_dict["punto_venta"]),
+                                    Factura.tipo_comprobante
+                                    == int(ca_dict["tipo_comprobante"]),
+                                    Factura.nro_comprobante
+                                    == int(ca_dict["nro_comprobante"]),
+                                )
+                                .first()
+                            )
+                            if fact_asoc is not None:
+                                comp_asoc_id = fact_asoc.id
+                    if fact_asoc is not None and cob_id_origen is None:
+                        cob_id_origen = (
+                            fact_asoc.cobranza_id or fact_asoc.cobranza_id_origen
+                        )
 
                 existente = (
                     db.query(Factura)
@@ -398,20 +468,54 @@ def reconciliar_cae_contingencia(db) -> dict[str, Any]:
                     .first()
                 )
                 if existente:
-                    if cob_id is not None:
+                    if es_nc:
+                        if existente.cobranza_id is not None:
+                            existente.cobranza_id = None
+                        if cob_id_origen is not None:
+                            if existente.cobranza_id_origen is None:
+                                existente.cobranza_id_origen = cob_id_origen
+                            existente.origen = "COBRANZA"
+                        if existente.comprobante_asociado_id is None and comp_asoc_id is not None:
+                            existente.comprobante_asociado_id = comp_asoc_id
+                        if fact_asoc is None and existente.comprobante_asociado_id is not None:
+                            fact_asoc = (
+                                db.query(Factura)
+                                .filter(Factura.id == existente.comprobante_asociado_id)
+                                .first()
+                            )
+                        if fact_asoc is not None:
+                            aplicar_reapertura_si_nc_cubre_100(db, fact_asoc, existente)
+                        db.commit()
+                    elif cob_id is not None:
+                        if existente.cobranza_id_origen is None:
+                            existente.cobranza_id_origen = cob_id
                         cob = db.query(Cobranza).filter(Cobranza.id == cob_id).first()
                         if cob and not cob.facturada:
                             cob.facturada = True
-                            db.commit()
+                        db.commit()
                     reconciliadas += 1
                     continue
 
                 fecha_emision_val = _parse_recovery_date(item.get("fecha_emision")) or date.today()
                 venc_cae_val = _parse_recovery_date(item.get("vencimiento_cae"))
 
+                if es_nc:
+                    origen_val = (
+                        "COBRANZA"
+                        if cob_id_origen is not None
+                        else (item.get("origen") or "FINANZAS")
+                    )
+                    cob_id_persist = None
+                else:
+                    origen_val = item.get("origen") or (
+                        "COBRANZA" if cob_id is not None else "FINANZAS"
+                    )
+                    cob_id_persist = cob_id
+
                 fac = Factura(
-                    cobranza_id=cob_id,
-                    origen=item.get("origen") or ("COBRANZA" if cob_id is not None else "FINANZAS"),
+                    cobranza_id=cob_id_persist,
+                    cobranza_id_origen=cob_id_origen,
+                    origen=origen_val,
                     punto_venta=pv_val,
                     tipo_comprobante=tipo_val,
                     nro_comprobante=nro_val,
@@ -427,8 +531,8 @@ def reconciliar_cae_contingencia(db) -> dict[str, Any]:
                     condicion_iva_receptor=item.get("condicion_iva_receptor"),
                     condicion_iva_receptor_id=item.get("condicion_iva_receptor_id"),
                     provincia_id=item.get("provincia_id"),
-                    comprobante_asociado_id=item.get("comprobante_asociado_id"),
-                    comprobante_asociado_str=item.get("comprobante_asociado_str"),
+                    comprobante_asociado_id=comp_asoc_id,
+                    comprobante_asociado_str=comp_asoc_str,
                     cbu_emisor=item.get("cbu_emisor"),
                     importe_no_gravado=float(item.get("importe_no_gravado") or 0.0),
                     importe_exento=float(item.get("importe_exento") or 0.0),
@@ -450,7 +554,11 @@ def reconciliar_cae_contingencia(db) -> dict[str, Any]:
                     observaciones=item.get("observaciones"),
                 )
                 db.add(fac)
-                if cob_id is not None:
+                db.flush()
+                if es_nc:
+                    if fact_asoc is not None:
+                        aplicar_reapertura_si_nc_cubre_100(db, fact_asoc, fac)
+                elif cob_id is not None:
                     cob = db.query(Cobranza).filter(Cobranza.id == cob_id).first()
                     if cob:
                         cob.facturada = True

@@ -56,6 +56,7 @@ from src.api.dependencies.auth import enforce_rbac, get_current_user
 from src.api.routes.system import download_uploaded_file, PUBLIC_ASSETS_DIR, UPLOADS_BASE_DIR
 from src.database.models.auth import Usuario
 from src.api.scheduler import advisory_file_lock, start_scheduler, stop_scheduler
+from src.logic.creditos.facturacion_lotes import stop_all_lote_workers
 from src.database.seed_admin import seed_admin
 from src.database.seed_geography import seed_provincias
 from src.database.seed_conceptos import seed_conceptos
@@ -129,8 +130,12 @@ async def lifespan(app: FastAPI):
             ensure_creditos_schema(engine)
             from src.database.models.creditos.clientes import ensure_empleadores_socio_schema
             ensure_empleadores_socio_schema(engine)
-            from src.database.models.creditos.facturacion import ensure_facturas_schema
+            from src.database.models.creditos.facturacion import (
+                ensure_facturas_schema,
+                ensure_lotes_facturacion_schema,
+            )
             ensure_facturas_schema(engine)
+            ensure_lotes_facturacion_schema(engine)
             from src.database.models.socios import ensure_tasas_comisiones_schema, ensure_socios_anticipos_schema
             ensure_tasas_comisiones_schema(engine)
             ensure_socios_anticipos_schema(engine)
@@ -164,6 +169,7 @@ async def lifespan(app: FastAPI):
     yield
     # Shutdown
     stop_scheduler()
+    stop_all_lote_workers(timeout=5.0)
 
 
 _is_production = API_SETTINGS.env.strip().lower() == "production"

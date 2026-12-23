@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from src.services.repet import sync_repet_data
 from src.database.connection import get_db
+from src.logic.creditos.facturacion_lotes import recuperar_lotes_estancados
 
 logger = logging.getLogger(__name__)
 
@@ -109,13 +110,36 @@ async def job_sync_repet():
         db.close()
 
 
+def job_recover_stale_facturacion_lotes():
+    """Recupera periódicamente lotes de facturación cuyo heartbeat haya caducado."""
+    db_gen = get_db()
+    db = next(db_gen)
+    try:
+        recovered = recuperar_lotes_estancados(db)
+        if recovered:
+            logger.warning(f"Lotes de facturación estancados recuperados automáticamente: {recovered}")
+    except Exception as exc:
+        logger.exception(f"Error en recuperación periódica de lotes de facturación: {exc}")
+    finally:
+        db.close()
+
+
 def start_scheduler():
     """Inicializa el cron job de forma idempotente."""
     # Ejecutar todos los días a las 03:00 AM
     scheduler.add_job(job_sync_repet, 'cron', hour=3, minute=0, id='sync_repet_daily', replace_existing=True)
+    scheduler.add_job(
+        job_recover_stale_facturacion_lotes,
+        'interval',
+        seconds=15,
+        id='recover_stale_facturacion_lotes',
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
     if not scheduler.running:
         scheduler.start()
-        logger.info("Scheduler de tareas en segundo plano iniciado (RePET cron job programado).")
+        logger.info("Scheduler de tareas en segundo plano iniciado (RePET y recuperación de lotes de facturación).")
 
 
 def stop_scheduler():
