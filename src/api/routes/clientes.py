@@ -15,7 +15,12 @@ from src.database import (
     HistorialEstadoCliente,
     HistorialEstadoCredito,
 )
-from src.database.models import SocioComercial, ESTADOS_PRE_APROBACION_VALUES
+from src.database.models import (
+    SocioComercial,
+    ESTADOS_PRE_APROBACION_VALUES,
+    RepetAuditLog,
+    RiesgoCliente,
+)
 from src.database.models.creditos.clientes import Referido
 from src.database.models.creditos.perfil_trans import PerfilTransaccional
 from src.api.schemas.clientes import ClienteCreate, HistorialEstadoClienteOut
@@ -41,40 +46,46 @@ def create_cliente(
         referidos_data = data.pop("referidos", [])
         motivo_estado = data.pop("motivo_estado", None)
         nuevo_cliente = Cliente(**data)
-        
+        for ref in referidos_data:
+            nuevo_cliente.referidos.append(Referido(**ref))
+
+        db.add(nuevo_cliente)
+        db.flush()
+
         # Screening RePET automatizado
         from src.services.repet import screen_person, sync_repet_data
         import asyncio
         import logging
         logger = logging.getLogger(__name__)
+        user = _resolve_user(current_user)
         full_name = f"{nuevo_cliente.nombre} {nuevo_cliente.apellido}"
         try:
             # Screening contra base local RePET (sincronizada en background)
-            repet_result = screen_person(db, full_name=full_name, cuil_cliente=nuevo_cliente.cuil, user_id=current_user.id)
+            repet_result = screen_person(
+                db,
+                full_name=full_name,
+                cuil_cliente=nuevo_cliente.cuil,
+                user_id=user.id if user else None,
+                commit=False,
+            )
             if repet_result.get("status") == "ALERT":
                 nuevo_cliente.repet = True
         except Exception as e:
             logger.error(f"Error interno en screening RePET (alta cliente): {str(e)}")
             # Permitimos que continúe y se complete manualmente si hubo falla del servicio
-        
-        for ref in referidos_data:
-            nuevo_cliente.referidos.append(Referido(**ref))
-            
-        db.add(nuevo_cliente)
-        db.commit()
-        db.refresh(nuevo_cliente)
 
         # Registrar estado inicial en historial
         registrar_cambio_estado_cliente(
             db=db,
             cliente=nuevo_cliente,
             nuevo_estado=nuevo_cliente.estado or EstadoClienteEnum.ACTIVO,
-            usuario_id=current_user.id if current_user else None,
+            usuario_id=user.id if user else None,
             origen="ALTA_CLIENTE",
             motivo=motivo_estado or "Alta inicial de cliente",
             forzar_registro=True
         )
         db.commit()
+        db.refresh(nuevo_cliente)
 
         return {"status": "success", "message": "Cliente creado exitosamente", "cuil": nuevo_cliente.cuil, "repet": nuevo_cliente.repet}
     except IntegrityError as e:
@@ -763,12 +774,24 @@ def update_cliente(
                             origen="CASCADA_CLIENTE"
                         )
             
+        if referidos_data is not None:
+            cliente.referidos = [Referido(**ref) for ref in referidos_data]
+
+        db.flush()
+
         import asyncio
         from src.services.repet import screen_person, sync_repet_data
+        user = _resolve_user(current_user)
         try:
             # Screening contra base local RePET (sincronizada en background)
             full_name = f"{cliente.nombre} {cliente.apellido}"
-            repet_result = screen_person(db, full_name=full_name, cuil_cliente=cliente.cuil, user_id=current_user.id)
+            repet_result = screen_person(
+                db,
+                full_name=full_name,
+                cuil_cliente=cliente.cuil,
+                user_id=user.id if user else None,
+                commit=False,
+            )
             if repet_result.get("status") == "ALERT":
                 cliente.repet = True
             else:
@@ -778,9 +801,6 @@ def update_cliente(
         except Exception as e:
             import logging
             logging.getLogger(__name__).error(f"Error sincronizando RePET en update_cliente: {str(e)}")
-            
-        if referidos_data is not None:
-            cliente.referidos = [Referido(**ref) for ref in referidos_data]
             
         db.commit()
         db.refresh(cliente)
@@ -792,6 +812,8 @@ def update_cliente(
             raise HTTPException(status_code=400, detail="El ID de Provincia o Empleador ingresado no existe en la base de datos.")
         elif "unique" in error_msg:
             raise HTTPException(status_code=400, detail="Error de integridad. El CUIL o Documento ingresado ya está registrado por otro cliente.")
+        else:
+            raise HTTPException(status_code=400, detail=f"Error de base de datos: {str(e.orig)}")
     except HTTPException:
         db.rollback()
         raise
@@ -855,17 +877,23 @@ def delete_cliente(
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
     # Chequear manualmente si tiene créditos para evitar errores de SQLAlchemy de Foreign Keys nulos
-    has_credits = db.query(Credito).filter(Credito.cliente_cuil == cuil).first()
+    target_cuil = cliente.cuil
+    has_credits = db.query(Credito).filter(Credito.cliente_cuil == target_cuil).first()
     if has_credits:
-        raise HTTPException(status_code=400, detail="No se puede borrar este cliente porque ya tiene préstamos o cuotas asociadas en el historial.")
+        raise HTTPException(status_code=400, detail="No se puede borrar este cliente porque ya tiene solicitudes rechazadas, préstamos o cuotas asociadas en el historial.")
         
     try:
-        db.delete(cliente)
+        db.query(Referido).filter(Referido.cliente_cuil == target_cuil).delete(synchronize_session="fetch")
+        db.query(PerfilTransaccional).filter(PerfilTransaccional.cuil_cliente == target_cuil).delete(synchronize_session="fetch")
+        db.query(RiesgoCliente).filter(RiesgoCliente.cuil_cliente == target_cuil).delete(synchronize_session="fetch")
+        db.query(RepetAuditLog).filter(RepetAuditLog.cuil_cliente == target_cuil).delete(synchronize_session="fetch")
+        db.query(HistorialEstadoCliente).filter(HistorialEstadoCliente.cliente_cuil == target_cuil).delete(synchronize_session="fetch")
+        db.query(Cliente).filter(Cliente.cuil == target_cuil).delete(synchronize_session="fetch")
         db.commit()
         return {"status": "success", "message": "Cliente eliminado exitosamente"}
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=400, detail="No se puede borrar este cliente porque ya tiene préstamos o cuotas asociadas en el historial.")
+        raise HTTPException(status_code=400, detail="No se puede borrar este cliente porque ya tiene solicitudes rechazadas, préstamos o cuotas asociadas en el historial.")
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error inesperado al borrar el cliente: {str(e)}")

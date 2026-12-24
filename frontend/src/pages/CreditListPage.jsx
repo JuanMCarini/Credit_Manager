@@ -38,6 +38,7 @@ const CreditListPage = () => {
   const { user } = useAuthStore();
 
   const role = getUserRole(user);
+  const isAdmin = role === 'Administrador';
   const isExternal = isExternalUser(user);
   const isComercializador = role === 'Comercializador';
   const isExtSupervisor = isExternalSupervisor(user);
@@ -599,6 +600,17 @@ const CreditListPage = () => {
 
                   const isBusy = actionLoadingId === c.ID;
 
+                  const canDeleteCredito =
+                    ['APROBADO', 'FIRMADO'].includes(estado) ||
+                    (estado === 'RECHAZADO' && isAdmin);
+                  const deleteCreditoTitle = canDeleteCredito
+                    ? 'Eliminar'
+                    : estado === 'RECHAZADO'
+                      ? 'Solo el Administrador puede eliminar solicitudes o créditos en estado RECHAZADO'
+                      : isAdmin
+                        ? 'Solo se puede eliminar en estado APROBADO, FIRMADO o RECHAZADO'
+                        : 'Solo se puede eliminar en estado APROBADO o FIRMADO';
+
                   const hasWorkflowActions =
                     canEditRequest ||
                     canSendAnalysis ||
@@ -785,18 +797,14 @@ const CreditListPage = () => {
                                 <button
                                   className="btn-secondary"
                                   onClick={() => handleDelete(c.ID)}
-                                  disabled={!['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado)}
+                                  disabled={!canDeleteCredito}
                                   style={{
                                     padding: '4px 8px',
                                     fontSize: '14px',
                                     color: 'var(--error)',
-                                    opacity: ['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado) ? 1 : 0.4,
+                                    opacity: canDeleteCredito ? 1 : 0.4,
                                   }}
-                                  title={
-                                    ['APROBADO', 'FIRMADO', 'RECHAZADO'].includes(estado)
-                                      ? 'Eliminar'
-                                      : 'Solo se puede eliminar en estado APROBADO, FIRMADO o RECHAZADO'
-                                  }
+                                  title={deleteCreditoTitle}
                                 >
                                   🗑️
                                 </button>

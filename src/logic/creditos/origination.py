@@ -203,7 +203,7 @@ class LoanOriginator:
             try:
                 from src.services.repet import screen_person
                 full_name = f"{self.client.nombre} {self.client.apellido}"
-                repet_result = screen_person(self.db, full_name=full_name, cuil_cliente=self.client.cuil, user_id=None)
+                repet_result = screen_person(self.db, full_name=full_name, cuil_cliente=self.client.cuil, user_id=None, commit=False)
                 if repet_result.get("status") == "ALERT":
                     self.client.repet = True
                     observaciones.append("Alerta RePET")

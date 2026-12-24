@@ -85,12 +85,17 @@ const CreditOriginationPage = () => {
   const [showExternalLegajoModal, setShowExternalLegajoModal] = useState(false);
   const [downloadingPapeleria, setDownloadingPapeleria] = useState(false);
   const [sendingToAnalysis, setSendingToAnalysis] = useState(false);
+  const [showRechazoModal, setShowRechazoModal] = useState(false);
+  const [loadingRechazo, setLoadingRechazo] = useState(false);
+  const [rechazoFeedback, setRechazoFeedback] = useState(null);
+  const [rechazoForm, setRechazoForm] = useState({ motivo: '', socio_id: '', capital: '' });
 
   const initializedEditIdRef = useRef(null);
   const loadedEditCreditRef = useRef(null);
   const resolvedTasaNetoRef = useRef(false);
 
   const isEditFlow = Boolean(editIdParam || editMeta);
+  const canRegisterRechazo = !isEditFlow && !createdExternalCredito && Boolean(cliente?.cuil) && !isClientNew;
   const parsedEditId = editIdParam != null && editIdParam !== '' ? Number(editIdParam) : null;
   const editingCreditoId = editMeta?.id ?? (Number.isFinite(parsedEditId) ? parsedEditId : null);
 
@@ -352,6 +357,7 @@ const CreditOriginationPage = () => {
       let res;
       if (isClientNew) {
         res = await axiosClient.post('/api/v1/clientes', cleanData);
+        setIsClientNew(false);
       } else {
         res = await axiosClient.put(`/api/v1/clientes/${cliente.cuil}`, cleanData);
       }
@@ -693,6 +699,99 @@ const CreditOriginationPage = () => {
     }
   };
 
+  const openRechazoModal = () => {
+    let defaultSocioId = creditoForm.socio_id || '';
+    if (!defaultSocioId && cliente?.empleador_id) {
+      const emp = empleadores.find((e) => Number(e.id) === Number(cliente.empleador_id));
+      if (emp?.socio_comercial_id) {
+        defaultSocioId = String(emp.socio_comercial_id);
+      }
+    }
+    if (!defaultSocioId && isExternal && socios.length === 1) {
+      defaultSocioId = String(socios[0].id);
+    }
+    const defaultCapital =
+      computedCapitalBruto > 0
+        ? String(computedCapitalBruto)
+        : creditoForm.capital_neto
+          ? String(creditoForm.capital_neto)
+          : '';
+    const defaultMotivo =
+      step === 2 && clientFeedback?.type === 'error' && clientFeedback?.message
+        ? clientFeedback.message
+        : '';
+
+    setRechazoForm({
+      motivo: defaultMotivo,
+      socio_id: defaultSocioId,
+      capital: defaultCapital,
+    });
+    setRechazoFeedback(null);
+    setShowRechazoModal(true);
+  };
+
+  const handleConfirmRechazo = async (e) => {
+    e.preventDefault();
+    const motivoTrim = (rechazoForm.motivo || '').trim();
+    if (!motivoTrim) {
+      setRechazoFeedback('Debe ingresar un motivo obligatorio para registrar el rechazo.');
+      return;
+    }
+    if (isExternal && !rechazoForm.socio_id) {
+      setRechazoFeedback('Debe seleccionar un Socio Originador.');
+      return;
+    }
+    setLoadingRechazo(true);
+    setRechazoFeedback(null);
+    try {
+      const selectedTasa = tasasYComisiones.find(
+        (t) => String(t.id) === String(creditoForm.tasa_id)
+      );
+      const parsedCapital =
+        rechazoForm.capital !== '' && rechazoForm.capital !== null && rechazoForm.capital !== undefined
+          ? parseFloat(rechazoForm.capital) || 0
+          : 0;
+      const payload = {
+        cliente_cuil: cliente.cuil,
+        motivo: motivoTrim,
+        socio_originador_id: rechazoForm.socio_id ? parseInt(rechazoForm.socio_id, 10) : null,
+        capital: parsedCapital,
+        tna_c_iva: selectedTasa ? parseFloat(selectedTasa.tna_c_iva) : 0,
+        plazo: selectedTasa ? parseInt(selectedTasa.plazo, 10) : 0,
+        comision_id: selectedTasa ? selectedTasa.id : null,
+        fecha_emision: creditoForm.fecha_emision || null,
+        id_externo: creditoForm.id_externo || null,
+      };
+      const res = await axiosClient.post('/api/v1/creditos/originacion/rechazo', payload);
+      setShowRechazoModal(false);
+      alert(
+        `Solicitud rechazada #${res.data.credito_id} registrada en el historial del cliente.`
+      );
+      setStep(1);
+      setCliente(null);
+      setIsClientNew(false);
+      setClientFeedback(null);
+      setSearchCuil('');
+      setCreditoForm({
+        capital_neto: '',
+        tasa_id: '',
+        tipo: 'SISTEMA FRANCES',
+        socio_id: isExternal && socios.length === 1 ? String(socios[0].id) : '',
+        fecha_emision: getLocalDateISO(),
+        id_externo: '',
+      });
+      setComputedCapitalBruto(0);
+      setSimulation(null);
+      setTransfers([]);
+      setRechazoForm({ motivo: '', socio_id: '', capital: '' });
+      setRechazoFeedback(null);
+    } catch (err) {
+      setRechazoFeedback(err.response?.data?.detail || err.message || 'Error al registrar el rechazo.');
+    } finally {
+      setLoadingRechazo(false);
+    }
+  };
+
   const visibleEmpresaCredits = useMemo(() => {
     if (!Array.isArray(empresaCredits)) return [];
     if (editingCreditoId == null) return empresaCredits;
@@ -835,13 +934,25 @@ const CreditOriginationPage = () => {
 
         {step === 2 && !createdExternalCredito && (!isEditFlow || (!loadingEditInit && cliente)) && (
           <div className="glass-panel fade-in" style={{ padding: '20px', marginBottom: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
                 Paso 2: {isClientNew ? "Alta de Nuevo Cliente" : `Actualización Obligatoria: ${cliente?.nombre} ${cliente?.apellido}`}
               </h3>
-              {!isEditFlow && (
-                <button className="btn-secondary" onClick={() => setStep(1)}>Volver a la búsqueda</button>
-              )}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {canRegisterRechazo && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={openRechazoModal}
+                    style={{ color: '#fb923c', borderColor: 'rgba(251, 146, 60, 0.4)' }}
+                  >
+                    🚫 Registrar Solicitud Rechazada
+                  </button>
+                )}
+                {!isEditFlow && (
+                  <button type="button" className="btn-secondary" onClick={() => setStep(1)}>Volver a la búsqueda</button>
+                )}
+              </div>
             </div>
             {isClientNew && (
               <div style={{ padding: '12px', background: 'rgba(255,255,255,0.05)', borderLeft: '4px solid var(--accent-secondary)', marginBottom: '20px', fontSize: '14px' }}>
@@ -866,11 +977,23 @@ const CreditOriginationPage = () => {
 
         {step === 3 && cliente && !createdExternalCredito && (
           <div className="glass-panel fade-in" style={{ padding: '20px', marginBottom: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
                 Paso 3: Perfil Transaccional de {cliente.nombre} {cliente.apellido}
               </h3>
-              <button className="btn-secondary" onClick={() => setStep(2)}>Volver a los datos</button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {canRegisterRechazo && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={openRechazoModal}
+                    style={{ color: '#fb923c', borderColor: 'rgba(251, 146, 60, 0.4)' }}
+                  >
+                    🚫 Registrar Solicitud Rechazada
+                  </button>
+                )}
+                <button type="button" className="btn-secondary" onClick={() => setStep(2)}>Volver a los datos</button>
+              </div>
             </div>
             <div style={{ padding: '12px', background: 'rgba(255,255,255,0.05)', borderLeft: '4px solid var(--accent-secondary)', marginBottom: '20px', fontSize: '14px' }}>
               Complete o verifique el perfil transaccional (sueldos y descuentos) antes de calcular las condiciones del crédito.
@@ -884,11 +1007,23 @@ const CreditOriginationPage = () => {
 
         {step === 4 && cliente && !createdExternalCredito && (
           <div className="form-container glass-panel fade-in">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
                 Paso 4: Condiciones del Crédito para {cliente.nombre} {cliente.apellido}
               </h3>
-              <button className="btn-secondary" onClick={() => setStep(3)}>Volver al perfil transaccional</button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {canRegisterRechazo && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={openRechazoModal}
+                    style={{ color: '#fb923c', borderColor: 'rgba(251, 146, 60, 0.4)' }}
+                  >
+                    🚫 Registrar Solicitud Rechazada
+                  </button>
+                )}
+                <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Volver al perfil transaccional</button>
+              </div>
             </div>
 
             {/* Context Blocks (BCRA & Riesgo & Cuota Afectable & Empresa) */}
@@ -1234,11 +1369,23 @@ const CreditOriginationPage = () => {
 
         {step === 5 && simulation && !createdExternalCredito && (
           <div className="form-container glass-panel fade-in">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
               <h3 style={{ fontFamily: 'var(--font-heading)', fontSize: '16px', margin: 0 }}>
                 Paso 5: Simulación y Transferencias
               </h3>
-              <button className="btn-secondary" onClick={() => setStep(4)}>Volver a condiciones</button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {canRegisterRechazo && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={openRechazoModal}
+                    style={{ color: '#fb923c', borderColor: 'rgba(251, 146, 60, 0.4)' }}
+                  >
+                    🚫 Registrar Solicitud Rechazada
+                  </button>
+                )}
+                <button type="button" className="btn-secondary" onClick={() => setStep(4)}>Volver a condiciones</button>
+              </div>
             </div>
 
             <div className="table-responsive" style={{ marginBottom: '24px', maxHeight: '300px', overflowY: 'auto' }}>
@@ -1339,6 +1486,135 @@ const CreditOriginationPage = () => {
           initialFilterCredito={ccModalData.creditoId}
           onClose={() => setCcModalData(null)}
         />
+      )}
+
+      {showRechazoModal && cliente && (
+        <div
+          className="modal-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.65)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            className="glass-panel"
+            role="dialog"
+            aria-modal="true"
+            style={{ width: '95%', maxWidth: '520px', padding: '24px' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, fontFamily: 'var(--font-heading)' }}>
+                Registrar Solicitud Rechazada
+              </h3>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setShowRechazoModal(false)}
+                disabled={loadingRechazo}
+                style={{ width: 'auto', padding: '4px 10px' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '6px',
+                background: 'rgba(251, 146, 60, 0.12)',
+                border: '1px solid rgba(251, 146, 60, 0.35)',
+                color: '#fed7aa',
+                fontSize: '13px',
+                marginBottom: '16px',
+              }}
+            >
+              Se registrará una solicitud en estado <strong>RECHAZADO</strong> para{' '}
+              <strong>{cliente.nombre} {cliente.apellido} ({cliente.cuil})</strong> sin generar cuotas ni transferencias.
+              Este antecedente quedará protegido y solo un Administrador podrá eliminarlo.
+            </div>
+
+            <form onSubmit={handleConfirmRechazo}>
+              <div className="form-group">
+                <label htmlFor="rechazo-socio-select">
+                  Socio Originador {isExternal ? '*' : '(Opcional)'}
+                </label>
+                <select
+                  id="rechazo-socio-select"
+                  aria-label="Socio Originador del Rechazo"
+                  value={rechazoForm.socio_id}
+                  onChange={(e) => setRechazoForm((prev) => ({ ...prev, socio_id: e.target.value }))}
+                >
+                  <option value="">(Ninguno / Directo)</option>
+                  {socios.map((s) => (
+                    <option key={s.id} value={s.id}>{s.razon_social}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label>Capital Solicitado Referencial ($) (Opcional)</label>
+                <CurrencyInput
+                  value={rechazoForm.capital}
+                  onChange={(val) => setRechazoForm((prev) => ({ ...prev, capital: val }))}
+                />
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="rechazo-motivo-textarea">Motivo del Rechazo *</label>
+                <textarea
+                  id="rechazo-motivo-textarea"
+                  aria-label="Motivo del Rechazo"
+                  rows="3"
+                  value={rechazoForm.motivo}
+                  onChange={(e) => setRechazoForm((prev) => ({ ...prev, motivo: e.target.value }))}
+                  placeholder="Ej: Situación 4 en BCRA, antigüedad laboral insuficiente, alerta RePET..."
+                />
+              </div>
+
+              {rechazoFeedback && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '6px',
+                    background: 'rgba(244, 63, 94, 0.15)',
+                    border: '1px solid rgba(244, 63, 94, 0.4)',
+                    color: '#fda4af',
+                    fontSize: '13px',
+                    marginBottom: '16px',
+                  }}
+                >
+                  {rechazoFeedback}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setShowRechazoModal(false)}
+                  disabled={loadingRechazo}
+                  style={{ width: 'auto' }}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={loadingRechazo}
+                  style={{ width: 'auto', backgroundColor: '#ea580c' }}
+                >
+                  {loadingRechazo ? 'Registrando...' : 'Confirmar Rechazo'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </section>
   );

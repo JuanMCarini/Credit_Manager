@@ -305,3 +305,208 @@ def test_balances_y_bcra_logic_decimal_y_sin_cobranzas(
     with zipfile.ZipFile(io.BytesIO(zip_recti), "r") as zf:
         assert zf.namelist() == ["RECTIFICATIVA.TXT"]
         assert dummy_cliente.cuil in zf.read("RECTIFICATIVA.TXT").decode("cp1252")
+
+
+def _create_persisted_user(db_session, email: str = "operador@test.com") -> "object":
+    from src.database.models.auth import Rol, Usuario, TipoRolEnum
+
+    rol = db_session.query(Rol).filter_by(nombre=TipoRolEnum.ADMINISTRADOR).first()
+    if not rol:
+        rol = Rol(nombre=TipoRolEnum.ADMINISTRADOR, descripcion="Admin test")
+        db_session.add(rol)
+        db_session.flush()
+    user = Usuario(
+        email=email,
+        hashed_password="hashed_password_test",
+        nombre_completo="Operador Test",
+        is_active=True,
+        rol_id=rol.id,
+    )
+    db_session.add(user)
+    db_session.commit()
+    return user
+
+
+def test_create_cliente_with_populated_repet_creates_audit_log(db_session):
+    from src.api.routes.clientes import create_cliente
+    from src.api.schemas.clientes import ClienteCreate, ReferidoCreate
+    from src.database.models import HistorialEstadoCliente
+    from src.database.models.creditos.clientes import Referido
+
+    user = _create_persisted_user(db_session)
+    db_session.add(
+        RepetPerson(
+            nombre_completo="OTRA PERSONA DISTINTA",
+            nombre_normalizado="otra persona distinta",
+            documento="99887766",
+        )
+    )
+    db_session.commit()
+
+    payload = ClienteCreate(
+        cuil="20363297588",
+        documento="36329758",
+        nombre="JUAN MARTIN",
+        apellido="CARINI",
+        referidos=[ReferidoCreate(nombre="Ana", apellido="Perez", telefono="1122334455")],
+    )
+    res = create_cliente(cliente_data=payload, db=db_session, current_user=user)
+    assert res["status"] == "success"
+    assert res["cuil"] == "20363297588"
+    assert res["repet"] is False
+
+    cli = db_session.query(Cliente).filter_by(cuil="20363297588").first()
+    assert cli is not None
+    assert cli.repet is False
+
+    referidos = db_session.query(Referido).filter_by(cliente_cuil="20363297588").all()
+    assert len(referidos) == 1
+
+    historiales = (
+        db_session.query(HistorialEstadoCliente)
+        .filter_by(cliente_cuil="20363297588")
+        .all()
+    )
+    assert len(historiales) == 1
+
+    logs = db_session.query(RepetAuditLog).filter_by(cuil_cliente="20363297588").all()
+    assert len(logs) == 1
+    assert logs[0].is_match is False
+    assert logs[0].user_id == user.id
+
+
+def test_create_cliente_with_repet_match_sets_repet_flag(db_session):
+    from src.api.routes.clientes import create_cliente
+    from src.api.schemas.clientes import ClienteCreate
+
+    user = _create_persisted_user(db_session, email="match@test.com")
+    target = RepetPerson(
+        nombre_completo="JUAN MARTIN CARINI",
+        nombre_normalizado="juan martin carini",
+        documento="36329758",
+    )
+    db_session.add(target)
+    db_session.commit()
+
+    payload = ClienteCreate(
+        cuil="20363297588",
+        documento="36329758",
+        nombre="JUAN MARTIN",
+        apellido="CARINI",
+    )
+    res = create_cliente(cliente_data=payload, db=db_session, current_user=user)
+    assert res["status"] == "success"
+    assert res["repet"] is True
+
+    cli = db_session.query(Cliente).filter_by(cuil="20363297588").first()
+    assert cli is not None
+    assert cli.repet is True
+
+    log = db_session.query(RepetAuditLog).filter_by(cuil_cliente="20363297588").first()
+    assert log is not None
+    assert log.is_match is True
+    assert log.matched_record_id == target.id
+
+
+def test_create_cliente_survives_repet_fk_or_internal_error_without_pending_rollback(db_session):
+    from sqlalchemy import event
+    from src.api.routes.clientes import create_cliente
+    from src.api.schemas.clientes import ClienteCreate
+
+    user = _create_persisted_user(db_session, email="ghost_safe@test.com")
+    db_session.add(
+        RepetPerson(
+            nombre_completo="OTRA PERSONA DISTINTA",
+            nombre_normalizado="otra persona distinta",
+            documento="55443322",
+        )
+    )
+    db_session.commit()
+
+    def _corrupt_user_id(mapper, connection, target):
+        # Fuerza violación real de FK (user_id inexistente) dentro de screen_person
+        target.user_id = 999999
+
+    event.listen(RepetAuditLog, "before_insert", _corrupt_user_id)
+    try:
+        payload = ClienteCreate(
+            cuil="20363297588",
+            documento="36329758",
+            nombre="JUAN MARTIN",
+            apellido="CARINI",
+        )
+        res = create_cliente(cliente_data=payload, db=db_session, current_user=user)
+    finally:
+        event.remove(RepetAuditLog, "before_insert", _corrupt_user_id)
+
+    assert res["status"] == "success"
+    assert res["cuil"] == "20363297588"
+
+    cli = db_session.query(Cliente).filter_by(cuil="20363297588").first()
+    assert cli is not None
+    assert db_session.query(RepetAuditLog).filter_by(cuil_cliente="20363297588").count() == 0
+
+
+def test_create_and_update_cliente_duplicate_documento_returns_400_with_populated_repet(db_session):
+    import pytest
+    from fastapi import HTTPException
+    from src.api.routes.clientes import create_cliente, update_cliente
+    from src.api.schemas.clientes import ClienteCreate
+
+    user = _create_persisted_user(db_session, email="dup@test.com")
+    db_session.add(
+        RepetPerson(
+            nombre_completo="OTRA PERSONA DISTINTA",
+            nombre_normalizado="otra persona distinta",
+            documento="11220099",
+        )
+    )
+    c1 = Cliente(cuil="20111111111", documento="11111111", apellido="Uno", nombre="Cliente")
+    c2 = Cliente(cuil="20111111112", documento="1111111", apellido="Dos", nombre="Cliente")
+    db_session.add_all([c1, c2])
+    db_session.commit()
+
+    # Duplicate documento (with new CUIL) on create_cliente -> 400 (not 500 PendingRollbackError)
+    with pytest.raises(HTTPException) as exc_create:
+        create_cliente(
+            cliente_data=ClienteCreate(
+                cuil="27111111119",
+                documento="11111111",
+                nombre="Otro",
+                apellido="Duplicado",
+            ),
+            db=db_session,
+            current_user=user,
+        )
+    assert exc_create.value.status_code == 400
+
+    # Duplicate documento on update_cliente (triggers unique IntegrityError) -> 400
+    with pytest.raises(HTTPException) as exc_update:
+        update_cliente(
+            cuil="20111111112",
+            cliente_data=ClienteCreate(
+                cuil="20111111112",
+                documento="11111111",
+                nombre="Cliente",
+                apellido="Dos",
+            ),
+            db=db_session,
+            current_user=user,
+        )
+    assert exc_update.value.status_code == 400
+
+    # Invalid FK on update_cliente -> 400 (not 500 PendingRollbackError)
+    with pytest.raises(HTTPException) as exc_update_fk:
+        update_cliente(
+            cuil="20111111112",
+            cliente_data=ClienteCreate(
+                cuil="20111111112",
+                documento="1111111",
+                nombre="Cliente",
+                apellido="Dos",
+                id_provincia=999999,
+            ),
+            db=db_session,
+            current_user=user,
+        )
+    assert exc_update_fk.value.status_code == 400

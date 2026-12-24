@@ -538,3 +538,101 @@ def test_delete_credito_aprobado_y_firmado_con_historial(db_session, test_user, 
     assert exc_info.value.status_code == 400
     assert "APROBADO, FIRMADO o RECHAZADO" in exc_info.value.detail
     assert db_session.query(Credito).filter_by(id=cred_activo.id).first() is not None
+
+
+def test_delete_cliente_sin_creditos_con_historial_repet_perfil_y_riesgo(db_session, test_user):
+    from decimal import Decimal
+    from fastapi import HTTPException
+    from src.api.routes.clientes import create_cliente, delete_cliente
+    from src.api.schemas.clientes import ClienteCreate, ReferidoCreate
+    from src.database.models import RepetPerson, RepetAuditLog, RiesgoCliente
+    from src.database.models.creditos.clientes import Referido
+    from src.database.models.creditos.perfil_trans import PerfilTransaccional
+
+    target_cuil = "20363297588"
+    db_session.add(
+        RepetPerson(
+            nombre_completo="OTRA PERSONA DISTINTA",
+            nombre_normalizado="otra persona distinta",
+            documento="99887766",
+        )
+    )
+    db_session.commit()
+
+    payload = ClienteCreate(
+        cuil=target_cuil,
+        documento="36329758",
+        apellido="CARINI",
+        nombre="JUAN MARTIN",
+        referidos=[ReferidoCreate(nombre="Ana", apellido="Perez", telefono="1122334455")],
+    )
+    res_create = create_cliente(cliente_data=payload, db=db_session, current_user=test_user)
+    assert res_create["status"] == "success"
+
+    db_session.add_all(
+        [
+            PerfilTransaccional(
+                cuil_cliente=target_cuil,
+                periodo=date.today().replace(day=1),
+                ingreso_bruto=Decimal("1000000.00"),
+                ingreso_neto=Decimal("800000.00"),
+                asignacion_familiar=Decimal("0.00"),
+                horas_extras=Decimal("0.00"),
+                vacaciones=Decimal("0.00"),
+                descuentos_voluntarios=Decimal("0.00"),
+                otros=Decimal("0.00"),
+            ),
+            RiesgoCliente(
+                cuil_cliente=target_cuil,
+                factor="EDAD",
+                peso=Decimal("0.2000"),
+                multiplicador=Decimal("1.0000"),
+                puntaje=Decimal("0.2000"),
+                update_at=date.today(),
+            ),
+        ]
+    )
+    db_session.commit()
+
+    assert db_session.query(Referido).filter_by(cliente_cuil=target_cuil).count() == 1
+    assert db_session.query(PerfilTransaccional).filter_by(cuil_cliente=target_cuil).count() == 1
+    assert db_session.query(RiesgoCliente).filter_by(cuil_cliente=target_cuil).count() == 1
+    assert db_session.query(RepetAuditLog).filter_by(cuil_cliente=target_cuil).count() == 1
+    assert db_session.query(HistorialEstadoCliente).filter_by(cliente_cuil=target_cuil).count() == 1
+
+    # 1. Eliminar cliente sin créditos debe limpiar todos sus registros hijos e historial inicial
+    res_delete = delete_cliente(cuil=target_cuil, db=db_session, current_user=test_user)
+    assert res_delete == {"status": "success", "message": "Cliente eliminado exitosamente"}
+
+    assert db_session.query(Cliente).filter_by(cuil=target_cuil).count() == 0
+    assert db_session.query(Referido).filter_by(cliente_cuil=target_cuil).count() == 0
+    assert db_session.query(PerfilTransaccional).filter_by(cuil_cliente=target_cuil).count() == 0
+    assert db_session.query(RiesgoCliente).filter_by(cuil_cliente=target_cuil).count() == 0
+    assert db_session.query(RepetAuditLog).filter_by(cuil_cliente=target_cuil).count() == 0
+    assert db_session.query(HistorialEstadoCliente).filter_by(cliente_cuil=target_cuil).count() == 0
+
+    # 2. Volver a dar de alta el mismo cliente en la misma sesión y agregar un crédito
+    res_recreate = create_cliente(cliente_data=payload, db=db_session, current_user=test_user)
+    assert res_recreate["status"] == "success"
+
+    cred = Credito(
+        cliente_cuil=target_cuil,
+        capital=10000.0,
+        tna_c_iva=0.50,
+        plazo=6,
+        fecha_emision=date.today(),
+        estado=EstadoCredito.APROBADO,
+        dia_vencimiento=28,
+    )
+    db_session.add(cred)
+    db_session.commit()
+
+    # 3. Con crédito asociado debe rechazarse con HTTP 400 y preservar cliente + registros
+    with pytest.raises(HTTPException) as exc_info:
+        delete_cliente(cuil=target_cuil, db=db_session, current_user=test_user)
+    assert exc_info.value.status_code == 400
+    assert "préstamos o cuotas asociadas" in exc_info.value.detail
+    assert db_session.query(Cliente).filter_by(cuil=target_cuil).count() == 1
+    assert db_session.query(Referido).filter_by(cliente_cuil=target_cuil).count() == 1
+    assert db_session.query(RepetAuditLog).filter_by(cuil_cliente=target_cuil).count() == 1
+    assert db_session.query(HistorialEstadoCliente).filter_by(cliente_cuil=target_cuil).count() == 1

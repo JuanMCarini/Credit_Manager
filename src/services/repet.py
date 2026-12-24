@@ -113,79 +113,89 @@ async def sync_repet_data(db: Session):
         db.rollback()
         logger.error(f"Error sincronizando RePET: {str(e)}")
 
-def screen_person(db: Session, full_name: str, cuil_cliente: str, user_id: Optional[int] = None) -> Dict:
+def screen_person(
+    db: Session,
+    full_name: str,
+    cuil_cliente: str,
+    user_id: Optional[int] = None,
+    commit: bool = True,
+) -> Dict:
     """
     Busca a la persona en la base local del RePET usando Fuzzy Matching.
     Deja registro en la tabla de auditoría.
     """
     hoy = date.today()
-    existing_log = db.query(RepetAuditLog).filter(
-        RepetAuditLog.searched_name == full_name,
-        RepetAuditLog.cuil_cliente == cuil_cliente,
-        cast(RepetAuditLog.timestamp, Date) == hoy
-    ).first()
-    
-    if existing_log:
-        return {
-            "status": "ALERT" if existing_log.is_match else "CLEAN",
-            "score": existing_log.match_score,
-            "message": "¡Coincidencia encontrada en RePET! (Caché)" if existing_log.is_match else "Sin coincidencias en RePET. (Caché)",
-            "matched_id": existing_log.matched_record_id
-        }
-
-    target = normalize_text(full_name)
-    digits_cuil = "".join(c for c in str(cuil_cliente or "") if c.isdigit())
-    dni_cliente = digits_cuil[2:10].lstrip("0") if len(digits_cuil) == 11 else digits_cuil.lstrip("0")
-    
-    # Extraemos nombres normalizados y documentos
-    personas = db.query(RepetPerson.id, RepetPerson.nombre_normalizado, RepetPerson.documento).all()
-    db_names = {p.id: p.nombre_normalizado for p in personas if p.nombre_normalizado}
-    
-    if not personas:
-        logger.warning("La tabla de RePET está vacía. Ejecute sync_repet_data().")
-        return {"status": "CLEAN", "score": 0, "message": "Listado RePET vacío."}
-
-    is_match = False
-    score = 0.0
-    matched_id = None
-    status = "CLEAN"
-    message = "Sin coincidencias en RePET."
-
-    if dni_cliente:
-        for p in personas:
-            doc_norm = "".join(c for c in str(p.documento or "") if c.isdigit()).lstrip("0")
-            if doc_norm and doc_norm == dni_cliente:
-                is_match = True
-                score = 100.0
-                matched_id = p.id
-                status = "ALERT"
-                message = "¡Coincidencia exacta de documento encontrada en RePET!"
-                break
-
-    if not is_match and db_names:
-        best_match = process.extractOne(
-            target,
-            db_names,
-            scorer=fuzz.token_set_ratio,
-            score_cutoff=REPET_THRESHOLD
-        )
-        if best_match:
-            match_string, score, matched_id = best_match
-            is_match = True
-            status = "ALERT"
-            message = "¡Coincidencia encontrada en RePET!"
+    with db.begin_nested():
+        existing_log = db.query(RepetAuditLog).filter(
+            RepetAuditLog.searched_name == full_name,
+            RepetAuditLog.cuil_cliente == cuil_cliente,
+            cast(RepetAuditLog.timestamp, Date) == hoy
+        ).first()
         
-    # Guardamos Pista de Auditoría
-    audit_log = RepetAuditLog(
-        searched_name=full_name,
-        cuil_cliente=cuil_cliente,
-        is_match=is_match,
-        match_score=score,
-        matched_record_id=matched_id,
-        user_id=user_id
-    )
-    db.add(audit_log)
-    db.commit()
+        if existing_log:
+            return {
+                "status": "ALERT" if existing_log.is_match else "CLEAN",
+                "score": existing_log.match_score,
+                "message": "¡Coincidencia encontrada en RePET! (Caché)" if existing_log.is_match else "Sin coincidencias en RePET. (Caché)",
+                "matched_id": existing_log.matched_record_id
+            }
+
+        target = normalize_text(full_name)
+        digits_cuil = "".join(c for c in str(cuil_cliente or "") if c.isdigit())
+        dni_cliente = digits_cuil[2:10].lstrip("0") if len(digits_cuil) == 11 else digits_cuil.lstrip("0")
+        
+        # Extraemos nombres normalizados y documentos
+        personas = db.query(RepetPerson.id, RepetPerson.nombre_normalizado, RepetPerson.documento).all()
+        db_names = {p.id: p.nombre_normalizado for p in personas if p.nombre_normalizado}
+        
+        if not personas:
+            logger.warning("La tabla de RePET está vacía. Ejecute sync_repet_data().")
+            return {"status": "CLEAN", "score": 0, "message": "Listado RePET vacío."}
+
+        is_match = False
+        score = 0.0
+        matched_id = None
+        status = "CLEAN"
+        message = "Sin coincidencias en RePET."
+
+        if dni_cliente:
+            for p in personas:
+                doc_norm = "".join(c for c in str(p.documento or "") if c.isdigit()).lstrip("0")
+                if doc_norm and doc_norm == dni_cliente:
+                    is_match = True
+                    score = 100.0
+                    matched_id = p.id
+                    status = "ALERT"
+                    message = "¡Coincidencia exacta de documento encontrada en RePET!"
+                    break
+
+        if not is_match and db_names:
+            best_match = process.extractOne(
+                target,
+                db_names,
+                scorer=fuzz.token_set_ratio,
+                score_cutoff=REPET_THRESHOLD
+            )
+            if best_match:
+                match_string, score, matched_id = best_match
+                is_match = True
+                status = "ALERT"
+                message = "¡Coincidencia encontrada en RePET!"
+            
+        # Guardamos Pista de Auditoría
+        audit_log = RepetAuditLog(
+            searched_name=full_name,
+            cuil_cliente=cuil_cliente,
+            is_match=is_match,
+            match_score=score,
+            matched_record_id=matched_id,
+            user_id=user_id
+        )
+        db.add(audit_log)
+        db.flush()
+
+    if commit:
+        db.commit()
     
     return {
         "status": status,

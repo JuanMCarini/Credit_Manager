@@ -1076,3 +1076,41 @@ describe('CreditListPage Editar Solicitud permissions (R1)', () => {
     }
   });
 });
+
+describe('CreditListPage RECHAZADO admin-only deletion', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    axiosClient.get.mockImplementation((url) => {
+      if (url === '/api/v1/creditos') {
+        return Promise.resolve({ data: { items: sampleCreditos, total: sampleCreditos.length } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+  });
+
+  it.each(['Oficial de Crédito', 'Gerente'])(
+    'deshabilita Eliminar sobre RECHAZADO para %s pero mantiene APROBADO y FIRMADO habilitados',
+    async (roleName) => {
+      useAuthStore.setState({ user: { id: 10, rol: roleName, es_externo: false }, token: 't' });
+
+      render(
+        <QueryClientProvider client={createQueryClient()}>
+          <MemoryRouter>
+            <CreditListPage />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      const rechazadoRow = (await screen.findByText('EXT-101')).closest('tr');
+      const aprobadoRow = screen.getByText('EXT-103').closest('tr');
+      const firmadoRow = screen.getByText('EXT-105').closest('tr');
+
+      const delRechazado = within(rechazadoRow).getByTitle(
+        'Solo el Administrador puede eliminar solicitudes o créditos en estado RECHAZADO'
+      );
+      expect(delRechazado).toBeDisabled();
+      expect(within(aprobadoRow).getByTitle('Eliminar')).not.toBeDisabled();
+      expect(within(firmadoRow).getByTitle('Eliminar')).not.toBeDisabled();
+    }
+  );
+});

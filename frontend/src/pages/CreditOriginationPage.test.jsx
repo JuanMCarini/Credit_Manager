@@ -890,3 +890,99 @@ describe('CreditOriginationPage edit flow (R2) and Step 4 card exclusion (R3)', 
     });
   });
 });
+
+describe('CreditOriginationPage registrar solicitud rechazada', () => {
+  const socioAsignado = { id: 2, razon_social: 'Mutual AMUF', dia_corte: 28 };
+  const baseCliente = {
+    cuil: '20301111111',
+    documento: '30111111',
+    nombre: 'Juan',
+    apellido: 'Perez',
+    cbu: '0110599520000001234567',
+    empleador_id: 10,
+    estado: 'ACTIVO',
+    referidos: [],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.scrollTo = vi.fn();
+    window.alert = vi.fn();
+    useAuthStore.setState({
+      user: {
+        id: 1,
+        nombre_completo: 'Oficial Interno',
+        rol: { nombre: 'Oficial de Crédito' },
+        es_externo: false,
+      },
+    });
+    useAppStore.setState({
+      empleadores: [{ id: 10, razon_social: 'Empleador AMUF', socio_comercial_id: 2 }],
+      socios: [socioAsignado],
+      tasasYComisiones: [],
+    });
+  });
+
+  it('permite registrar una solicitud RECHAZADA con motivo obligatorio desde Paso 2 sin simular cuotas y vuelve al Paso 1', async () => {
+    const user = userEvent.setup();
+
+    axiosClient.get.mockImplementation((url) => {
+      if (url === '/api/v1/clientes/20301111111') {
+        return Promise.resolve({ data: baseCliente });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    axiosClient.post.mockImplementation((url) => {
+      if (url === '/api/v1/creditos/originacion/rechazo') {
+        return Promise.resolve({
+          data: { status: 'success', credito_id: 777, estado: 'RECHAZADO' },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    renderPage();
+
+    // Paso 1: Buscar cliente existente
+    await user.type(screen.getByPlaceholderText('Ingrese DNI o CUIL'), '20301111111');
+    await user.click(screen.getByRole('button', { name: /Buscar/i }));
+
+    // Paso 2: Abrir modal de rechazo directo
+    const openBtn = await screen.findByRole('button', { name: /Registrar Solicitud Rechazada/i });
+    await user.click(openBtn);
+
+    const dialog = await screen.findByRole('dialog');
+
+    // Validación de motivo obligatorio
+    await user.click(within(dialog).getByRole('button', { name: 'Confirmar Rechazo' }));
+    expect(
+      await within(dialog).findByText(/Debe ingresar un motivo obligatorio para registrar el rechazo/i)
+    ).toBeInTheDocument();
+    expect(axiosClient.post).not.toHaveBeenCalled();
+
+    // Ingresar motivo y confirmar rechazo
+    await user.type(
+      within(dialog).getByLabelText(/Motivo del Rechazo/i),
+      'Situación 4 en BCRA'
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Confirmar Rechazo' }));
+
+    await waitFor(() => {
+      expect(axiosClient.post).toHaveBeenCalledWith(
+        '/api/v1/creditos/originacion/rechazo',
+        expect.objectContaining({
+          cliente_cuil: '20301111111',
+          motivo: 'Situación 4 en BCRA',
+          socio_originador_id: 2,
+          capital: 0,
+        })
+      );
+    });
+
+    expect(window.alert).toHaveBeenCalledWith(
+      expect.stringContaining('Solicitud rechazada #777')
+    );
+    expect(await screen.findByText(/Paso 1: Buscar Cliente/i)).toBeInTheDocument();
+  });
+});

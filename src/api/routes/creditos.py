@@ -8,6 +8,7 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Response, Form
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session, joinedload, noload
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import case, func, or_
 from pypdf import PdfWriter, PdfReader
 from PIL import Image
@@ -35,6 +36,7 @@ from src.api.schemas.creditos import (
     CreditoCorrerVencimientos,
     CreditoCreate,
     CreditoEstadoUpdate,
+    CreditoRechazoCreate,
     CreditoSolicitudUpdate,
     DocumentoLegajoOut,
     DocumentoLegajoReorderRequest,
@@ -50,6 +52,7 @@ from src.services.external_scope import (
     apply_credito_scope,
     assert_can_access_credito,
     assert_can_access_socio,
+    get_allowed_socio_ids,
     get_user_role_enum,
     is_external_user,
 )
@@ -481,6 +484,142 @@ def create_credito(
         raise HTTPException(status_code=500, detail=f"Error originando el crédito: {str(e)}")
 
 
+@router.post("/api/v1/creditos/originacion/rechazo")
+def registrar_rechazo_originacion(
+    credito_data: CreditoRechazoCreate,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> Dict[str, Any]:
+    import logging
+    from src.services.repet import screen_person
+
+    logger = logging.getLogger(__name__)
+    motivo_clean = (credito_data.motivo or "").strip()
+    if not motivo_clean:
+        raise HTTPException(
+            status_code=400,
+            detail="Debe ingresar un motivo obligatorio para registrar el rechazo.",
+        )
+
+    if credito_data.capital < 0 or credito_data.tna_c_iva < 0 or credito_data.plazo < 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Los valores de capital, tasa y plazo no pueden ser negativos.",
+        )
+
+    user = _resolve_user(current_user)
+    external = bool(user and is_external_user(user))
+
+    socio_id = credito_data.socio_originador_id
+    if external and socio_id is None:
+        allowed_socios = get_allowed_socio_ids(db, user)
+        if len(allowed_socios) == 1:
+            socio_id = allowed_socios[0]
+        elif len(allowed_socios) > 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Debe seleccionar un socio originador.",
+            )
+
+    if user and (socio_id is not None or external):
+        assert_can_access_socio(db, user, socio_id)
+
+    tasa = _validate_comision_belongs_to_socio(db, socio_id, credito_data.comision_id)
+
+    cliente = db.query(Cliente).filter(Cliente.cuil == credito_data.cliente_cuil).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="El cliente especificado no existe.")
+
+    try:
+        repet_result = screen_person(
+            db,
+            full_name=f"{cliente.nombre} {cliente.apellido}",
+            cuil_cliente=cliente.cuil,
+            user_id=user.id if user else None,
+            commit=False,
+        )
+        if repet_result.get("status") == "ALERT":
+            cliente.repet = True
+    except Exception as e:
+        logger.error(f"Error interno en screening RePET (rechazo originación): {str(e)}")
+
+    tna_val = float(credito_data.tna_c_iva if credito_data.tna_c_iva else (tasa.tna_c_iva if tasa else 0.0))
+    plazo_val = int(credito_data.plazo if credito_data.plazo else (tasa.plazo if tasa else 0))
+    resolved_comercializador_id = (
+        (user.comercializador_id or credito_data.comercializador_id)
+        if external
+        else credito_data.comercializador_id
+    )
+    id_externo = (
+        credito_data.id_externo.strip()
+        if credito_data.id_externo and credito_data.id_externo.strip()
+        else None
+    )
+
+    nuevo_credito = Credito(
+        cliente_cuil=cliente.cuil,
+        socio_originador_id=socio_id,
+        comision_id=credito_data.comision_id,
+        comercializador_id=resolved_comercializador_id,
+        creado_por_usuario_id=user.id if user else None,
+        capital=round(float(credito_data.capital or 0.0), 2),
+        tna_c_iva=tna_val,
+        plazo=plazo_val,
+        fecha_emision=credito_data.fecha_emision or date.today(),
+        dia_vencimiento=credito_data.dia_vencimiento or 28,
+        tipo_credito=credito_data.tipo_credito,
+        id_externo=id_externo,
+        estado=EstadoCredito.RECHAZADO,
+    )
+
+    try:
+        db.add(nuevo_credito)
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="Ya existe un crédito o solicitud con ese ID Externo para el socio originador seleccionado.",
+        )
+
+    registrar_cambio_estado_credito(
+        db=db,
+        credito=nuevo_credito,
+        nuevo_estado=EstadoCredito.RECHAZADO,
+        usuario_id=user.id if user else None,
+        origen="RECHAZO_ORIGINACION",
+        motivo=motivo_clean,
+        forzar_registro=True,
+    )
+
+    db.expire(cliente, ["creditos"])
+    prev_estado = cliente.estado
+    prev_estado_str = (
+        prev_estado.value
+        if hasattr(prev_estado, "value")
+        else (str(prev_estado) if prev_estado is not None else None)
+    )
+    nuevo_estado_cliente = cliente.actualizar_estado()
+    if nuevo_estado_cliente != prev_estado_str:
+        cliente.estado = prev_estado
+        registrar_cambio_estado_cliente(
+            db=db,
+            cliente=cliente,
+            nuevo_estado=nuevo_estado_cliente,
+            usuario_id=user.id if user else None,
+            origen="CASCADA_CREDITO",
+            motivo=f"Actualizado por registro de solicitud rechazada #{nuevo_credito.id}",
+        )
+
+    db.commit()
+    return {
+        "status": "success",
+        "message": "Solicitud rechazada registrada exitosamente.",
+        "credito_id": nuevo_credito.id,
+        "estado": EstadoCredito.RECHAZADO.value,
+    }
+
+
 @router.put("/api/v1/creditos/{credito_id:int}/solicitud")
 def update_credito_solicitud(
     credito_id: int,
@@ -712,6 +851,16 @@ def update_credito_estado(
     docs_count, has_signed_doc = _get_credit_docs_summary(db, credito.id)
     has_cuotas = len(credito.cuotas) > 0
     role = get_user_role_enum(user) if user else None
+
+    if (
+        estado_anterior_str == EstadoCredito.RECHAZADO.value
+        and not has_cuotas
+        and nuevo_estado != EstadoCredito.RECHAZADO
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="No se puede reactivar una solicitud rechazada sin cronograma de cuotas; registre una nueva solicitud de crédito.",
+        )
 
     if user and role == TipoRolEnum.COMERCIALIZADOR:
         if not (
@@ -1485,7 +1634,8 @@ def delete_credito(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    _enforce_external_block(_resolve_user(current_user), "Los usuarios externos no pueden eliminar créditos.")
+    user = _resolve_user(current_user)
+    _enforce_external_block(user, "Los usuarios externos no pueden eliminar créditos.")
     credito = (
         db.query(Credito)
         .options(joinedload(Credito.cuotas).joinedload(Cuota.cobranzas))
@@ -1496,14 +1646,19 @@ def delete_credito(
         raise HTTPException(status_code=404, detail="Crédito no encontrado")
 
     estado_actual = credito.estado.value if hasattr(credito.estado, "value") else str(credito.estado)
-    if estado_actual not in (
+    if estado_actual == EstadoCredito.RECHAZADO.value:
+        if user is not None and get_user_role_enum(user) != TipoRolEnum.ADMINISTRADOR:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo un usuario con rol Administrador puede eliminar una solicitud o crédito en estado RECHAZADO.",
+            )
+    elif estado_actual not in (
         EstadoCredito.APROBADO.value,
         EstadoCredito.FIRMADO.value,
-        EstadoCredito.RECHAZADO.value,
     ):
         raise HTTPException(
             status_code=400,
-            detail="Solo se puede eliminar un crédito si su estado es APROBADO, FIRMADO o RECHAZADO."
+            detail="Solo se puede eliminar un crédito si su estado es APROBADO, FIRMADO o RECHAZADO (este último únicamente por un Administrador).",
         )
 
     has_cobranzas = any(len(cuota.cobranzas) > 0 for cuota in credito.cuotas)

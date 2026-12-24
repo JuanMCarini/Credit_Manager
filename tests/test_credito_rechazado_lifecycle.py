@@ -1370,3 +1370,141 @@ def test_r4_documentos_transfer_upload_blocked_without_orphan_files_and_history_
     assert len(batch_res["errores"]) == 1
     assert "RECHAZADO" in batch_res["errores"][0]["error"]
     assert not (tmp_path / f"{cred_rej.id}_{batch_name}").exists()
+
+
+def test_registrar_rechazo_originacion_directo_sin_cuotas_y_bloquea_borrado_cliente(
+    db_session, admin_user
+):
+    from src.api.routes.clientes import delete_cliente
+    from src.api.routes.creditos import registrar_rechazo_originacion
+    from src.api.schemas.creditos import CreditoRechazoCreate
+
+    # Cliente nuevo que incumple política de antigüedad y tiene bandera RePET
+    cli = Cliente(
+        cuil="20445566779",
+        documento="44556677",
+        apellido="Rechazo",
+        nombre="Prospecto",
+        fecha_nacimiento=date(1995, 1, 1),
+        fecha_ingreso=date.today(),
+        sexo=SexoEnum.MASCULINO,
+        estado=EstadoClienteEnum.ACTIVO,
+        repet=True,
+    )
+    db_session.add(cli)
+    db_session.commit()
+
+    # 1. Motivo obligatorio
+    with pytest.raises(HTTPException) as exc_motivo:
+        registrar_rechazo_originacion(
+            credito_data=CreditoRechazoCreate(
+                cliente_cuil=cli.cuil,
+                motivo="   ",
+            ),
+            db=db_session,
+            current_user=admin_user,
+        )
+    assert exc_motivo.value.status_code == 400
+    assert "motivo" in exc_motivo.value.detail.lower()
+
+    # 2. Registro directo sin simular cuotas ni transferencias
+    res = registrar_rechazo_originacion(
+        credito_data=CreditoRechazoCreate(
+            cliente_cuil=cli.cuil,
+            motivo="Situación 4 en BCRA / no cumple antigüedad",
+            capital=0.0,
+        ),
+        db=db_session,
+        current_user=admin_user,
+    )
+    assert res["status"] == "success"
+    assert res["estado"] == "RECHAZADO"
+    credito_id = res["credito_id"]
+
+    cred = db_session.query(Credito).filter_by(id=credito_id).first()
+    assert cred is not None
+    assert cred.estado == EstadoCredito.RECHAZADO
+    assert db_session.query(Cuota).filter_by(credito_id=credito_id).count() == 0
+
+    hist = (
+        db_session.query(HistorialEstadoCredito)
+        .filter_by(credito_id=credito_id, estado_nuevo="RECHAZADO")
+        .first()
+    )
+    assert hist is not None
+    assert hist.origen == "RECHAZO_ORIGINACION"
+    assert hist.motivo == "Situación 4 en BCRA / no cumple antigüedad"
+
+    db_session.refresh(cli)
+    assert cli.estado == EstadoClienteEnum.INACTIVO
+
+    # 3. Bloquea eliminación del cliente por tener solicitud rechazada en historial
+    with pytest.raises(HTTPException) as exc_del_cli:
+        delete_cliente(cuil=cli.cuil, db=db_session, current_user=admin_user)
+    assert exc_del_cli.value.status_code == 400
+    assert "solicitudes rechazadas" in exc_del_cli.value.detail
+
+    # 4. No permite reactivar una solicitud rechazada sin cronograma de cuotas
+    sc, payload = _call_patch_estado(db_session, admin_user, credito_id, "ACTIVO", "Reactivar")
+    assert sc == 400
+    assert "cronograma de cuotas" in payload["detail"]
+
+
+def test_delete_rechazado_solo_administrador(db_session, admin_user):
+    from src.api.routes.clientes import delete_cliente
+    from src.api.routes.creditos import delete_credito
+
+    def _make_user(role_enum: TipoRolEnum, email: str) -> Usuario:
+        rol = db_session.query(Rol).filter_by(nombre=role_enum).first()
+        if not rol:
+            rol = Rol(nombre=role_enum)
+            db_session.add(rol)
+            db_session.flush()
+        u = Usuario(
+            email=email,
+            hashed_password="fake",
+            nombre_completo=role_enum.value,
+            rol_id=rol.id,
+            is_active=True,
+        )
+        db_session.add(u)
+        db_session.commit()
+        return u
+
+    oficial_user = _make_user(TipoRolEnum.OFICIAL_CREDITO, "oficial_del@test.com")
+    gerente_user = _make_user(TipoRolEnum.GERENTE, "gerente_del@test.com")
+
+    cli = _make_cliente(db_session, "20889900119", "88990011", estado=EstadoClienteEnum.INACTIVO)
+    cred_rej, _ = _make_credit_with_cuotas(
+        db_session,
+        cli,
+        estado=EstadoCredito.RECHAZADO,
+        plazo=1,
+        cuota_estados=[EstadoCuota.ANULADA],
+    )
+    cred_aprob, _ = _make_credit_with_cuotas(
+        db_session,
+        cli,
+        estado=EstadoCredito.APROBADO,
+        plazo=1,
+        cuota_estados=[EstadoCuota.PENDIENTE],
+    )
+
+    # Oficial y Gerente NO pueden borrar un crédito/solicitud RECHAZADO
+    for non_admin in (oficial_user, gerente_user):
+        with pytest.raises(HTTPException) as exc_rej:
+            delete_credito(credito_id=cred_rej.id, db=db_session, current_user=non_admin)
+        assert exc_rej.value.status_code == 403
+        assert "Administrador" in exc_rej.value.detail
+
+    # Oficial sí puede borrar APROBADO sin movimientos
+    res_aprob = delete_credito(credito_id=cred_aprob.id, db=db_session, current_user=oficial_user)
+    assert res_aprob["status"] == "success"
+
+    # Administrador sí puede borrar RECHAZADO y luego eliminar el cliente
+    res_admin_del = delete_credito(credito_id=cred_rej.id, db=db_session, current_user=admin_user)
+    assert res_admin_del["status"] == "success"
+
+    res_cli_del = delete_cliente(cuil=cli.cuil, db=db_session, current_user=admin_user)
+    assert res_cli_del["status"] == "success"
+    assert db_session.query(Cliente).filter_by(cuil=cli.cuil).count() == 0

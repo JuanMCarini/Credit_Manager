@@ -26,6 +26,21 @@ class CreditoCreate(BaseModel):
     transferencias: Optional[List[TransferenciaCreate]] = []
 
 
+class CreditoRechazoCreate(BaseModel):
+    cliente_cuil: str
+    motivo: str
+    capital: float = 0.0
+    tna_c_iva: float = 0.0
+    plazo: int = 0
+    socio_originador_id: Optional[int] = None
+    comision_id: Optional[int] = None
+    comercializador_id: Optional[int] = None
+    fecha_emision: Optional[date] = None
+    dia_vencimiento: int = 28
+    tipo_credito: TipoCredito = TipoCredito.FRANCES
+    id_externo: Optional[str] = None
+
+
 class CreditoSolicitudUpdate(BaseModel):
     capital: Optional[float] = None
     tna_c_iva: Optional[float] = None
