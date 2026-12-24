@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import useAppStore from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
+import { hasWriteRole } from '../utils/roles';
 import ExportExcelButton from '../components/ExportExcelButton';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import ExcelListFilter from '../components/ExcelListFilter';
@@ -20,6 +22,8 @@ import {
 
 const PortfolioOriginationPage = () => {
   const { editingCompra, setEditingCompra } = useAppStore();
+  const { user } = useAuthStore();
+  const canCreateSocio = hasWriteRole(user, ['Administrador', 'Gerente']);
   const [tipoOperacion, setTipoOperacion] = useState('VENTA');
   const [socios, setSocios] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -614,9 +618,11 @@ const PortfolioOriginationPage = () => {
                     <option value="" disabled>Seleccione socio...</option>
                     {socios.map(s => <option key={s.id} value={s.id}>{s.razon_social}</option>)}
                   </select>
-                  <button type="button" className="btn-secondary" onClick={() => setShowNewSocioModal(true)} style={{ padding: '0 12px' }}>
-                    + Nuevo
-                  </button>
+                  {canCreateSocio && (
+                    <button type="button" className="btn-secondary" onClick={() => setShowNewSocioModal(true)} style={{ padding: '0 12px' }}>
+                      + Nuevo
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -701,9 +707,11 @@ const PortfolioOriginationPage = () => {
                     <option value="" disabled>Seleccione socio...</option>
                     {socios.map(s => <option key={s.id} value={s.id}>{s.razon_social}</option>)}
                   </select>
-                  <button type="button" className="btn-secondary" onClick={() => setShowNewSocioModal(true)} style={{ padding: '0 12px' }}>
-                    + Nuevo
-                  </button>
+                  {canCreateSocio && (
+                    <button type="button" className="btn-secondary" onClick={() => setShowNewSocioModal(true)} style={{ padding: '0 12px' }}>
+                      + Nuevo
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

@@ -11,6 +11,8 @@ import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { ArcaOnlineStatusPill, ArcaOfflineWarningBanner } from '../components/ArcaOnlineStatusPill';
 import { getLocalDateISO } from '../utils/dates';
+import { useAuthStore } from '../store/useAuthStore';
+import { ROLES_FINANZAS_WRITE, hasWriteRole } from '../utils/roles';
 import {
   FileText,
   Plus,
@@ -502,6 +504,8 @@ const FacturacionArcaFinanzasPage = () => {
   const [tiposComprobante, setTiposComprobante] = useState([]);
   const [receptores, setReceptores] = useState([]);
   const [provincias, setProvincias] = useState([]);
+  const user = useAuthStore((s) => s.user);
+  const canWriteFinanzas = hasWriteRole(user, ROLES_FINANZAS_WRITE);
   const [facturas, setFacturas] = useState([]);
   const [kpis, setKpis] = useState({
     total_facturado_neto: 0,
@@ -1365,16 +1369,18 @@ const FacturacionArcaFinanzasPage = () => {
           >
             📄 Descargar CSV (Contabilium)
           </button>
-          <button
-            className="btn-primary"
-            onClick={() => handleOpenNewModal(null)}
-            disabled={isArcaOffline}
-            title={isArcaOffline ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión' : undefined}
-            style={{ width: 'auto', height: '42px', padding: '0 20px' }}
-          >
-            <Plus size={18} />
-            Emitir Comprobante ARCA
-          </button>
+          {canWriteFinanzas && (
+            <button
+              className="btn-primary"
+              onClick={() => handleOpenNewModal(null)}
+              disabled={isArcaOffline}
+              title={isArcaOffline ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión' : undefined}
+              style={{ width: 'auto', height: '42px', padding: '0 20px' }}
+            >
+              <Plus size={18} />
+              Emitir Comprobante ARCA
+            </button>
+          )}
         </div>
       </header>
 
@@ -1714,7 +1720,7 @@ const FacturacionArcaFinanzasPage = () => {
                           >
                             📥
                           </button>
-                          {!f.es_nota_credito && !f.anulada_por_nc && (
+                          {canWriteFinanzas && !f.es_nota_credito && !f.anulada_por_nc && (
                             <button
                               className="btn-secondary"
                               style={{ padding: '4px 8px', fontSize: '14px', color: '#ef4444' }}

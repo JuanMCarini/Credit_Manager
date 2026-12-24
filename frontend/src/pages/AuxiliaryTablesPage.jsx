@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import useAppStore from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 import axiosClient from '../api/axiosClient';
 import ExportExcelButton from '../components/ExportExcelButton';
 import { useTableFilters } from '../hooks/useTableFilters';
@@ -9,6 +10,7 @@ import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { getLocalDateISO } from '../utils/dates';
+import { canEditAuxTable } from '../utils/roles';
 
 const EMPTY_FILTERS = {};
 
@@ -90,7 +92,9 @@ const ROL_SISTEMA_OPTIONS = [
 const AuxiliaryTablesPage = () => {
   const { nacionalidades, provincias, empleadores, socios, operadores, tasasYComisiones, relaciones, comercializadores, bancos, cuentas, conceptos, clasificaciones, comisionesDeuda, factoresRiesgo, multiplicadoresRiesgo, reglasPerfilesTransaccionales, penalties, politicasCrediticias, fetchAuxiliares } = useAppStore();
 
+  const { user } = useAuthStore();
   const [activeTable, setActiveTable] = useState('socios');
+  const canEditCurrentTable = canEditAuxTable(user, activeTable);
   const [presetTableFilter, setPresetTableFilter] = useState(null);
   const [isCreating, setIsCreating] = useState(false);
   const [editingRecord, setEditingRecord] = useState(null);
@@ -531,6 +535,7 @@ const AuxiliaryTablesPage = () => {
         <AuxiliaryTableSection
           key={activeTable}
           activeTable={activeTable}
+          canEdit={canEditCurrentTable}
           currentTableConfig={currentTableConfig}
           tableData={tableData}
           columnConfigs={columnConfigs}
@@ -1069,6 +1074,7 @@ const AuxiliaryTablesPage = () => {
 
 const AuxiliaryTableSection = ({
   activeTable,
+  canEdit = true,
   currentTableConfig,
   tableData,
   columnConfigs,
@@ -1151,7 +1157,7 @@ const AuxiliaryTableSection = ({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 20px', borderBottom: '1px solid rgba(255,255,255,0.05)', gap: '12px', flexWrap: 'wrap' }}>
         <h3 style={{ margin: 0, fontFamily: 'var(--font-heading)' }}>Registros de {currentTableConfig.name}</h3>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {activeTable === 'factoresRiesgo' && (
+          {canEdit && activeTable === 'factoresRiesgo' && (
             <button className="btn-secondary" onClick={onOpenBulkEditFactores} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               ⚖️ Ajustar Pesos (100%)
             </button>
@@ -1166,13 +1172,15 @@ const AuxiliaryTableSection = ({
             filteredData={sortedData}
             filename={`${currentTableConfig.name}_export`}
           />
-          <button
-            className="btn-primary"
-            onClick={() => onOpenEditModal()}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', width: 'auto', whiteSpace: 'nowrap' }}
-          >
-            + Nuevo {currentTableConfig.name.split(' ')[0]}
-          </button>
+          {canEdit && (
+            <button
+              className="btn-primary"
+              onClick={() => onOpenEditModal()}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', width: 'auto', whiteSpace: 'nowrap' }}
+            >
+              + Nuevo {currentTableConfig.name.split(' ')[0]}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1223,7 +1231,7 @@ const AuxiliaryTableSection = ({
                           📊
                         </button>
                       )}
-                      {activeTable === 'socios' && (
+                      {canEdit && activeTable === 'socios' && (
                         <button
                           className="btn-secondary"
                           style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--accent-secondary)' }}
@@ -1233,7 +1241,7 @@ const AuxiliaryTableSection = ({
                           💲
                         </button>
                       )}
-                      {activeTable === 'tasasYComisiones' && (
+                      {canEdit && activeTable === 'tasasYComisiones' && (
                         <button
                           className="btn-secondary"
                           style={{ padding: '4px 8px', fontSize: '14px', color: '#3b82f6' }}
@@ -1243,22 +1251,26 @@ const AuxiliaryTableSection = ({
                           📑
                         </button>
                       )}
-                      <button
-                        className="btn-secondary"
-                        style={{ padding: '4px 8px', fontSize: '14px' }}
-                        onClick={() => onOpenEditModal(row)}
-                        title="Editar"
-                      >
-                        ✏️
-                      </button>
-                      <button
-                        className="btn-secondary"
-                        style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
-                        onClick={() => onDelete(row[currentTableConfig.idField || 'id'])}
-                        title="Eliminar"
-                      >
-                        🗑️
-                      </button>
+                      {canEdit && (
+                        <>
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '4px 8px', fontSize: '14px' }}
+                            onClick={() => onOpenEditModal(row)}
+                            title="Editar"
+                          >
+                            ✏️
+                          </button>
+                          <button
+                            className="btn-secondary"
+                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
+                            onClick={() => onDelete(row[currentTableConfig.idField || 'id'])}
+                            title="Eliminar"
+                          >
+                            🗑️
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>

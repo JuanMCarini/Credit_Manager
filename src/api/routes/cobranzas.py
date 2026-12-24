@@ -537,11 +537,35 @@ def get_procesos(db: Session = Depends(get_db)):
     return result
 
 @router.put("/procesos/{proceso_id}")
-def update_proceso(proceso_id: int, data: ProcesoUpdate, db: Session = Depends(get_db)):
-    from src.database.models.creditos.cobranzas import Proceso, EstadoProcesoEnum
+def update_proceso(
+    proceso_id: int,
+    data: ProcesoUpdate,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    from src.database.models.creditos.cobranzas import Proceso, EstadoProcesoEnum, TipoProcesoEnum
     proceso = db.query(Proceso).filter(Proceso.id == proceso_id).first()
     if not proceso:
         raise HTTPException(status_code=404, detail="Proceso no encontrado")
+
+    is_liquidacion = proceso.tipo in [
+        TipoProcesoEnum.LIQUIDACIONES_MASIVAS,
+        TipoProcesoEnum.LIQUIDACIONES_INDIVIDUALES,
+    ]
+    user_role = current_user.rol.nombre if isinstance(current_user, Usuario) and current_user.rol else None
+    if (
+        not is_liquidacion
+        and user_role is not None
+        and user_role not in (
+            TipoRolEnum.ADMINISTRADOR,
+            TipoRolEnum.GERENTE,
+            TipoRolEnum.OPERADOR_COBRANZAS,
+        )
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Operación no permitida: No tiene permisos para editar procesos de cobranza.",
+        )
 
     estado_actual_str = proceso.estado.value if hasattr(proceso.estado, "value") else str(proceso.estado)
     if data.estado is not None:
@@ -790,7 +814,11 @@ def revertir_pago_proceso_liquidaciones(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.delete("/procesos/{proceso_id}")
-def delete_proceso(proceso_id: int, db: Session = Depends(get_db)):
+def delete_proceso(
+    proceso_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
     from src.database.models.creditos.cobranzas import Proceso, Cobranza, TipoProcesoEnum, LiquidacionCuotaCedida, EstadoProcesoEnum
     proceso = (
         db.query(Proceso)
@@ -809,6 +837,20 @@ def delete_proceso(proceso_id: int, db: Session = Depends(get_db)):
         )
 
     is_liquidacion = proceso.tipo in [TipoProcesoEnum.LIQUIDACIONES_MASIVAS, TipoProcesoEnum.LIQUIDACIONES_INDIVIDUALES]
+    user_role = current_user.rol.nombre if isinstance(current_user, Usuario) and current_user.rol else None
+    if (
+        not is_liquidacion
+        and user_role is not None
+        and user_role not in (
+            TipoRolEnum.ADMINISTRADOR,
+            TipoRolEnum.GERENTE,
+            TipoRolEnum.OPERADOR_COBRANZAS,
+        )
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Operación no permitida: No tiene permisos para eliminar procesos de cobranza.",
+        )
 
     if not is_liquidacion:
         if estado_str not in (EstadoProcesoEnum.FALLIDO.value, EstadoProcesoEnum.PENDIENTE.value):

@@ -29,45 +29,49 @@ Credit Manager aplica los permisos en dos niveles combinados: tanto en la visibi
 \hline
 \endfoot
 
-\textbf{Sesión propia} (Instructivo PDF, Cambiar clave, Cerrar sesión, Estado ARCA) & L/E & L/E & L/E & L/E & L/E & L/E & L/E \\
+\textbf{Sesión propia} (Instructivo PDF, Cambiar clave, Cerrar sesión) & L/E & L/E & L/E & L/E & L/E & L/E & L/E \\
 \hline
-\textbf{Clientes} (Dashboard, Listado, Alta, Cuenta Corriente) & L/E & L/E & L & L/E & L & --- & L \\
+\textbf{Dashboard de Cartera y ESP} (\texttt{/dashboard-cartera}) & L & L & L & --- & --- & --- & L \\
 \hline
-\textbf{Créditos} (Listado, Alta 5 pasos, Correr Vtos., Estados) & L/E & L/E & L & L/E & L & --- & L \\
+\textbf{Simulador de Cuotas} (\texttt{/simulation}) & L & L & L & L & --- & --- & --- \\
 \hline
-\textbf{Créditos $>$ Procesos} (Carga masiva archivos / QUOTA\_CFL) & L/E & L/E & L & L/E & L/E & --- & L \\
+\textbf{Clientes} (Dashboard, Listado, Alta, Cuenta Corriente) & L/E & L/E & L & L/E* & L** & --- & --- \\
 \hline
-\textbf{Cobranzas} (Ver Listado, Procesos, Ingreso Individual/Lote/Recurso) & L/E & L/E & L & L & L/E & --- & L \\
+\textbf{Créditos} (Listado, Alta 5 pasos, Correr Vtos., Estados) & L/E & L/E & L & L/E & L & --- & --- \\
+\hline
+\textbf{Créditos $>$ Procesos} (Carga masiva archivos / QUOTA\_CFL) & L/E & L/E & --- & L/E & --- & --- & --- \\
+\hline
+\textbf{Cobranzas} (Ver Listado, Procesos, Ingreso Individual/Lote/Recurso) & L/E & L/E & L & --- & L/E & --- & --- \\
 \hline
 \textbf{Facturación Créditos} (\texttt{/facturacion}, CAE por lotes) & L/E & L/E & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Carteras} (Gestión de Operaciones, Nueva Venta/Compra) & L/E & L/E & L & L & L & --- & L/E \\
+\textbf{Carteras} (Gestión de Operaciones, Nueva Venta/Compra) & L/E & L/E & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Carteras $>$ Liquidaciones} (Ver Listado y Procesar Nuevas) & L/E & L/E & L & --- & L & --- & L/E \\
+\textbf{Carteras $>$ Liquidaciones} (Ver Listado y Procesar Nuevas) & L/E & L/E & L & --- & L/E & --- & L/E \\
 \hline
-\textbf{Reportes $>$ Saldos} (\texttt{/balances}) & L/E & L/E & L & L & L & L/E* & L/E \\
+\textbf{Reportes $>$ Saldos} (\texttt{/balances}) & L & L & L & L & L & --- & L \\
 \hline
-\textbf{Reportes $>$ Regulados} (BCRA y UIF) & L/E & L/E & L & --- & --- & UIF* & UIF* \\
+\textbf{Reportes $>$ Regulados} (BCRA y UIF) & L & L & L & --- & --- & --- & UIF*** \\
 \hline
 \textbf{Cartera de Cheques} (Operar, Comprar, Vender, Conciliar) & L/E & L/E & L & --- & --- & --- & L/E \\
 \hline
 \textbf{Inversores} (Padrón, Cuentas Comitentes, Series, Movimientos) & L/E & L/E & L & --- & --- & L/E & L \\
 \hline
-\textbf{Finanzas $>$ Bancos y Cuentas} (Dashboard, Extractos, Movs.) & L/E & L/E & L & --- & --- & L** & L/E \\
+\textbf{Finanzas $>$ Bancos y Cuentas} (Dashboard, Extractos, Movs.) & L/E & L/E & L & --- & --- & --- & L/E \\
 \hline
 \textbf{Finanzas} (Comisiones, Comprobantes, Planes, IVA, IIBB) & L/E & L/E & L & --- & --- & --- & L/E \\
 \hline
 \textbf{Finanzas $>$ Facturación ARCA Individual} & L/E & L/E & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Configuración $>$ Papelería} (Créditos y Ventas de Cartera) & L/E & L/E & L & L/E & --- & --- & L \\
+\textbf{Configuración $>$ Papelería} (Créditos y Ventas de Cartera) & L/E & L/E & L & --- & --- & --- & --- \\
 \hline
-\textbf{Configuración $>$ Tablas Auxiliares} (18 tablas) & L/E & L/E & L & L & L & L/E*** & L/E*** \\
+\textbf{Configuración $>$ Tablas Auxiliares} (18 tablas) & L/E & L/E & L & --- & --- & --- & L/E**** \\
 \hline
-\textbf{Configuración $>$ Acciones del Sistema} (Módulos, Logo, Sync) & L/E & L & L & --- & --- & --- & --- \\
+\textbf{Configuración $>$ Acciones del Sistema} (Módulos, Logo, Sync) & L/E & --- & --- & --- & --- & --- & --- \\
 \hline
-\textbf{Configuración $>$ Facturación ARCA} (CSR, CRT, Entorno) & L/E & L & L & --- & --- & --- & --- \\
+\textbf{Configuración $>$ Facturación ARCA} (CSR, CRT, Entorno) & L/E & --- & --- & --- & --- & --- & --- \\
 \hline
-\textbf{Configuración $>$ Usuarios y Organigrama} (Alta, Claves, Auditoría) & L/E & L/E**** & --- & --- & --- & --- & --- \\
+\textbf{Configuración $>$ Usuarios y Organigrama} (Alta, Claves, Auditoría) & L/E & L/E***** & --- & --- & --- & --- & --- \\
 \hline
 \end{longtable}
 }
@@ -110,11 +114,12 @@ Credit Manager aplica los permisos en dos niveles combinados: tanto en la visibi
 
 \noindent\textit{Notas sobre alcances puntuales de ambas matrices:}
 \begin{itemize}
-  \item \textbf{(*)} En \textbf{Reportes $>$ Regulados}, los roles \textbf{Operador de Inversiones} y \textbf{Responsable de Finanzas} tienen habilitado únicamente el \textbf{Reporte UIF} (sin acceso al \textbf{Reporte BCRA}), además del acceso de lectura/descarga en \textbf{Reportes $>$ Saldos}. Por su parte, \textbf{Oficial de Crédito} y \textbf{Operador de Cobranzas} consultan únicamente Reportes de Saldos y Cobranzas (sin acceso a BCRA ni UIF). En la tabla de roles externos, \textbf{(*)} indica que el acceso está estrictamente acotado a los \textbf{Socios Originadores asignados} y al modo de alcance (\texttt{PROPIO} para Comercializador; \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO} para Analista Externo y Gerente Externo).
-  \item \textbf{(**)} \textbf{Operador de Inversiones} puede consultar \textbf{Bancos} y \textbf{Cuentas} (\texttt{L}), sin acceso a movimientos, comprobantes, comisiones, ARCA individual ni posiciones fiscales. En roles externos, \textbf{(**)} indica que \textbf{Comercializador} solo envía solicitudes propias (\texttt{CARGANDO}/\texttt{OBSERVADO}) a \texttt{PENDIENTE\_ANALISIS} o cancela en \texttt{CARGANDO}, mientras que \textbf{Analista Externo} y \textbf{Gerente Externo} pueden pasar a \texttt{ANALIZADO}, observar (\texttt{OBSERVADO}), rechazar en trámite o subir legajo firmado para pasar a \texttt{FIRMADO} (nunca aprobar a \texttt{APROBADO}); ninguno puede subir comprobantes de transferencia ni descargar archivos fuera de sus créditos accesibles.
-  \item \textbf{(***)} En \textbf{Tablas Auxiliares}, el \textbf{Responsable de Finanzas} puede crear, editar y eliminar en \textbf{5 tablas} (\textit{Operadores de Cheques}, \textit{Bancos}, \textit{Cuentas Bancarias}, \textit{Conceptos} y \textit{Clasificaciones de Conceptos}) y tiene solo lectura en el resto; mientras que el \textbf{Operador de Inversiones} puede editar \textit{Comisiones Deuda} y consultar el resto en solo lectura. En roles externos, \textbf{(***)} indica que el \textbf{Gerente Externo} gestiona únicamente \textbf{Analista Externo} y \textbf{Comercializador} dentro de sus mismos socios asignados y alcance (no puede editar su propio usuario ni asignar \texttt{TODO\_SOCIO} si posee alcance \texttt{SUBGRUPO}).
-  \item \textbf{(****)} El rol \textbf{Gerente} gestiona usuarios internos y externos (creación, edición, cambio de clave, borrado sin dependencias, auditoría y vista del \textbf{Organigrama Externo}), con excepción de las cuentas \textbf{Administrador}, reservadas exclusivamente al Administrador.
-  \item \textbf{Reversión y gestión en Procesos de Ingesta (\texttt{/cobranzas}):} la acción \textbf{Revertir Proceso} sobre lotes \texttt{COMPLETADO} (\texttt{INDIVIDUAL}, \texttt{MASIVO\_CSV} y \texttt{RECURSO}), la edición de descripción y la eliminación de lotes \texttt{FALLIDO} o \texttt{PENDIENTE} vacíos están habilitadas únicamente para \textbf{Administrador}, \textbf{Gerente} y \textbf{Operador de Cobranzas}. Los roles con acceso de solo lectura (\textbf{Auditor / Solo Lectura}, \textbf{Oficial de Crédito} y \textbf{Responsable de Finanzas}) pueden consultar el detalle/snapshot y exportarlo a \texttt{.xlsx}, sin capacidad de revertir, editar ni eliminar.
+  \item \textbf{(*)} En la matriz interna, el \textbf{Oficial de Crédito} opera exclusivamente dentro de \textbf{Cartera de Créditos} (\textit{Simulador de Cuotas}, \textit{Clientes}, \textit{Créditos} --- incluyendo generación de papelería PDF del legajo --- y \textit{Reportes de Saldos}), consultando la \textbf{Cuenta Corriente} sin botones para registrar ni eliminar cobranzas. En la tabla de roles externos, \textbf{(*)} indica que el acceso está estrictamente acotado a los \textbf{Socios Originadores asignados} y al modo de alcance (\texttt{PROPIO} para Comercializador; \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO} para Analista Externo y Gerente Externo).
+  \item \textbf{(**)} En la matriz interna, el \textbf{Operador de Cobranzas} opera exclusivamente en \textbf{Cartera de Créditos}: gestiona \textbf{Cobranzas} y \textbf{Liquidaciones} (\texttt{L/E}), consulta \textbf{Clientes}, \textbf{Créditos} y \textbf{Reportes de Saldos} en solo lectura (\texttt{L}) y puede imputar o eliminar cobros desde la \textbf{Cuenta Corriente} del cliente. En roles externos, \textbf{(**)} indica que \textbf{Comercializador} solo envía solicitudes propias (\texttt{CARGANDO}/\texttt{OBSERVADO}) a \texttt{PENDIENTE\_ANALISIS} o cancela en \texttt{CARGANDO}, mientras que \textbf{Analista Externo} y \textbf{Gerente Externo} pueden pasar a \texttt{ANALIZADO}, observar (\texttt{OBSERVADO}), rechazar en trámite o subir legajo firmado para pasar a \texttt{FIRMADO} (nunca aprobar a \texttt{APROBADO}); ninguno puede subir comprobantes de transferencia ni descargar archivos fuera de sus créditos accesibles.
+  \item \textbf{(***)} En \textbf{Reportes $>$ Regulados}, el \textbf{Responsable de Finanzas} tiene habilitado únicamente el \textbf{Reporte UIF} (sin acceso al \textbf{Reporte BCRA}), además del acceso a \textbf{Reportes $>$ Saldos}. En roles externos, \textbf{(***)} indica que el \textbf{Gerente Externo} gestiona únicamente \textbf{Analista Externo} y \textbf{Comercializador} dentro de sus mismos socios asignados y alcance (no puede editar su propio usuario ni asignar \texttt{TODO\_SOCIO} si posee alcance \texttt{SUBGRUPO}).
+  \item \textbf{(****)} En \textbf{Tablas Auxiliares}, el \textbf{Responsable de Finanzas} puede crear, editar y eliminar en las \textbf{5 tablas de Finanzas y Cheques} (\textit{Operadores de Cheques}, \textit{Bancos}, \textit{Cuentas Bancarias}, \textit{Conceptos} y \textit{Clasificaciones de Conceptos}) y tiene solo lectura en el resto. Por su parte, el \textbf{Operador de Inversiones} opera exclusivamente el módulo \textbf{Inversores} (\textit{Padrón}, \textit{Cuentas Comitentes}, \textit{Series de Deuda} y \textit{Movimientos}).
+  \item \textbf{(*****)} El rol \textbf{Gerente} gestiona usuarios internos y externos (creación, edición, cambio de clave, borrado sin dependencias, auditoría y vista del \textbf{Organigrama Externo}), con excepción de las cuentas \textbf{Administrador}, reservadas exclusivamente al Administrador (al igual que \textbf{Acciones del Sistema} y \textbf{Configuración $>$ Facturación ARCA}).
+  \item \textbf{Reversión y gestión en Procesos de Ingesta (\texttt{/cobranzas}):} la acción \textbf{Revertir Proceso} sobre lotes \texttt{COMPLETADO} (\texttt{INDIVIDUAL}, \texttt{MASIVO\_CSV} y \texttt{RECURSO}), la edición de descripción y la eliminación de lotes \texttt{FALLIDO} o \texttt{PENDIENTE} vacíos están habilitadas únicamente para \textbf{Administrador}, \textbf{Gerente} y \textbf{Operador de Cobranzas}. El perfil \textbf{Auditor / Solo Lectura} puede consultar el detalle/snapshot y exportarlo a \texttt{.xlsx}, sin capacidad de revertir, editar ni eliminar ni acceder a pantallas puras de alta o carga masiva.
 \end{itemize}
 
 \begin{soloadmin}[Controles exclusivos del perfil Administrador]

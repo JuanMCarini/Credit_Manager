@@ -9,7 +9,7 @@ import FacturacionBatchModal from './FacturacionBatchModal';
 import { useAuthStore } from '../store/useAuthStore';
 import { useFacturacionLoteStore } from '../store/useFacturacionLoteStore';
 import axiosClient from '../api/axiosClient';
-import { isExternalUser } from '../utils/roles';
+import { ROLES_ARCA_STATUS, getUserRole, hasRole, isExternalUser } from '../utils/roles';
 
 const INACTIVITY_TIME = 30 * 60 * 1000; // 30 minutes
 const REFRESH_INTERVAL = 14 * 60 * 1000; // 14 minutes (before backend expiration)
@@ -105,7 +105,7 @@ const MainLayout = () => {
     fetchAuxiliares();
     fetchSystemModules();
 
-    if (isExternalUser(user)) {
+    if (isExternalUser(user) || !hasRole(user, ROLES_ARCA_STATUS)) {
       setArcaAlertData(null);
       return;
     }
@@ -470,13 +470,15 @@ const MainLayout = () => {
                 >
                   Entendido
                 </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={handleGoToArcaConfig}
-                >
-                  Ir a Configuración ARCA
-                </button>
+                {getUserRole(user) === 'Administrador' && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={handleGoToArcaConfig}
+                  >
+                    Ir a Configuración ARCA
+                  </button>
+                )}
               </div>
             </div>
           </div>

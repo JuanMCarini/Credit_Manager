@@ -3,7 +3,7 @@ import axiosClient from '../../api/axiosClient';
 import CurrencyInput from '../CurrencyInput';
 import { X, Trash2, Edit2, Check } from 'lucide-react';
 
-const CancelacionesListModal = ({ isOpen, onClose, comprobante, onSave }) => {
+const CancelacionesListModal = ({ isOpen, readOnly = false, onClose, comprobante, onSave }) => {
   const [cancelaciones, setCancelaciones] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -125,14 +125,14 @@ const CancelacionesListModal = ({ isOpen, onClose, comprobante, onSave }) => {
                 <th style={{ textAlign: 'center' }}>Fecha</th>
                 <th style={{ textAlign: 'center' }}>Ref. Banco</th>
                 <th style={{ textAlign: 'right' }}>Importe</th>
-                <th style={{ textAlign: 'center', width: '100px' }}>Acciones</th>
+                {!readOnly && <th style={{ textAlign: 'center', width: '100px' }}>Acciones</th>}
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan="4" style={{ textAlign: 'center', padding: '20px' }}>Cargando...</td></tr>
+                <tr><td colSpan={readOnly ? '3' : '4'} style={{ textAlign: 'center', padding: '20px' }}>Cargando...</td></tr>
               ) : cancelaciones.length === 0 ? (
-                <tr><td colSpan="4" style={{ textAlign: 'center', padding: '20px', color: 'var(--text-muted)' }}>No hay pagos registrados.</td></tr>
+                <tr><td colSpan={readOnly ? '3' : '4'} style={{ textAlign: 'center', padding: '20px', color: 'var(--text-muted)' }}>No hay pagos registrados.</td></tr>
               ) : (
                 cancelaciones.map(canc => {
                   const isEditing = editingId === canc.id;
@@ -173,29 +173,31 @@ const CancelacionesListModal = ({ isOpen, onClose, comprobante, onSave }) => {
                           formatCurrency(canc.importe)
                         )}
                       </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                          {isEditing ? (
-                            <>
-                              <button className="btn-secondary" onClick={() => handleEditSave(canc.id)} title="Guardar" style={{ padding: '4px 8px' }}>
-                                ✔️
-                              </button>
-                              <button className="btn-secondary" onClick={handleEditCancel} title="Cancelar" style={{ padding: '4px 8px' }}>
-                                ❌
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button className="btn-secondary" onClick={() => handleEditClick(canc)} title="Editar" style={{ padding: '4px 8px' }}>
-                                ✏️
-                              </button>
-                              <button className="btn-secondary" onClick={() => handleDelete(canc.id)} title="Eliminar" style={{ padding: '4px 8px', color: 'var(--danger-color)' }}>
-                                🗑️
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
+                      {!readOnly && (
+                        <td style={{ textAlign: 'center' }}>
+                          <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+                            {isEditing ? (
+                              <>
+                                <button className="btn-secondary" onClick={() => handleEditSave(canc.id)} title="Guardar" style={{ padding: '4px 8px' }}>
+                                  ✔️
+                                </button>
+                                <button className="btn-secondary" onClick={handleEditCancel} title="Cancelar" style={{ padding: '4px 8px' }}>
+                                  ❌
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button className="btn-secondary" onClick={() => handleEditClick(canc)} title="Editar" style={{ padding: '4px 8px' }}>
+                                  ✏️
+                                </button>
+                                <button className="btn-secondary" onClick={() => handleDelete(canc.id)} title="Eliminar" style={{ padding: '4px 8px', color: 'var(--danger-color)' }}>
+                                  🗑️
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

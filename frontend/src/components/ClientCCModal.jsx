@@ -10,7 +10,13 @@ import { useTableFilters } from '../hooks/useTableFilters';
 import CobranzaPreviewModal from './CobranzaPreviewModal';
 import { getLocalDateISO } from '../utils/dates';
 import { useAuthStore } from '../store/useAuthStore';
-import { getUserRole, isExternalUser } from '../utils/roles';
+import {
+  ROLES_COBRANZAS_WRITE,
+  ROLES_CREDITOS_PROCESOS,
+  hasWriteRole,
+  isAuditorUser,
+  isExternalUser,
+} from '../utils/roles';
 
 const formatCurrency = (num) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(num);
@@ -18,7 +24,10 @@ const formatCurrency = (num) => {
 
 const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', isModal = true, readOnly = false }) => {
   const { user } = useAuthStore();
-  const isReadOnlyMode = readOnly || isExternalUser(user) || getUserRole(user) === 'Auditor / Solo Lectura';
+  const baseReadOnly = readOnly || isExternalUser(user) || isAuditorUser(user);
+  const canCollect = !baseReadOnly && hasWriteRole(user, ROLES_COBRANZAS_WRITE);
+  const canCreatePenalty = !baseReadOnly && hasWriteRole(user, ROLES_CREDITOS_PROCESOS);
+  const canSimulateAnticipada = canCollect || canCreatePenalty;
   const queryClient = useQueryClient();
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -332,7 +341,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
             </div>
             <ClearFiltersButton activeCount={activeFilterCount} onClear={clearAllFilters} />
             <ExportExcelButton data={exportAllData} filteredData={exportFilteredData} filename={`CC_${cuil}`} />
-            {!isReadOnlyMode && (
+            {canSimulateAnticipada && (
               <>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
                   <div className="toggle-switch">
@@ -342,7 +351,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                   <span style={{ fontSize: '13px', fontWeight: 'bold' }}>Cancelación Anticipada</span>
                 </label>
 
-                {!anticipadaMode && (
+                {canCollect && !anticipadaMode && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', borderLeft: '1px solid rgba(255,255,255,0.1)', paddingLeft: '16px' }}>
                     <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Fecha Pago:</span>
                     <input 
@@ -554,7 +563,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                             </span>
                           </td>
                           <td>
-                            {!isReadOnlyMode && !['CANCELADA', 'NO COMPRADA', 'PENALTY', 'ANULADA'].includes(c.estado) && (
+                            {canCollect && !['CANCELADA', 'NO COMPRADA', 'PENALTY', 'ANULADA'].includes(c.estado) && (
                               <button 
                                 onClick={() => handleCobrar(c)} 
                                 disabled={processingCobranza}
@@ -571,7 +580,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                                 💲
                               </button>
                             )}
-                            {!isReadOnlyMode && c.estado === 'PENALTY' && (
+                            {canCreatePenalty && c.estado === 'PENALTY' && (
                               <button
                                 onClick={() => handleCrearPenalty(c)}
                                 disabled={processingCobranza}
@@ -603,7 +612,7 @@ const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', i
                             <td>{formatCurrency(0)}</td>
                             <td colSpan="1"></td>
                             <td style={{ textAlign: 'center' }}>
-                              {!isReadOnlyMode && (
+                              {canCollect && (
                                 <button
                                   onClick={() => handleDeleteCobranza(cob.id)}
                                   disabled={processingCobranza}

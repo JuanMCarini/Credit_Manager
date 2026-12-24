@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { GripVertical } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useAuthStore } from '../store/useAuthStore';
-import { isExternalUser, isInternalApprover } from '../utils/roles';
+import { getUserRole, isExternalUser, isInternalApprover } from '../utils/roles';
 
 const formatCurrency = (num) => {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' }).format(num);
@@ -49,10 +49,11 @@ const LegajoModal = ({
   const [draggedDocId, setDraggedDocId] = useState(null);
   const [dragOverDocId, setDragOverDocId] = useState(null);
 
+  const role = getUserRole(user);
   const canSelectTransfer = !isExternal && TRANSFER_ENABLED_STATES.includes(creditoEstado);
   const showSignedCheckbox = SIGNED_FLAG_STATES.includes(creditoEstado);
-  const showPapeleriaGenerator = PAPELERIA_STATES.includes(creditoEstado);
-  const hasCreditWriteRole = isExternal || !user?.rol || isInternalApprover(user);
+  const hasCreditWriteRole = isExternal || !role || isInternalApprover(user);
+  const showPapeleriaGenerator = hasCreditWriteRole && PAPELERIA_STATES.includes(creditoEstado);
   const canReorder = !readOnly && hasCreditWriteRole && documentos.length > 1;
 
   const fetchDocumentos = async () => {

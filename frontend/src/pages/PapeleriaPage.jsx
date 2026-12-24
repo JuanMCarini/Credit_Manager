@@ -5,8 +5,12 @@ import ExcelListFilter from '../components/ExcelListFilter';
 import ExcelTextFilter from '../components/ExcelTextFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useAuthStore } from '../store/useAuthStore';
+import { ROLES_PAPELERIA_WRITE, hasWriteRole } from '../utils/roles';
 
 const PapeleriaPage = ({ categoria = 'creditos' }) => {
+  const { user } = useAuthStore();
+  const canWritePapeleria = hasWriteRole(user, ROLES_PAPELERIA_WRITE);
   const [socios, setSocios] = useState([]);
   const [documentos, setDocumentos] = useState([]);
   const [companyInfo, setCompanyInfo] = useState(null);
@@ -333,6 +337,7 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
       </header>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+        {canWritePapeleria && (
         <div className="form-container glass-panel">
           <form onSubmit={handleUpload}>
             <div className="form-group">
@@ -368,6 +373,7 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
             </button>
           </form>
         </div>
+        )}
 
         <div className="results-container glass-panel">
           <div className="results-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -434,25 +440,29 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
                     <tr key={doc.id}>
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                          <button 
-                            className="btn-secondary" 
-                            style={{ padding: '2px 6px', fontSize: '10px' }}
-                            onClick={() => moveUp(doc.id)}
-                            disabled={isFilteredOrSorted || origIndex <= 0}
-                            title={isFilteredOrSorted ? 'Limpie filtros y ordenamiento para reordenar' : 'Subir'}
-                          >▲</button>
+                          {canWritePapeleria && (
+                            <button 
+                              className="btn-secondary" 
+                              style={{ padding: '2px 6px', fontSize: '10px' }}
+                              onClick={() => moveUp(doc.id)}
+                              disabled={isFilteredOrSorted || origIndex <= 0}
+                              title={isFilteredOrSorted ? 'Limpie filtros y ordenamiento para reordenar' : 'Subir'}
+                            >▲</button>
+                          )}
                           <span>{origIndex + 1}</span>
-                          <button 
-                            className="btn-secondary" 
-                            style={{ padding: '2px 6px', fontSize: '10px' }}
-                            onClick={() => moveDown(doc.id)}
-                            disabled={isFilteredOrSorted || origIndex === -1 || origIndex === documentos.length - 1}
-                            title={isFilteredOrSorted ? 'Limpie filtros y ordenamiento para reordenar' : 'Bajar'}
-                          >▼</button>
+                          {canWritePapeleria && (
+                            <button 
+                              className="btn-secondary" 
+                              style={{ padding: '2px 6px', fontSize: '10px' }}
+                              onClick={() => moveDown(doc.id)}
+                              disabled={isFilteredOrSorted || origIndex === -1 || origIndex === documentos.length - 1}
+                              title={isFilteredOrSorted ? 'Limpie filtros y ordenamiento para reordenar' : 'Bajar'}
+                            >▼</button>
+                          )}
                         </div>
                       </td>
                       <td>
-                        {editingSocioDocId === doc.id ? (
+                        {canWritePapeleria && editingSocioDocId === doc.id ? (
                           <select 
                             defaultValue={doc.socio_id}
                             onChange={(e) => handleSocioChange(doc.id, e.target.value)}
@@ -470,14 +480,16 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
                         ) : (
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             {doc.socio_nombre}
-                            <button 
-                              onClick={() => setEditingSocioDocId(doc.id)} 
-                              className="btn-secondary" 
-                              style={{ padding: '2px 6px', fontSize: '10px' }}
-                              title="Editar Socio"
-                            >
-                              ✏️
-                            </button>
+                            {canWritePapeleria && (
+                              <button 
+                                onClick={() => setEditingSocioDocId(doc.id)} 
+                                className="btn-secondary" 
+                                style={{ padding: '2px 6px', fontSize: '10px' }}
+                                title="Editar Socio"
+                              >
+                                ✏️
+                              </button>
+                            )}
                           </div>
                         )}
                       </td>
@@ -517,37 +529,41 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
                               </svg>
                             )}
                           </button>
-                          <button 
-                            onClick={() => triggerReplace(doc.id)}
-                            className="btn-secondary" 
-                            title="Reemplazar archivo"
-                            style={{ padding: '6px 10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                            disabled={loadingActions[`replace-${doc.id}`]}
-                          >
-                            {loadingActions[`replace-${doc.id}`] ? '⏳' : (
-                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                <polyline points="17 8 12 3 7 8"></polyline>
-                                <line x1="12" y1="3" x2="12" y2="15"></line>
-                              </svg>
-                            )}
-                          </button>
-                          <button 
-                            onClick={() => handleDelete(doc.id)}
-                            className="btn-danger" 
-                            title="Eliminar documento"
-                            style={{ padding: '6px 10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                            disabled={loadingActions[`delete-${doc.id}`]}
-                          >
-                            {loadingActions[`delete-${doc.id}`] ? '⏳' : (
-                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <polyline points="3 6 5 6 21 6"></polyline>
-                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                                <line x1="10" y1="11" x2="10" y2="17"></line>
-                                <line x1="14" y1="11" x2="14" y2="17"></line>
-                              </svg>
-                            )}
-                          </button>
+                          {canWritePapeleria && (
+                            <>
+                              <button 
+                                onClick={() => triggerReplace(doc.id)}
+                                className="btn-secondary" 
+                                title="Reemplazar archivo"
+                                style={{ padding: '6px 10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                                disabled={loadingActions[`replace-${doc.id}`]}
+                              >
+                                {loadingActions[`replace-${doc.id}`] ? '⏳' : (
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                    <polyline points="17 8 12 3 7 8"></polyline>
+                                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                                  </svg>
+                                )}
+                              </button>
+                              <button 
+                                onClick={() => handleDelete(doc.id)}
+                                className="btn-danger" 
+                                title="Eliminar documento"
+                                style={{ padding: '6px 10px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                                disabled={loadingActions[`delete-${doc.id}`]}
+                              >
+                                {loadingActions[`delete-${doc.id}`] ? '⏳' : (
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <polyline points="3 6 5 6 21 6"></polyline>
+                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                                    <line x1="10" y1="11" x2="10" y2="17"></line>
+                                    <line x1="14" y1="11" x2="14" y2="17"></line>
+                                  </svg>
+                                )}
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -581,11 +597,13 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
                     placeholder="Marcador (ej. DNI)" 
                     value={v.placeholder} 
                     onChange={(e) => updateVariable(i, 'placeholder', e.target.value)}
+                    disabled={!canWritePapeleria}
                     style={{ flex: 1 }}
                   />
                   <select 
                     value={v.system_field} 
                     onChange={(e) => updateVariable(i, 'system_field', e.target.value)}
+                    disabled={!canWritePapeleria}
                     style={{ flex: 2 }}
                   >
                     <option value="">-- Seleccionar Campo --</option>
@@ -593,18 +611,26 @@ const PapeleriaPage = ({ categoria = 'creditos' }) => {
                       <option key={sf.value} value={sf.value}>{sf.label}</option>
                     ))}
                   </select>
-                  <button onClick={() => removeVariableRow(i)} className="btn-danger" style={{ padding: '8px' }}>X</button>
+                  {canWritePapeleria && (
+                    <button onClick={() => removeVariableRow(i)} className="btn-danger" style={{ padding: '8px' }}>X</button>
+                  )}
                 </div>
               ))}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <button onClick={addVariableRow} className="btn-secondary">+ Añadir Variable</button>
+            <div style={{ display: 'flex', justifyContent: canWritePapeleria ? 'space-between' : 'flex-end' }}>
+              {canWritePapeleria && (
+                <button onClick={addVariableRow} className="btn-secondary">+ Añadir Variable</button>
+              )}
               <div style={{ display: 'flex', gap: '10px' }}>
-                <button onClick={closeVariablesModal} className="btn-secondary">Cancelar</button>
-                <button onClick={saveVariables} className="btn-primary" disabled={savingVariables}>
-                  {savingVariables ? "Guardando..." : "Guardar"}
+                <button onClick={closeVariablesModal} className="btn-secondary">
+                  {canWritePapeleria ? 'Cancelar' : 'Cerrar'}
                 </button>
+                {canWritePapeleria && (
+                  <button onClick={saveVariables} className="btn-primary" disabled={savingVariables}>
+                    {savingVariables ? "Guardando..." : "Guardar"}
+                  </button>
+                )}
               </div>
             </div>
           </div>

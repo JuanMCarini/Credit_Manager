@@ -3,6 +3,8 @@ import axiosClient from '../api/axiosClient';
 import { Calendar, Save, FileText, CheckCircle, Clock, Percent } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getLocalMonthISO } from '../utils/dates';
+import { useAuthStore } from '../store/useAuthStore';
+import { ROLES_FINANZAS_WRITE, hasWriteRole } from '../utils/roles';
 
 const CurrencyInput = ({ value, onChange, className, style }) => {
   const [isFocused, setIsFocused] = useState(false);
@@ -33,6 +35,8 @@ const CurrencyInput = ({ value, onChange, className, style }) => {
 };
 
 const PosicionIibbPage = () => {
+  const { user } = useAuthStore();
+  const canWriteFinanzas = hasWriteRole(user, ROLES_FINANZAS_WRITE);
   const [mes, setMes] = useState(
     getLocalMonthISO()
   );
@@ -438,24 +442,26 @@ const PosicionIibbPage = () => {
                   {formatCurrency(Math.abs(saldoAPagar))}
                 </h2>
               </div>
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button 
-                  className="btn btn-outline" 
-                  onClick={() => handleSave('Borrador')} 
-                  disabled={saving || loading}
-                  style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
-                >
-                  <Save size={18} /> Guardar Borrador
-                </button>
-                <button 
-                  className="btn btn-success" 
-                  onClick={() => handleSave('Guardado')} 
-                  disabled={saving || loading}
-                  style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--success-color)', color: 'white', border: 'none' }}
-                >
-                  <CheckCircle size={18} /> Posición Definitiva
-                </button>
-              </div>
+              {canWriteFinanzas && (
+                <div style={{ display: 'flex', gap: '12px' }}>
+                  <button 
+                    className="btn btn-outline" 
+                    onClick={() => handleSave('Borrador')} 
+                    disabled={saving || loading}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+                  >
+                    <Save size={18} /> Guardar Borrador
+                  </button>
+                  <button 
+                    className="btn btn-success" 
+                    onClick={() => handleSave('Guardado')} 
+                    disabled={saving || loading}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--success-color)', color: 'white', border: 'none' }}
+                  >
+                    <CheckCircle size={18} /> Posición Definitiva
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

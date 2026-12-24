@@ -28,7 +28,7 @@ import {
 import { getLocalDateISO } from '../utils/dates';
 import { useFacturacionLoteStore } from '../store/useFacturacionLoteStore';
 import { useAuthStore } from '../store/useAuthStore';
-import { getUserRole } from '../utils/roles';
+import { ROLES_FACTURACION_CREDITOS_WRITE, getUserRole, hasWriteRole } from '../utils/roles';
 
 const ALLOWED_ANULACION_ROLES = ['Administrador', 'Gerente', 'Responsable de Finanzas'];
 
@@ -138,6 +138,7 @@ const FacturacionPage = () => {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const canExecuteAnulacion = ALLOWED_ANULACION_ROLES.includes(getUserRole(user));
+  const canWriteFacturacion = hasWriteRole(user, ROLES_FACTURACION_CREDITOS_WRITE);
   const { startBatchLote, lastCompletedSeq } = useFacturacionLoteStore();
   const prevCompletedSeqRef = useRef(lastCompletedSeq);
   const filtersVersionRef = useRef(0);
@@ -858,49 +859,53 @@ const FacturacionPage = () => {
                 filteredData={filteredPendientes} 
                 filename="cobranzas_pendientes" 
               />
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--surface-color)', padding: '0 8px', height: '40px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-                <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>PV:</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="99999"
-                  value={puntoVenta}
-                  onChange={(e) => setPuntoVenta(Number(e.target.value) || 1)}
-                  style={{ width: '64px', background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
-                  title="Punto de Venta ARCA"
-                />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--surface-color)', padding: '0 8px', height: '40px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-                <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>Comprobante:</label>
-                <select
-                  value={tipoComprobante}
-                  onChange={(e) => setTipoComprobante(Number(e.target.value))}
-                  style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
-                >
-                  <option value={6}>Factura B (006)</option>
-                  <option value={11}>Factura C (011)</option>
-                </select>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--surface-color)', padding: '0 8px', height: '40px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-                <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>Fecha Factura:</label>
-                <input 
-                  type="date" 
-                  style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
-                  value={fechaFacturacion}
-                  min={minDateStr}
-                  max={maxDateStr}
-                  onChange={(e) => setFechaFacturacion(e.target.value)}
-                  title="Fecha de emisión del comprobante (ARCA permite hasta 10 días hacia atrás)"
-                />
-              </div>
-              <button 
-                className="btn-primary" 
-                onClick={handleProcesar} 
-                disabled={procesando || filteredPendientes.length === 0 || isArcaOffline}
-                title={isArcaOffline ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión' : undefined}
-              >
-                {procesando ? 'Procesando...' : 'Procesar Facturación ⚡'}
-              </button>
+              {canWriteFacturacion && (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--surface-color)', padding: '0 8px', height: '40px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>PV:</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="99999"
+                      value={puntoVenta}
+                      onChange={(e) => setPuntoVenta(Number(e.target.value) || 1)}
+                      style={{ width: '64px', background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
+                      title="Punto de Venta ARCA"
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--surface-color)', padding: '0 8px', height: '40px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>Comprobante:</label>
+                    <select
+                      value={tipoComprobante}
+                      onChange={(e) => setTipoComprobante(Number(e.target.value))}
+                      style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
+                    >
+                      <option value={6}>Factura B (006)</option>
+                      <option value={11}>Factura C (011)</option>
+                    </select>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--surface-color)', padding: '0 8px', height: '40px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+                    <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>Fecha Factura:</label>
+                    <input 
+                      type="date" 
+                      style={{ background: 'transparent', border: 'none', color: 'var(--text-primary)', fontSize: '13px', outline: 'none' }}
+                      value={fechaFacturacion}
+                      min={minDateStr}
+                      max={maxDateStr}
+                      onChange={(e) => setFechaFacturacion(e.target.value)}
+                      title="Fecha de emisión del comprobante (ARCA permite hasta 10 días hacia atrás)"
+                    />
+                  </div>
+                  <button 
+                    className="btn-primary" 
+                    onClick={handleProcesar} 
+                    disabled={procesando || filteredPendientes.length === 0 || isArcaOffline}
+                    title={isArcaOffline ? 'Emisión deshabilitada: ARCA se encuentra caído o sin conexión' : undefined}
+                  >
+                    {procesando ? 'Procesando...' : 'Procesar Facturación ⚡'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

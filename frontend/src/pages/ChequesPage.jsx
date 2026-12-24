@@ -10,10 +10,11 @@ import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { getLocalDateISO } from '../utils/dates';
+import { ROLES_CHEQUES_WRITE, hasWriteRole } from '../utils/roles';
 
 const ChequesPage = () => {
   const { user } = useAuthStore();
-  const isAuditor = user?.rol === 'Auditor / Solo Lectura';
+  const isAuditor = !hasWriteRole(user, ROLES_CHEQUES_WRITE);
   const { bancos = [], fetchAuxiliares } = useAppStore();
   const [cheques, setCheques] = useState([]);
   const [operadores, setOperadores] = useState([]);

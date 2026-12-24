@@ -9,11 +9,12 @@ import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls'
 import ExportExcelButton from '../components/ExportExcelButton';
 import { CUENTAS_COMITENTES_EXPORT_COLUMNS } from '../utils/inversoresExcelColumns';
 import { useAuthStore } from '../store/useAuthStore';
+import { ROLES_INVERSORES_WRITE, hasWriteRole } from '../utils/roles';
 
 const CuentasComitentesPage = () => {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
-  const isAuditor = user?.rol === 'Auditor / Solo Lectura';
+  const isAuditor = !hasWriteRole(user, ROLES_INVERSORES_WRITE);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editCuenta, setEditCuenta] = useState(null);
   const [showEstadoCuenta, setShowEstadoCuenta] = useState(null);

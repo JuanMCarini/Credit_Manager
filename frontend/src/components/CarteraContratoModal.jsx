@@ -35,7 +35,7 @@ const formatFecha = (isoString) => {
   }
 };
 
-const CarteraContratoModal = ({ cartera, onClose, onSuccess }) => {
+const CarteraContratoModal = ({ cartera, readOnly = false, onClose, onSuccess }) => {
   const [documentos, setDocumentos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -237,6 +237,7 @@ const CarteraContratoModal = ({ cartera, onClose, onSuccess }) => {
         </div>
 
         {/* Upload Box */}
+        {!readOnly && (
         <div style={{
           background: 'rgba(255, 255, 255, 0.02)',
           border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -326,6 +327,7 @@ const CarteraContratoModal = ({ cartera, onClose, onSuccess }) => {
             </button>
           </div>
         </div>
+        )}
 
         {/* Attachments Section Header */}
         <div style={{
@@ -502,20 +504,22 @@ const CarteraContratoModal = ({ cartera, onClose, onSuccess }) => {
                           >
                             <Download size={13} />
                           </button>
-                          <button
-                            onClick={() => handleDelete(doc.id, doc.nombre_archivo)}
-                            title="Eliminar contrato adjunto"
-                            style={{
-                              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                              width: '28px', height: '28px', borderRadius: '6px',
-                              background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.25)',
-                              color: '#f87171', cursor: 'pointer', transition: 'all 0.15s', padding: 0
-                            }}
-                            onMouseOver={(e) => { e.currentTarget.style.background = '#dc2626'; e.currentTarget.style.color = '#fff'; }}
-                            onMouseOut={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.12)'; e.currentTarget.style.color = '#f87171'; }}
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              onClick={() => handleDelete(doc.id, doc.nombre_archivo)}
+                              title="Eliminar contrato adjunto"
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                width: '28px', height: '28px', borderRadius: '6px',
+                                background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.25)',
+                                color: '#f87171', cursor: 'pointer', transition: 'all 0.15s', padding: 0
+                              }}
+                              onMouseOver={(e) => { e.currentTarget.style.background = '#dc2626'; e.currentTarget.style.color = '#fff'; }}
+                              onMouseOut={(e) => { e.currentTarget.style.background = 'rgba(239, 68, 68, 0.12)'; e.currentTarget.style.color = '#f87171'; }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

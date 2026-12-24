@@ -128,7 +128,7 @@ def test_task_1_3_rbac_enforces_read_and_write_permissions(db_session):
         "/api/finanzas/posicion-iva",
         "/api/finanzas/posicion-iibb",
         "/api/v1/bcra/export",
-        "/api/v1/system/modules",
+        "/api/v1/system/company",
     ]
     for restricted in restricted_paths:
         for tok in (cob_token, ofi_token):

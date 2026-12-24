@@ -1,7 +1,13 @@
 import { create } from 'zustand';
 import axiosClient from '../api/axiosClient';
 import { useAuthStore } from './useAuthStore';
-import { isExternalUser } from '../utils/roles';
+import {
+  ROLES_CHEQUES_READ,
+  ROLES_FINANZAS_READ,
+  getUserRole,
+  hasRole,
+  isExternalUser,
+} from '../utils/roles';
 
 const useAppStore = create((set) => ({
   nacionalidades: [],
@@ -71,18 +77,23 @@ const useAppStore = create((set) => ({
         return;
       }
 
+      const hasUserRole = Boolean(getUserRole(currentUser));
+      const canReadCheques = !hasUserRole || hasRole(currentUser, ROLES_CHEQUES_READ);
+      const canReadFinanzas = !hasUserRole || hasRole(currentUser, ROLES_FINANZAS_READ);
+      const emptyRes = Promise.resolve({ data: [] });
+
       const [provRes, empRes, sociosRes, operadoresRes, tasasRes, relacionesRes, comerRes, bancosRes, cuentasRes, conceptosRes, subRes, comDeudaRes, nacRes, factoresRes, multsRes, reglasRes, penaltiesRes, politicasRes] = await Promise.all([
         axiosClient.get('/api/v1/auxiliares/provincias').catch(() => ({ data: [] })),
         axiosClient.get('/api/v1/auxiliares/empleadores').catch(() => ({ data: [] })),
         axiosClient.get('/api/v1/auxiliares/socios').catch(() => ({ data: [] })),
-        axiosClient.get('/api/cheques/operadores').catch(() => ({ data: [] })),
+        canReadCheques ? axiosClient.get('/api/cheques/operadores').catch(() => ({ data: [] })) : emptyRes,
         axiosClient.get('/api/v1/auxiliares/tasas_y_comisiones').catch(() => ({ data: [] })),
         axiosClient.get('/api/v1/auxiliares/relaciones').catch(() => ({ data: [] })),
         axiosClient.get('/api/v1/auxiliares/comercializadores').catch(() => ({ data: [] })),
-        axiosClient.get('/api/finanzas/bancos').catch(() => ({ data: [] })),
-        axiosClient.get('/api/finanzas/cuentas').catch(() => ({ data: [] })),
-        axiosClient.get('/api/finanzas/conceptos').catch(() => ({ data: [] })),
-        axiosClient.get('/api/finanzas/clasificaciones').catch(() => ({ data: [] })),
+        canReadFinanzas ? axiosClient.get('/api/finanzas/bancos').catch(() => ({ data: [] })) : emptyRes,
+        canReadFinanzas ? axiosClient.get('/api/finanzas/cuentas').catch(() => ({ data: [] })) : emptyRes,
+        canReadFinanzas ? axiosClient.get('/api/finanzas/conceptos').catch(() => ({ data: [] })) : emptyRes,
+        canReadFinanzas ? axiosClient.get('/api/finanzas/clasificaciones').catch(() => ({ data: [] })) : emptyRes,
         axiosClient.get('/api/v1/auxiliares/comisiones_deuda').catch(() => ({ data: [] })),
         axiosClient.get('/api/v1/auxiliares/nacionalidades').catch(() => ({ data: [] })),
         axiosClient.get('/api/v1/auxiliares/factores_riesgo').catch(() => ({ data: [] })),

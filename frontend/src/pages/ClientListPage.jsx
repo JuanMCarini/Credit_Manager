@@ -11,14 +11,15 @@ import ExcelTextFilter from '../components/ExcelTextFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
 import { useTableFilters } from '../hooks/useTableFilters';
 import { useAuthStore } from '../store/useAuthStore';
-import { isExternalUser } from '../utils/roles';
+import { ROLES_CLIENTES_WRITE, hasWriteRole, isExternalUser } from '../utils/roles';
 
 const ClientListPage = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
-  const isAuditor = user?.rol === 'Auditor / Solo Lectura';
   const isExternal = isExternalUser(user);
+  const canEditClient = isExternal || hasWriteRole(user, ROLES_CLIENTES_WRITE);
+  const canDeleteClient = !isExternal && hasWriteRole(user, ROLES_CLIENTES_WRITE);
 
   const [editCuil, setEditCuil] = useState(null);
   const [ccCuil, setCcCuil] = useState(null);
@@ -249,17 +250,15 @@ const ClientListPage = () => {
                         <button className="btn-secondary" onClick={() => setCcCuil(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Ver Cuenta Corriente">
                           👁️
                         </button>
-                        {!isAuditor && (
-                          <>
-                            <button className="btn-secondary" onClick={() => setEditCuil(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
-                              ✏️
-                            </button>
-                            {!isExternal && (
-                              <button className="btn-secondary" onClick={() => handleDelete(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
-                                🗑️
-                              </button>
-                            )}
-                          </>
+                        {canEditClient && (
+                          <button className="btn-secondary" onClick={() => setEditCuil(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
+                            ✏️
+                          </button>
+                        )}
+                        {canDeleteClient && (
+                          <button className="btn-secondary" onClick={() => handleDelete(c.CUIL)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
+                            🗑️
+                          </button>
                         )}
                       </div>
                     </td>

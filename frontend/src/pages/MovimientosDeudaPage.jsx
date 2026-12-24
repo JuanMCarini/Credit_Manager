@@ -13,11 +13,12 @@ import { normalizeDateToISO } from '../utils/tableFilterUtils';
 import CurrencyInput from '../components/CurrencyInput';
 import { useAuthStore } from '../store/useAuthStore';
 import { getLocalDateISO, parseLocalDate } from '../utils/dates';
+import { ROLES_INVERSORES_WRITE, hasWriteRole } from '../utils/roles';
 
 const MovimientosDeudaPage = () => {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
-  const isAuditor = user?.rol === 'Auditor / Solo Lectura';
+  const isAuditor = !hasWriteRole(user, ROLES_INVERSORES_WRITE);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingMovimiento, setEditingMovimiento] = useState(null);
   const [viewTitularesMovimiento, setViewTitularesMovimiento] = useState(null);

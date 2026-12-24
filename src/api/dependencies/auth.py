@@ -442,11 +442,8 @@ def _resolve_module_code(path: str) -> str | None:
 ROLE_READ_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
     TipoRolEnum.OPERADOR_INVERSIONES: (
         "/api/v1/inversores",
-        "/api/v1/reports",
-        "/api/v1/reportes",
         "/api/v1/auxiliares",
-        "/api/finanzas/bancos",
-        "/api/finanzas/cuentas",
+        "/api/v1/system/modules",
     ),
     TipoRolEnum.RESPONSABLE_FINANZAS: (
         "/api/finanzas",
@@ -455,43 +452,36 @@ ROLE_READ_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
         "/api/v1/facturacion",
         "/api/v1/liquidaciones",
         "/api/v1/carteras",
-        "/api/v1/inversores",
-        "/api/v1/clientes",
-        "/api/v1/creditos",
-        "/api/v1/cobranzas",
         "/api/v1/procesos",
-        "/api/v1/papeleria",
+        "/api/v1/inversores",
         "/api/v1/reports",
         "/api/v1/reportes",
         "/api/v1/auxiliares",
         "/api/v1/uploads",
         "/api/v1/system/uploads",
+        "/api/v1/system/modules",
     ),
     TipoRolEnum.OPERADOR_COBRANZAS: (
         "/api/v1/cobranzas",
         "/api/v1/procesos",
+        "/api/v1/liquidaciones",
         "/api/v1/clientes",
         "/api/v1/creditos",
         "/api/v1/carteras",
-        "/api/v1/liquidaciones",
         "/api/v1/reports/balances",
-        "/api/v1/reports/cobranzas",
         "/api/v1/auxiliares",
         "/api/v1/uploads/legajos",
         "/api/v1/system/uploads/legajos",
+        "/api/v1/system/modules",
     ),
     TipoRolEnum.OFICIAL_CREDITO: (
         "/api/v1/clientes",
         "/api/v1/creditos",
-        "/api/v1/cobranzas",
-        "/api/v1/procesos",
-        "/api/v1/carteras",
-        "/api/v1/papeleria",
         "/api/v1/reports/balances",
-        "/api/v1/reports/cobranzas",
         "/api/v1/auxiliares",
         "/api/v1/uploads/legajos",
         "/api/v1/system/uploads/legajos",
+        "/api/v1/system/modules",
     ),
     TipoRolEnum.COMERCIALIZADOR: (
         "/api/v1/creditos",
@@ -526,9 +516,6 @@ ROLE_READ_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
 ROLE_WRITE_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
     TipoRolEnum.OPERADOR_INVERSIONES: (
         "/api/v1/inversores",
-        "/api/v1/reports",
-        "/api/v1/reportes",
-        "/api/v1/auxiliares/comisiones_deuda",
     ),
     TipoRolEnum.RESPONSABLE_FINANZAS: (
         "/api/finanzas",
@@ -537,18 +524,18 @@ ROLE_WRITE_PREFIXES: dict[TipoRolEnum, tuple[str, ...]] = {
         "/api/v1/facturacion",
         "/api/v1/liquidaciones",
         "/api/v1/carteras",
-        "/api/v1/reports",
-        "/api/v1/reportes",
+        "/api/v1/procesos",
+        "/api/v1/papeleria/generar_por_cartera/",
     ),
     TipoRolEnum.OPERADOR_COBRANZAS: (
         "/api/v1/cobranzas",
         "/api/v1/procesos",
-        "/api/v1/creditos/procesos",
+        "/api/v1/liquidaciones",
     ),
     TipoRolEnum.OFICIAL_CREDITO: (
         "/api/v1/clientes",
         "/api/v1/creditos",
-        "/api/v1/papeleria",
+        "/api/v1/papeleria/generar_por_credito/",
     ),
     TipoRolEnum.COMERCIALIZADOR: (
         "/api/v1/clientes",
@@ -647,15 +634,17 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
     if request.method == "GET" and path in {
         "/api/v1/system/instructivo",
         "/api/v1/system/instructivo-externo",
+        "/api/v1/system/modules",
     }:
         return current_user
 
     rol = current_user.rol.nombre
 
-    if path == "/api/v1/system/arca/status" and rol not in (
-        TipoRolEnum.COMERCIALIZADOR,
-        TipoRolEnum.ANALISTA_EXTERNO,
-        TipoRolEnum.GERENTE_EXTERNO,
+    if path == "/api/v1/system/arca/status" and rol in (
+        TipoRolEnum.ADMINISTRADOR,
+        TipoRolEnum.GERENTE,
+        TipoRolEnum.AUDITOR,
+        TipoRolEnum.RESPONSABLE_FINANZAS,
     ):
         return current_user
 
@@ -728,6 +717,28 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Acción no permitida para el rol '{rol.value if hasattr(rol, 'value') else rol}'.",
             )
+        if rol == TipoRolEnum.RESPONSABLE_FINANZAS and path.startswith("/api/v1/procesos"):
+            m_del = re.fullmatch(r"/api/v1/procesos/(\d+)", path)
+            is_liq_payment_action = (
+                request.method == "POST"
+                and path.endswith(("/liquidaciones/pagar", "/liquidaciones/revertir-pago"))
+            )
+            is_allowed_finanzas_delete = False
+            if request.method == "DELETE" and m_del is not None:
+                from src.database.models.creditos.cobranzas import Proceso, TipoProcesoEnum
+                proc_row = db.query(Proceso).filter(Proceso.id == int(m_del.group(1))).first()
+                is_allowed_finanzas_delete = (
+                    proc_row is None
+                    or proc_row.tipo in (
+                        TipoProcesoEnum.LIQUIDACIONES_MASIVAS,
+                        TipoProcesoEnum.LIQUIDACIONES_INDIVIDUALES,
+                    )
+                )
+            if not (is_liq_payment_action or is_allowed_finanzas_delete):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Acción no permitida para el rol 'Responsable de Finanzas'.",
+                )
         if rol in (
             TipoRolEnum.COMERCIALIZADOR,
             TipoRolEnum.ANALISTA_EXTERNO,

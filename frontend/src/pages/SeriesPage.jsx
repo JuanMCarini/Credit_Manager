@@ -15,12 +15,13 @@ import RenovacionPreviewModal from '../components/RenovacionPreviewModal';
 import { useAuthStore } from '../store/useAuthStore';
 import useAppStore from '../store/useAppStore';
 import { getLocalDateISO } from '../utils/dates';
+import { ROLES_INVERSORES_WRITE, hasWriteRole } from '../utils/roles';
 
 const SeriesPage = () => {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
   const { comisionesDeuda } = useAppStore();
-  const isAuditor = user?.rol === 'Auditor / Solo Lectura';
+  const isAuditor = !hasWriteRole(user, ROLES_INVERSORES_WRITE);
   const [showAddModal, setShowAddModal] = useState(false);
   const [initialAddData, setInitialAddData] = useState(null);
   const [nuevaSeriePreview, setNuevaSeriePreview] = useState(null);

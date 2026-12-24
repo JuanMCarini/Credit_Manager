@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import useAppStore from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 import { downloadFile } from '../api/axiosClient';
 import { getLocalDateISO } from '../utils/dates';
+import { ROLES_REPORTES_BCRA, hasWriteRole } from '../utils/roles';
 
 const BcraReportsPage = () => {
   const { socios } = useAppStore();
+  const { user } = useAuthStore();
+  const canViewBcra = hasWriteRole(user, ROLES_REPORTES_BCRA);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('bcra');
+  const [activeTab, setActiveTab] = useState(canViewBcra ? 'bcra' : 'uif');
 
   const getLastDayOfPreviousMonth = () => {
     const today = new Date();
@@ -105,22 +109,24 @@ const BcraReportsPage = () => {
       </header>
 
       <div className="tabs-container" style={{ display: 'flex', gap: '16px', marginBottom: '24px', borderBottom: '1px solid var(--border-color)', paddingBottom: '8px' }}>
-        <button 
-          className={`tab-button ${activeTab === 'bcra' ? 'active' : ''}`}
-          onClick={() => setActiveTab('bcra')}
-          style={{
-            padding: '8px 16px',
-            background: 'none',
-            border: 'none',
-            borderBottom: activeTab === 'bcra' ? '2px solid var(--primary-color)' : '2px solid transparent',
-            color: activeTab === 'bcra' ? 'var(--primary-color)' : 'var(--text-secondary)',
-            fontWeight: activeTab === 'bcra' ? '600' : '400',
-            cursor: 'pointer',
-            fontSize: '1rem'
-          }}
-        >
-          Reporte BCRA
-        </button>
+        {canViewBcra && (
+          <button 
+            className={`tab-button ${activeTab === 'bcra' ? 'active' : ''}`}
+            onClick={() => setActiveTab('bcra')}
+            style={{
+              padding: '8px 16px',
+              background: 'none',
+              border: 'none',
+              borderBottom: activeTab === 'bcra' ? '2px solid var(--primary-color)' : '2px solid transparent',
+              color: activeTab === 'bcra' ? 'var(--primary-color)' : 'var(--text-secondary)',
+              fontWeight: activeTab === 'bcra' ? '600' : '400',
+              cursor: 'pointer',
+              fontSize: '1rem'
+            }}
+          >
+            Reporte BCRA
+          </button>
+        )}
         <button 
           className={`tab-button ${activeTab === 'uif' ? 'active' : ''}`}
           onClick={() => setActiveTab('uif')}
@@ -140,7 +146,7 @@ const BcraReportsPage = () => {
       </div>
 
       <div className="glass-panel form-container" style={{ margin: '0 auto', padding: '32px' }}>
-        {activeTab === 'bcra' && (
+        {canViewBcra && activeTab === 'bcra' && (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px', marginBottom: '32px' }}>
           

@@ -12,6 +12,8 @@ import ExportExcelButton from '../components/ExportExcelButton';
 import * as XLSX from 'xlsx';
 import { getLocalDateISO } from '../utils/dates';
 import { CARTERAS_EXPORT_COLUMNS, formatExcelValue } from '../utils/carteraExcelColumns';
+import { useAuthStore } from '../store/useAuthStore';
+import { ROLES_CARTERAS_OPERACIONES_WRITE, hasWriteRole } from '../utils/roles';
 
 const OPERACIONES_FILTER_COLUMNS = [
   { key: 'id', type: 'number' },
@@ -30,6 +32,8 @@ const OPERACIONES_FILTER_COLUMNS = [
 ];
 
 const PortfolioOperationsPage = () => {
+  const { user } = useAuthStore();
+  const canWriteCarteras = hasWriteRole(user, ROLES_CARTERAS_OPERACIONES_WRITE);
   const [carteras, setCarteras] = useState([]);
   const [loading, setLoading] = useState(false);
   
@@ -542,7 +546,7 @@ const PortfolioOperationsPage = () => {
                       )}
 
                       {/* 4. Modelo Contrato PDF (solo si NO tiene contrato firmado) */}
-                      {!c.tiene_contrato_firmado && (
+                      {canWriteCarteras && !c.tiene_contrato_firmado && (
                         <button 
                           className="btn-secondary" 
                           style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }} 
@@ -555,7 +559,7 @@ const PortfolioOperationsPage = () => {
                       )}
 
                       {/* 5. Modelo Contrato DOCX (solo si NO tiene contrato firmado) */}
-                      {!c.tiene_contrato_firmado && (
+                      {canWriteCarteras && !c.tiene_contrato_firmado && (
                         <button 
                           className="btn-secondary" 
                           style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }} 
@@ -576,23 +580,25 @@ const PortfolioOperationsPage = () => {
                           color: c.tiene_contrato_firmado ? '#10b981' : undefined
                         }} 
                         onClick={() => setViewContratoCartera(c)} 
-                        title={c.tiene_contrato_firmado ? `Ver / Gestionar Contrato Firmado (${c.cant_documentos || 1})` : "Adjuntar Contrato Firmado"}
+                        title={c.tiene_contrato_firmado ? `Ver Contrato Firmado (${c.cant_documentos || 1})` : canWriteCarteras ? "Adjuntar Contrato Firmado" : "Ver Contratos"}
                       >
                         ✍️
                       </button>
 
                       {/* 7. Ver Detalles */}
-                      <button 
-                        className="btn-secondary" 
-                        style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }} 
-                        onClick={() => handleEditClick(c, true)} 
-                        title="Ver Detalles"
-                      >
-                        👁️
-                      </button>
+                      {(canWriteCarteras || c.tipo_operacion === 'COMPRA') && (
+                        <button 
+                          className="btn-secondary" 
+                          style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }} 
+                          onClick={() => handleEditClick(c, true)} 
+                          title="Ver Detalles"
+                        >
+                          👁️
+                        </button>
+                      )}
 
                       {/* 8. Editar (solo PENDIENTE) */}
-                      {c.estado === 'PENDIENTE' && (
+                      {canWriteCarteras && c.estado === 'PENDIENTE' && (
                         <button 
                           className="btn-secondary" 
                           style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }} 
@@ -604,7 +610,7 @@ const PortfolioOperationsPage = () => {
                       )}
 
                       {/* 9. Eliminar (solo PENDIENTE) */}
-                      {c.estado === 'PENDIENTE' && (
+                      {canWriteCarteras && c.estado === 'PENDIENTE' && (
                         <button 
                           className="btn-secondary" 
                           style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px', color: 'var(--error)' }} 
@@ -617,7 +623,7 @@ const PortfolioOperationsPage = () => {
                       )}
 
                       {/* 10. Confirmar (solo PENDIENTE) */}
-                      {c.estado === 'PENDIENTE' && (
+                      {canWriteCarteras && c.estado === 'PENDIENTE' && (
                         <button 
                           className="btn-secondary" 
                           style={{ width: '28px', height: '28px', padding: 0, fontSize: '13px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px', color: '#10b981' }} 
@@ -649,6 +655,7 @@ const PortfolioOperationsPage = () => {
       {viewContratoCartera && (
         <CarteraContratoModal 
           cartera={viewContratoCartera}
+          readOnly={!canWriteCarteras}
           onClose={() => setViewContratoCartera(null)}
           onSuccess={() => {
             fetchCarteras();

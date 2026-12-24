@@ -13,6 +13,8 @@ import ExcelTextFilter from '../components/ExcelTextFilter';
 import ExcelDateFilter from '../components/ExcelDateFilter';
 import ExcelNumberRangeFilter from '../components/ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls';
+import { useAuthStore } from '../store/useAuthStore';
+import { ROLES_FINANZAS_WRITE, hasWriteRole } from '../utils/roles';
 
 const formatComprobanteNumero = (c) =>
   `${c.tipo_comprobante || ''} ${String(c.punto_venta ?? 0).padStart(4, '0')}-${String(c.numero_comprobante ?? 0).padStart(8, '0')}`.trim();
@@ -35,6 +37,8 @@ const getComprobanteEstado = (c) => {
 };
 
 const ComprobantesPage = () => {
+  const { user } = useAuthStore();
+  const canWriteFinanzas = hasWriteRole(user, ROLES_FINANZAS_WRITE);
   const [activeTab, setActiveTab] = useState('resumen');
 
   const [comprobantes, setComprobantes] = useState([]);
@@ -338,9 +342,11 @@ const ComprobantesPage = () => {
                 activeCount={compFilters.activeFilterCount}
                 onClear={compFilters.clearAllFilters}
               />
-              <button className="btn btn-primary" onClick={() => handleOpenComprobanteModal()} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Plus size={18} /> Nuevo Comprobante
-              </button>
+              {canWriteFinanzas && (
+                <button className="btn btn-primary" onClick={() => handleOpenComprobanteModal()} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Plus size={18} /> Nuevo Comprobante
+                </button>
+              )}
             </div>
           </div>
 
@@ -432,17 +438,21 @@ const ComprobantesPage = () => {
                             <button className="btn-secondary" onClick={() => handleOpenCancelacionesListModal(c)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Ver Historial de Pagos">
                               📑
                             </button>
-                            {displayEstado !== 'pagado' && (
+                            {canWriteFinanzas && displayEstado !== 'pagado' && (
                               <button className="btn-secondary" onClick={() => handleOpenCancelacionModal(c)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Registrar Pago">
                                 💸
                               </button>
                             )}
-                            <button className="btn-secondary" onClick={() => handleOpenComprobanteModal(c)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
-                              ✏️
-                            </button>
-                            <button className="btn-secondary" onClick={() => handleDeleteComprobante(c.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
-                              🗑️
-                            </button>
+                            {canWriteFinanzas && (
+                              <>
+                                <button className="btn-secondary" onClick={() => handleOpenComprobanteModal(c)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
+                                  ✏️
+                                </button>
+                                <button className="btn-secondary" onClick={() => handleDeleteComprobante(c.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
+                                  🗑️
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -464,9 +474,11 @@ const ComprobantesPage = () => {
                 activeCount={provFilters.activeFilterCount}
                 onClear={provFilters.clearAllFilters}
               />
-              <button className="btn btn-primary" onClick={() => handleOpenProveedorModal()} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Plus size={18} /> Nuevo Proveedor
-              </button>
+              {canWriteFinanzas && (
+                <button className="btn btn-primary" onClick={() => handleOpenProveedorModal()} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Plus size={18} /> Nuevo Proveedor
+                </button>
+              )}
             </div>
           </div>
 
@@ -517,14 +529,16 @@ const ComprobantesPage = () => {
                       <td>{p.categoria_impositiva}</td>
                       <td>{p.concepto?.name || '-'}</td>
                       <td style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                          <button className="btn-secondary" onClick={() => handleOpenProveedorModal(p)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
-                            ✏️
-                          </button>
-                          <button className="btn-secondary" onClick={() => handleDeleteProveedor(p.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
-                            🗑️
-                          </button>
-                        </div>
+                        {canWriteFinanzas && (
+                          <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+                            <button className="btn-secondary" onClick={() => handleOpenProveedorModal(p)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
+                              ✏️
+                            </button>
+                            <button className="btn-secondary" onClick={() => handleDeleteProveedor(p.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
+                              🗑️
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -544,9 +558,11 @@ const ComprobantesPage = () => {
                 activeCount={planFilters.activeFilterCount}
                 onClear={planFilters.clearAllFilters}
               />
-              <button className="btn btn-primary" onClick={() => handleOpenPlanModal()} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Plus size={18} /> Nuevo Plan
-              </button>
+              {canWriteFinanzas && (
+                <button className="btn btn-primary" onClick={() => handleOpenPlanModal()} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Plus size={18} /> Nuevo Plan
+                </button>
+              )}
             </div>
           </div>
 
@@ -624,12 +640,16 @@ const ComprobantesPage = () => {
                                 👁️
                               </button>
                             )}
-                            <button className="btn-secondary" onClick={() => handleOpenPlanModal(p)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
-                              ✏️
-                            </button>
-                            <button className="btn-secondary" onClick={() => handleDeletePlan(p.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
-                              🗑️
-                            </button>
+                            {canWriteFinanzas && (
+                              <>
+                                <button className="btn-secondary" onClick={() => handleOpenPlanModal(p)} style={{ padding: '4px 8px', fontSize: '14px' }} title="Editar">
+                                  ✏️
+                                </button>
+                                <button className="btn-secondary" onClick={() => handleDeletePlan(p.id)} style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }} title="Eliminar">
+                                  🗑️
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -703,6 +723,7 @@ const ComprobantesPage = () => {
 
       <CancelacionesListModal
         isOpen={isCancelacionesListModalOpen}
+        readOnly={!canWriteFinanzas}
         onClose={() => setIsCancelacionesListModalOpen(false)}
         onSave={() => { fetchData(); }}
         comprobante={selectedComprobante}

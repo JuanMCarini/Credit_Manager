@@ -12,6 +12,8 @@ import ExcelNumberRangeFilter from '../ExcelNumberRangeFilter';
 import { ClearFiltersButton, SortIcon } from '../TableFilterControls';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import useAppStore from '../../store/useAppStore';
+import { useAuthStore } from '../../store/useAuthStore';
+import { ROLES_FINANZAS_WRITE, hasWriteRole } from '../../utils/roles';
 
 const isRangeActive = (range) =>
   range &&
@@ -20,6 +22,8 @@ const isRangeActive = (range) =>
 
 const BancosTab = () => {
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
+  const canWriteFinanzas = hasWriteRole(user, ROLES_FINANZAS_WRITE);
   const limit = 1000;
 
   const [cuentas, setCuentas] = useState([]);
@@ -360,12 +364,16 @@ const BancosTab = () => {
                 <option key={c.id} value={c.id}>{c.banco?.nombre_banco} - {c.nombre} ({c.tipo_cuenta})</option>
               ))}
             </select>
-            <button className="btn btn-outline" onClick={() => { setEditingCuenta(null); setIsCuentaModalOpen(true); }} title="Nueva Cuenta">
-              <Plus size={18} />
-            </button>
-            <button className="btn btn-outline" onClick={handleEditCuenta} disabled={!selectedCuentaId} title="Editar Cuenta">
-              <Settings size={18} />
-            </button>
+            {canWriteFinanzas && (
+              <>
+                <button className="btn btn-outline" onClick={() => { setEditingCuenta(null); setIsCuentaModalOpen(true); }} title="Nueva Cuenta">
+                  <Plus size={18} />
+                </button>
+                <button className="btn btn-outline" onClick={handleEditCuenta} disabled={!selectedCuentaId} title="Editar Cuenta">
+                  <Settings size={18} />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -442,31 +450,35 @@ const BancosTab = () => {
               activeCount={activeFilterCount}
               onClear={clearAllFilters}
             />
-            <input
-              type="file"
-              ref={fileInputRef}
-              style={{ display: 'none' }}
-              accept=".xls,.xlsx"
-              onChange={handleFileUpload}
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                disabled={!selectedCuentaId || isUploading}
-                style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
-              >
-                <Upload size={18} /> {isUploading ? 'Importando...' : 'Importar'}
-              </button>
-              {isSantander && (
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)', maxWidth: '200px', textAlign: 'right' }}>
-                  Usar reporte: <strong>"Online Banking Empresas Formato Excel"</strong>
-                </span>
-              )}
-            </div>
-            <button className="btn btn-primary" onClick={() => { setEditingMovimiento(null); setIsMovimientoModalOpen(true); }} disabled={!selectedCuentaId} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Plus size={18} /> Nuevo Movimiento
-            </button>
+            {canWriteFinanzas && (
+              <>
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  style={{ display: 'none' }}
+                  accept=".xls,.xlsx"
+                  onChange={handleFileUpload}
+                />
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                    disabled={!selectedCuentaId || isUploading}
+                    style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+                  >
+                    <Upload size={18} /> {isUploading ? 'Importando...' : 'Importar'}
+                  </button>
+                  {isSantander && (
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', maxWidth: '200px', textAlign: 'right' }}>
+                      Usar reporte: <strong>"Online Banking Empresas Formato Excel"</strong>
+                    </span>
+                  )}
+                </div>
+                <button className="btn btn-primary" onClick={() => { setEditingMovimiento(null); setIsMovimientoModalOpen(true); }} disabled={!selectedCuentaId} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Plus size={18} /> Nuevo Movimiento
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -517,15 +529,17 @@ const BancosTab = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: '40px', textAlign: 'center', verticalAlign: 'top' }}>
-                  <div>
-                    <input
-                      type="checkbox"
-                      checked={movimientos.length > 0 && selectedMovimientoIds.length === movimientos.length}
-                      onChange={handleSelectAll}
-                    />
-                  </div>
-                </th>
+                {canWriteFinanzas && (
+                  <th style={{ width: '40px', textAlign: 'center', verticalAlign: 'top' }}>
+                    <div>
+                      <input
+                        type="checkbox"
+                        checked={movimientos.length > 0 && selectedMovimientoIds.length === movimientos.length}
+                        onChange={handleSelectAll}
+                      />
+                    </div>
+                  </th>
+                )}
                 <th onClick={() => toggleSort('fecha')} style={{ width: '130px', verticalAlign: 'top', cursor: 'pointer' }}>
                   <div>Fecha <SortIcon columnKey="fecha" sortConfig={sortConfig} /></div>
                   <div onClick={e => e.stopPropagation()}>
@@ -615,17 +629,19 @@ const BancosTab = () => {
                     />
                   </div>
                 </th>
-                <th style={{ width: '100px', textAlign: 'center', verticalAlign: 'top' }}>Acciones</th>
+                {canWriteFinanzas && (
+                  <th style={{ width: '100px', textAlign: 'center', verticalAlign: 'top' }}>Acciones</th>
+                )}
               </tr>
             </thead>
             <tbody>
               {isMovsLoading ? (
                 <tr>
-                  <td colSpan="10" style={{ textAlign: 'center', padding: '30px' }}><span className="spinner"></span></td>
+                  <td colSpan={canWriteFinanzas ? '10' : '8'} style={{ textAlign: 'center', padding: '30px' }}><span className="spinner"></span></td>
                 </tr>
               ) : movimientos.length === 0 ? (
                 <tr>
-                  <td colSpan="10" style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)' }}>No hay movimientos en esta cuenta para los filtros seleccionados.</td>
+                  <td colSpan={canWriteFinanzas ? '10' : '8'} style={{ textAlign: 'center', padding: '30px', color: 'var(--text-muted)' }}>No hay movimientos en esta cuenta para los filtros seleccionados.</td>
                 </tr>
               ) : (
                 movimientos.map((mov) => {
@@ -644,13 +660,15 @@ const BancosTab = () => {
 
                   return (
                     <tr key={mov.id} style={rowStyle}>
-                      <td style={{ textAlign: 'center' }}>
-                        <input
-                          type="checkbox"
-                          checked={selectedMovimientoIds.includes(mov.id)}
-                          onChange={() => handleSelectMovimiento(mov.id)}
-                        />
-                      </td>
+                      {canWriteFinanzas && (
+                        <td style={{ textAlign: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedMovimientoIds.includes(mov.id)}
+                            onChange={() => handleSelectMovimiento(mov.id)}
+                          />
+                        </td>
+                      )}
                       <td>{mov.fecha}</td>
                       <td>
                         <div style={{ fontWeight: '500', color: isUnclassified ? 'var(--warning)' : 'inherit' }}>
@@ -668,37 +686,39 @@ const BancosTab = () => {
                       <td style={{ textAlign: 'right', color: !isIngreso ? 'var(--error)' : 'inherit', fontWeight: !isIngreso ? 'bold' : 'normal' }}>
                         {!isIngreso ? formatCurrency(mov.monto) : '-'}
                       </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
-                          {mov.saldo_disponible > 0 && (
-                            <button className="btn-secondary" onClick={() => handleOpenPagoModal(mov)} title={`Imputar Pago (Disponible: ${formatCurrency(mov.saldo_disponible)})`} style={{ padding: '4px 8px', fontSize: '14px' }}>
-                              💸
+                      {canWriteFinanzas && (
+                        <td style={{ textAlign: 'center' }}>
+                          <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
+                            {mov.saldo_disponible > 0 && (
+                              <button className="btn-secondary" onClick={() => handleOpenPagoModal(mov)} title={`Imputar Pago (Disponible: ${formatCurrency(mov.saldo_disponible)})`} style={{ padding: '4px 8px', fontSize: '14px' }}>
+                                💸
+                              </button>
+                            )}
+                            {mov.cheque_id ? (
+                              <span className="badge" style={{ backgroundColor: 'var(--accent-secondary)', fontSize: '10px' }} title={`Cheque ID: ${mov.cheque_id}`}>
+                                🏦 Cheque {mov.cheque_id}
+                              </span>
+                            ) : (
+                              <button className="btn-secondary" onClick={() => handleOpenChequeModal(mov)} title="Asignar Cheque" style={{ padding: '4px 8px', fontSize: '14px' }}>
+                                🪪
+                              </button>
+                            )}
+                            <button className="btn-secondary" onClick={() => handleEditMovimiento(mov)} title="Editar" style={{ padding: '4px 8px', fontSize: '14px' }}>
+                              ✏️
                             </button>
-                          )}
-                          {mov.cheque_id ? (
-                            <span className="badge" style={{ backgroundColor: 'var(--accent-secondary)', fontSize: '10px' }} title={`Cheque ID: ${mov.cheque_id}`}>
-                              🏦 Cheque {mov.cheque_id}
-                            </span>
-                          ) : (
-                            <button className="btn-secondary" onClick={() => handleOpenChequeModal(mov)} title="Asignar Cheque" style={{ padding: '4px 8px', fontSize: '14px' }}>
-                              🪪
+                            <button className="btn-secondary" onClick={() => handleDeleteMovimiento(mov.id)} title="Eliminar" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}>
+                              🗑️
                             </button>
-                          )}
-                          <button className="btn-secondary" onClick={() => handleEditMovimiento(mov)} title="Editar" style={{ padding: '4px 8px', fontSize: '14px' }}>
-                            ✏️
-                          </button>
-                          <button className="btn-secondary" onClick={() => handleDeleteMovimiento(mov.id)} title="Eliminar" style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}>
-                            🗑️
-                          </button>
-                        </div>
-                      </td>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
               )}
               {hasNextPage && (
                 <tr>
-                  <td colSpan="10" style={{ textAlign: 'center', padding: '15px' }}>
+                  <td colSpan={canWriteFinanzas ? '10' : '8'} style={{ textAlign: 'center', padding: '15px' }}>
                     <button
                       className="btn-primary"
                       onClick={() => fetchNextPage()}
@@ -714,14 +734,14 @@ const BancosTab = () => {
             {movimientos.length > 0 && (
               <tfoot>
                 <tr>
-                  <td colSpan="7" style={{ textAlign: 'right', padding: '16px', fontWeight: 'bold' }}>TOTALES (Mostrando {movimientos.length} de {totalItems}):</td>
+                  <td colSpan={canWriteFinanzas ? '7' : '6'} style={{ textAlign: 'right', padding: '16px', fontWeight: 'bold' }}>TOTALES (Mostrando {movimientos.length} de {totalItems}):</td>
                   <td style={{ textAlign: 'right', color: 'var(--accent-secondary)', padding: '16px', fontWeight: 'bold' }}>
                     {formatCurrency(subtotals.ingresos)}
                   </td>
                   <td style={{ textAlign: 'right', color: 'var(--error)', padding: '16px', fontWeight: 'bold' }}>
                     {formatCurrency(subtotals.egresos)}
                   </td>
-                  <td></td>
+                  {canWriteFinanzas && <td></td>}
                 </tr>
               </tfoot>
             )}

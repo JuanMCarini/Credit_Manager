@@ -8,6 +8,8 @@ import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls'
 import { useTableFilters } from '../hooks/useTableFilters';
 import ExportExcelButton from '../components/ExportExcelButton';
 import { getLocalDateISO } from '../utils/dates';
+import { useAuthStore } from '../store/useAuthStore';
+import { ROLES_LIQUIDACIONES_WRITE, hasWriteRole } from '../utils/roles';
 
 const LIQUIDACIONES_COLUMNS = [
   { key: 'id', label: 'ID' },
@@ -82,6 +84,8 @@ const PROCESOS_FILTER_COLUMNS = [
 ];
 
 const PortfolioLiquidationsPage = () => {
+  const { user } = useAuthStore();
+  const canWriteLiquidaciones = hasWriteRole(user, ROLES_LIQUIDACIONES_WRITE);
   const [activeTab, setActiveTab] = useState('liquidaciones');
   const [liquidaciones, setLiquidaciones] = useState([]);
   const [procesos, setProcesos] = useState([]);
@@ -629,36 +633,38 @@ const PortfolioLiquidationsPage = () => {
                       >
                         👁️
                       </button>
-                      {p.Estado !== 'COMPLETADO' ? (
-                        <>
+                      {canWriteLiquidaciones && (
+                        p.Estado !== 'COMPLETADO' ? (
+                          <>
+                            <button 
+                              className="btn-secondary" 
+                              title="Ingresar Pago"
+                              onClick={() => handlePayProceso(p.ID)}
+                              style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--accent-primary)' }}
+                            >
+                              💲
+                            </button>
+                            <button 
+                              className="btn-secondary" 
+                              title="Eliminar Proceso"
+                              onClick={() => handleDeleteProceso(p.ID)}
+                              style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
+                              disabled={loadingActions[`delete-${p.ID}`]}
+                            >
+                              {loadingActions[`delete-${p.ID}`] ? '⏳' : '🗑️'}
+                            </button>
+                          </>
+                        ) : (
                           <button 
                             className="btn-secondary" 
-                            title="Ingresar Pago"
-                            onClick={() => handlePayProceso(p.ID)}
-                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--accent-primary)' }}
+                            title="Revertir Pago"
+                            onClick={() => handleRevertPayment(p.ID)}
+                            style={{ padding: '4px 8px', fontSize: '14px', color: '#f59e0b' }}
+                            disabled={loadingActions[`revert-${p.ID}`]}
                           >
-                            💲
+                            {loadingActions[`revert-${p.ID}`] ? '⏳' : '↩️'}
                           </button>
-                          <button 
-                            className="btn-secondary" 
-                            title="Eliminar Proceso"
-                            onClick={() => handleDeleteProceso(p.ID)}
-                            style={{ padding: '4px 8px', fontSize: '14px', color: 'var(--error)' }}
-                            disabled={loadingActions[`delete-${p.ID}`]}
-                          >
-                            {loadingActions[`delete-${p.ID}`] ? '⏳' : '🗑️'}
-                          </button>
-                        </>
-                      ) : (
-                        <button 
-                          className="btn-secondary" 
-                          title="Revertir Pago"
-                          onClick={() => handleRevertPayment(p.ID)}
-                          style={{ padding: '4px 8px', fontSize: '14px', color: '#f59e0b' }}
-                          disabled={loadingActions[`revert-${p.ID}`]}
-                        >
-                          {loadingActions[`revert-${p.ID}`] ? '⏳' : '↩️'}
-                        </button>
+                        )
                       )}
                     </td>
                   </tr>

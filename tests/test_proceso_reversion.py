@@ -1720,7 +1720,7 @@ def test_rbac_lectura_procesos_oficial_credito_y_responsable_finanzas(
     )
     db_session.commit()
 
-    read_roles = [TipoRolEnum.OFICIAL_CREDITO, TipoRolEnum.RESPONSABLE_FINANZAS]
+    read_roles = [TipoRolEnum.AUDITOR, TipoRolEnum.RESPONSABLE_FINANZAS]
     for rol_enum in read_roles:
         user = _create_user_with_role(
             db_session, f"read_{rol_enum.name.lower()}@test.com", rol_enum
@@ -1742,7 +1742,7 @@ def test_rbac_lectura_procesos_oficial_credito_y_responsable_finanzas(
         exp_resp = export_proceso_snapshot(proceso_id=proc.id, db=db_session, current_user=user)
         assert exp_resp.status_code == 200
 
-        # Escrituras bloqueadas con 403
+        # Escrituras sobre procesos de cobranza bloqueadas con 403
         for method, write_path, body in (
             ("POST", f"/api/v1/procesos/{proc.id}/revertir", {"motivo": "No permitido"}),
             ("PUT", f"/api/v1/procesos/{proc.id}", {"descripcion": "No permitido"}),
@@ -1752,3 +1752,21 @@ def test_rbac_lectura_procesos_oficial_credito_y_responsable_finanzas(
             with pytest.raises(HTTPException) as exc_403:
                 _run_coro_sync(enforce_rbac(req_write, db=db_session))
             assert exc_403.value.status_code == 403
+
+    # Oficial de Crédito no tiene acceso a Cobranzas / Procesos de Cobranza (403 en lectura y escritura)
+    oficial_user = _create_user_with_role(
+        db_session, "oficial_no_procesos@test.com", TipoRolEnum.OFICIAL_CREDITO
+    )
+    oficial_tok = create_access_token({"sub": oficial_user.email})
+    for method, blocked_path, body in (
+        ("GET", "/api/v1/procesos", None),
+        ("GET", f"/api/v1/procesos/{proc.id}/detalle", None),
+        ("GET", f"/api/v1/procesos/{proc.id}/export", None),
+        ("POST", f"/api/v1/procesos/{proc.id}/revertir", {"motivo": "No permitido"}),
+        ("PUT", f"/api/v1/procesos/{proc.id}", {"descripcion": "No permitido"}),
+        ("DELETE", f"/api/v1/procesos/{proc.id}", None),
+    ):
+        req_blk = _make_fake_request(method, blocked_path, token=oficial_tok, json_body=body)
+        with pytest.raises(HTTPException) as exc_ofi:
+            _run_coro_sync(enforce_rbac(req_blk, db=db_session))
+        assert exc_ofi.value.status_code == 403

@@ -38,11 +38,11 @@ const CreditListPage = () => {
   const { user } = useAuthStore();
 
   const role = getUserRole(user);
-  const isAuditor = role === 'Auditor / Solo Lectura';
   const isExternal = isExternalUser(user);
   const isComercializador = role === 'Comercializador';
   const isExtSupervisor = isExternalSupervisor(user);
   const isInternalReviewRole = !isExternal && (isInternalApprover(user) || !role);
+  const isReadOnlyInternal = !isExternal && !isInternalReviewRole;
 
   const [fechaCorte, setFechaCorte] = useState(() => getLocalDateISO());
   const [quickFilter, setQuickFilter] = useState('TODOS');
@@ -571,7 +571,7 @@ const CreditListPage = () => {
                       : true;
 
                   const canEditRequest =
-                    !isAuditor &&
+                    !isReadOnlyInternal &&
                     isPreApprovalNoCuotas &&
                     (isExtSupervisor ||
                       isInternalReviewRole ||
@@ -579,12 +579,12 @@ const CreditListPage = () => {
                         (estado === 'OBSERVADO' || (estado === 'CARGANDO' && isCreator))));
 
                   const canSendAnalysis =
-                    !isAuditor &&
+                    !isReadOnlyInternal &&
                     ((estado === 'CARGANDO' && (isCreator || isExtSupervisor || !isExternal)) ||
                       (estado === 'OBSERVADO' && (isCreator || isExtSupervisor || !isExternal)));
 
                   const legajoReadOnly =
-                    isAuditor ||
+                    isReadOnlyInternal ||
                     (isExternal &&
                       !(
                         (estado === 'CARGANDO' && isCreator) ||
@@ -604,7 +604,7 @@ const CreditListPage = () => {
                     canSendAnalysis ||
                     (isComercializador && estado === 'CARGANDO' && isCreator) ||
                     (isExtSupervisor && ['CARGANDO', 'PENDIENTE_ANALISIS', 'OBSERVADO', 'ANALIZADO'].includes(estado)) ||
-                    (!isAuditor && !isExternal && ['PENDIENTE_ANALISIS', 'ANALIZADO', 'FIRMADO'].includes(estado));
+                    (!isReadOnlyInternal && !isExternal && ['PENDIENTE_ANALISIS', 'ANALIZADO', 'FIRMADO'].includes(estado));
 
                   return (
                     <tr key={c.ID}>
@@ -726,7 +726,7 @@ const CreditListPage = () => {
                               📁
                             </button>
 
-                            {PAPELERIA_STATES.includes(estado) && (
+                            {!isReadOnlyInternal && PAPELERIA_STATES.includes(estado) && (
                               <button
                                 className="btn-secondary"
                                 onClick={() => handleDownloadPapeleria(c.ID)}
@@ -738,7 +738,7 @@ const CreditListPage = () => {
                               </button>
                             )}
 
-                            {!isAuditor && !isExternal && (
+                            {!isReadOnlyInternal && !isExternal && (
                               <>
                                 <button
                                   className="btn-secondary"
@@ -957,7 +957,7 @@ const CreditListPage = () => {
                                 </>
                               )}
 
-                              {!isAuditor && !isExternal && ['PENDIENTE_ANALISIS', 'ANALIZADO', 'FIRMADO'].includes(estado) && (
+                              {!isReadOnlyInternal && !isExternal && ['PENDIENTE_ANALISIS', 'ANALIZADO', 'FIRMADO'].includes(estado) && (
                                 <>
                                   {estado === 'PENDIENTE_ANALISIS' && (
                                     <button
