@@ -1,138 +1,179 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axiosClient from '../api/axiosClient';
+import { buildOrganigramaHierarchy } from '../utils/organigramaTree';
+import './OrganigramaExternoView.css';
 
-const ROLE_BADGE_STYLES = {
-  'Gerente Externo': {
-    background: 'rgba(139, 92, 246, 0.18)',
-    border: '1px solid rgba(139, 92, 246, 0.45)',
-    color: '#c4b5fd',
-  },
-  'Analista Externo': {
-    background: 'rgba(59, 130, 246, 0.18)',
-    border: '1px solid rgba(59, 130, 246, 0.45)',
-    color: '#93c5fd',
-  },
-  Comercializador: {
-    background: 'rgba(16, 185, 129, 0.18)',
-    border: '1px solid rgba(16, 185, 129, 0.45)',
-    color: '#6ee7b7',
-  },
+const ROLE_CARD_CLASSES = {
+  'Gerente Externo': 'org-node-card--gerente',
+  'Analista Externo': 'org-node-card--analista',
+  Comercializador: 'org-node-card--comercializador',
 };
 
-const OrganigramaNode = ({ node, depth = 0, onEditUser, currentUserId, isGerenteExterno }) => {
+const ROLE_BADGE_CLASSES = {
+  'Gerente Externo': 'org-badge-role--gerente',
+  'Analista Externo': 'org-badge-role--analista',
+  Comercializador: 'org-badge-role--comercializador',
+};
+
+const OrganigramaNode = ({
+  node,
+  parentId = null,
+  onEditUser,
+  currentUserId,
+  isGerenteExterno,
+}) => {
   const isInactive = !node.is_active;
   const hideEdit = isGerenteExterno && Number(node.id) === Number(currentUserId);
   const hasChildren = Array.isArray(node.hijos) && node.hijos.length > 0;
-  const roleBadgeStyle = ROLE_BADGE_STYLES[node.rol] || {};
+  const isShared = Boolean(node.es_compartido);
+  const sharedAnalysts = Array.isArray(node.analistas_compartidos)
+    ? node.analistas_compartidos
+    : [];
+
+  const roleCardClass = ROLE_CARD_CLASSES[node.rol] || '';
+  const roleBadgeClass = ROLE_BADGE_CLASSES[node.rol] || 'org-badge-role--default';
+
+  const cardClasses = [
+    'org-node-card',
+    roleCardClass,
+    isInactive ? 'org-node-card--inactive' : '',
+    isShared ? 'org-node-card--shared' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div
+      className="org-tree-branch"
       data-testid={`org-node-${node.id}`}
-      style={{
-        marginLeft: depth > 0 ? '26px' : '0px',
-        paddingLeft: depth > 0 ? '14px' : '0px',
-        borderLeft: depth > 0 ? '2px dashed rgba(255, 255, 255, 0.16)' : 'none',
-        marginTop: depth > 0 ? '10px' : '0px',
-      }}
+      data-shared={isShared ? 'true' : 'false'}
+      data-parent-id={parentId ?? 'root'}
+      data-role={node.rol}
     >
-      <div
-        className="glass-panel"
-        style={{
-          padding: '14px 16px',
-          borderRadius: '10px',
-          border: isInactive
-            ? '1px dashed rgba(239, 68, 68, 0.7)'
-            : '1px solid rgba(255, 255, 255, 0.12)',
-          background: isInactive ? 'rgba(239, 68, 68, 0.08)' : undefined,
-          opacity: isInactive ? 0.92 : 1,
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          gap: '12px',
-        }}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: '1 1 320px' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-            <strong style={{ fontSize: '1rem' }}>{node.nombre_completo}</strong>
-            <span style={{ color: 'var(--text-secondary)', fontSize: '0.85em' }}>
-              ({node.email})
-            </span>
-            <span className="badge" style={roleBadgeStyle}>
-              {node.rol}
-            </span>
-            {node.modo_alcance && (
-              <span className="badge badge-secondary" title="Modo de alcance externo">
-                {node.modo_alcance}
-              </span>
-            )}
-            <span className={`badge ${node.is_active ? 'badge-success' : 'badge-danger'}`}>
-              {node.is_active ? 'Activo' : hasChildren ? 'Inactivo (Revisar rama)' : 'Inactivo'}
-            </span>
+      <div className={cardClasses}>
+        <div className="org-card-header">
+          <div className="org-card-identity">
+            <strong className="org-card-name">{node.nombre_completo}</strong>
+            <span className="org-card-email">({node.email})</span>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', fontSize: '0.85em' }}>
-            <span style={{ color: 'var(--text-secondary)' }}>Socios:</span>
-            {node.socios && node.socios.length > 0 ? (
-              node.socios.map((s) => (
-                <span key={s.id} className="badge badge-info">
-                  {s.razon_social}
-                </span>
-              ))
-            ) : (
-              <span style={{ color: 'var(--text-secondary)' }}>Sin socios</span>
-            )}
-
-            {node.comercializador_nombre && (
-              <>
-                <span style={{ color: 'var(--text-secondary)', marginLeft: '6px' }}>
-                  Comercializador:
-                </span>
-                <span className="badge badge-secondary">{node.comercializador_nombre}</span>
-              </>
-            )}
-          </div>
-
-          {node.comercializadores_asignados && node.comercializadores_asignados.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', fontSize: '0.83em' }}>
-              <span style={{ color: 'var(--text-secondary)' }}>
-                Comercializadores compartidos:
-              </span>
-              {node.comercializadores_asignados.map((c) => (
-                <span key={c.id} className="badge badge-secondary">
-                  {c.nombre_completo}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {!hideEdit && (
-          <div>
+          {!hideEdit && (
             <button
               type="button"
-              className="btn btn-sm btn-secondary"
+              className="org-edit-btn"
               onClick={() => onEditUser?.(node)}
             >
               Editar
             </button>
+          )}
+        </div>
+
+        <div className="org-badges-row">
+          <span className={`org-badge ${roleBadgeClass}`}>{node.rol}</span>
+
+          {node.modo_alcance && (
+            <span
+              className="org-badge org-badge-scope"
+              title="Modo de alcance externo"
+            >
+              {node.modo_alcance}
+            </span>
+          )}
+
+          <span
+            className={`org-badge ${
+              node.is_active
+                ? 'org-badge-status--active'
+                : 'org-badge-status--inactive'
+            }`}
+          >
+            {node.is_active
+              ? 'Activo'
+              : hasChildren
+                ? 'Inactivo (Revisar rama)'
+                : 'Inactivo'}
+          </span>
+
+          {isShared && (
+            <span
+              className="org-badge org-badge-shared"
+              title={
+                sharedAnalysts.length > 0
+                  ? `Compartido entre: ${sharedAnalysts
+                      .map((a) => a.nombre_completo)
+                      .join(', ')}`
+                  : 'Comercializador compartido'
+              }
+            >
+              Compartido
+            </span>
+          )}
+        </div>
+
+        {isShared && sharedAnalysts.length > 0 && (
+          <div className="org-shared-detail">
+            Compartido entre:{' '}
+            {sharedAnalysts.map((a) => a.nombre_completo).join(', ')}
           </div>
         )}
+
+        <div className="org-meta-section">
+          <div className="org-meta-row">
+            <span className="org-meta-label">Socios:</span>
+            {node.socios && node.socios.length > 0 ? (
+              node.socios.map((s) => (
+                <span key={s.id} className="org-badge org-badge-socio">
+                  {s.razon_social}
+                </span>
+              ))
+            ) : (
+              <span className="org-meta-empty">Sin socios</span>
+            )}
+          </div>
+
+          {node.comercializador_nombre && (
+            <div className="org-meta-row">
+              <span className="org-meta-label">Comercializador:</span>
+              <span className="org-badge org-badge-comercializador">
+                {node.comercializador_nombre}
+              </span>
+            </div>
+          )}
+
+          {node.comercializadores_asignados &&
+            node.comercializadores_asignados.length > 0 && (
+              <div className="org-meta-row">
+                <span className="org-meta-label">Comercializadores compartidos:</span>
+                {node.comercializadores_asignados.map((c) => (
+                  <span key={c.id} className="org-badge org-badge-comercializador">
+                    {c.nombre_completo}
+                  </span>
+                ))}
+              </div>
+            )}
+        </div>
       </div>
 
       {hasChildren && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          {node.hijos.map((child) => (
-            <OrganigramaNode
-              key={child.id}
-              node={child}
-              depth={depth + 1}
-              onEditUser={onEditUser}
-              currentUserId={currentUserId}
-              isGerenteExterno={isGerenteExterno}
-            />
-          ))}
-        </div>
+        <>
+          <div className="org-connector-stem" aria-hidden="true" />
+          <ul className="org-children-list">
+            {node.hijos.map((child) => (
+              <li
+                key={child.renderKey || `${node.id}-${child.id}`}
+                className="org-child-item"
+              >
+                <OrganigramaNode
+                  node={child}
+                  parentId={node.id}
+                  onEditUser={onEditUser}
+                  currentUserId={currentUserId}
+                  isGerenteExterno={isGerenteExterno}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );
@@ -193,22 +234,21 @@ const OrganigramaExternoView = ({
     );
   }, [sociosCatalog, cachedSocios, treeData.socios]);
 
+  const { roots: hierarchicalRoots, totalUniqueNodes } = useMemo(
+    () => buildOrganigramaHierarchy(treeData),
+    [treeData]
+  );
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '12px',
-        }}
-      >
-        <div className="form-group" style={{ minWidth: '260px', marginBottom: 0 }}>
-          <label htmlFor="organigrama-socio-filter">Filtrar por Socio Originador</label>
+    <div className="org-view-root">
+      <div className="org-toolbar">
+        <div className="form-group org-filter-group">
+          <label htmlFor="organigrama-socio-filter" className="org-filter-label">
+            Filtrar por Socio Originador
+          </label>
           <select
             id="organigrama-socio-filter"
-            className="form-control"
+            className="form-control org-filter-select"
             value={selectedSocioId}
             onChange={(e) => setSelectedSocioId(e.target.value)}
           >
@@ -221,34 +261,35 @@ const OrganigramaExternoView = ({
           </select>
         </div>
 
-        <div style={{ color: 'var(--text-secondary)', fontSize: '0.88em' }}>
-          Total nodos visibles: <strong>{treeData.nodes?.length || 0}</strong>
+        <div className="org-toolbar-meta">
+          <div className="org-total-counter">
+            Total nodos visibles: <strong>{totalUniqueNodes}</strong>
+          </div>
         </div>
       </div>
 
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '40px' }}>Cargando organigrama...</div>
+        <div className="glass-panel org-state-box">Cargando organigrama...</div>
       ) : error ? (
-        <div className="feedback-message error">{error}</div>
-      ) : !treeData.roots || treeData.roots.length === 0 ? (
-        <div
-          className="glass-panel"
-          style={{ textAlign: 'center', padding: '32px', color: 'var(--text-secondary)' }}
-        >
+        <div className="org-error-box">{error}</div>
+      ) : hierarchicalRoots.length === 0 ? (
+        <div className="glass-panel org-state-box">
           No hay usuarios externos configurados para el criterio seleccionado.
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {treeData.roots.map((rootNode) => (
-            <OrganigramaNode
-              key={rootNode.id}
-              node={rootNode}
-              depth={0}
-              onEditUser={onEditUser}
-              currentUserId={currentUserId}
-              isGerenteExterno={isGerenteExterno}
-            />
-          ))}
+        <div className="org-tree-canvas">
+          <div className="org-tree-forest">
+            {hierarchicalRoots.map((rootNode) => (
+              <OrganigramaNode
+                key={rootNode.renderKey || `root-${rootNode.id}`}
+                node={rootNode}
+                parentId={null}
+                onEditUser={onEditUser}
+                currentUserId={currentUserId}
+                isGerenteExterno={isGerenteExterno}
+              />
+            ))}
+          </div>
         </div>
       )}
     </div>

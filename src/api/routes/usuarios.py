@@ -440,6 +440,240 @@ def get_roles(
     ]
 
 
+_ROLE_PRIORITY: dict[TipoRolEnum, int] = {
+    TipoRolEnum.GERENTE_EXTERNO: 0,
+    TipoRolEnum.ANALISTA_EXTERNO: 1,
+    TipoRolEnum.COMERCIALIZADOR: 2,
+}
+
+
+def _role_priority(raw_role: str) -> int:
+    role_enum = _as_role_enum(raw_role)
+    if role_enum is None:
+        return 3
+    return _ROLE_PRIORITY.get(role_enum, 3)
+
+
+def _clone_organigrama_node(
+    base: OrganigramaNodeResponse,
+    *,
+    es_compartido: bool | None = None,
+    analistas_compartidos: list[UsuarioResumen] | None = None,
+) -> OrganigramaNodeResponse:
+    return OrganigramaNodeResponse(
+        id=base.id,
+        nombre_completo=base.nombre_completo,
+        email=base.email,
+        rol=base.rol,
+        is_active=base.is_active,
+        supervisor_id=base.supervisor_id,
+        modo_alcance=base.modo_alcance,
+        comercializador_id=base.comercializador_id,
+        comercializador_nombre=base.comercializador_nombre,
+        socios=[s.model_copy() for s in base.socios],
+        comercializadores_asignados=[c.model_copy() for c in base.comercializadores_asignados],
+        es_compartido=base.es_compartido if es_compartido is None else es_compartido,
+        analistas_compartidos=(
+            [a.model_copy() for a in base.analistas_compartidos]
+            if analistas_compartidos is None
+            else [a.model_copy() for a in analistas_compartidos]
+        ),
+        hijos=[],
+    )
+
+
+def _build_organigrama_tree(usuarios: list[Usuario]) -> OrganigramaResponse:
+    usuarios_sorted = sorted(usuarios, key=lambda u: u.id)
+    visible_ids = {u.id for u in usuarios_sorted}
+
+    socios_map: dict[int, SocioResumen] = {}
+    base_map: dict[int, OrganigramaNodeResponse] = {}
+    flat_map: dict[int, OrganigramaNodeResponse] = {}
+    flat_nodes: list[OrganigramaNodeResponse] = []
+    tree_node_map: dict[int, OrganigramaNodeResponse] = {}
+    assigned_ids_by_user: dict[int, set[int]] = {}
+
+    for u in usuarios_sorted:
+        socios_list = [
+            SocioResumen(id=s.id, razon_social=s.razon_social, cuit=s.cuit)
+            for s in sorted((u.socios_asignados or []), key=lambda x: x.id)
+        ]
+        for s_res in socios_list:
+            socios_map.setdefault(s_res.id, s_res)
+
+        com_asignados_users = sorted(
+            (c for c in (u.comercializadores_asignados or []) if c.id in visible_ids),
+            key=lambda x: x.id,
+        )
+        assigned_ids_by_user[u.id] = {c.id for c in com_asignados_users}
+        com_asignados = [
+            res
+            for res in (_serialize_usuario_resumen(c) for c in com_asignados_users)
+            if res is not None
+        ]
+        modo_val = (
+            u.modo_alcance.value
+            if hasattr(u.modo_alcance, "value")
+            else (str(u.modo_alcance) if u.modo_alcance else None)
+        )
+        base_node = OrganigramaNodeResponse(
+            id=u.id,
+            nombre_completo=u.nombre_completo,
+            email=u.email,
+            rol=_role_label(u.rol.nombre),
+            is_active=bool(u.is_active),
+            supervisor_id=u.supervisor_id,
+            modo_alcance=modo_val,
+            comercializador_id=u.comercializador_id,
+            comercializador_nombre=u.comercializador.nombre if u.comercializador else None,
+            socios=socios_list,
+            comercializadores_asignados=com_asignados,
+            es_compartido=False,
+            analistas_compartidos=[],
+            hijos=[],
+        )
+        base_map[u.id] = base_node
+
+        flat_node = _clone_organigrama_node(base_node)
+        flat_map[u.id] = flat_node
+        flat_nodes.append(flat_node)
+
+        if _as_role_enum(base_node.rol) != TipoRolEnum.COMERCIALIZADOR:
+            tree_node_map[u.id] = _clone_organigrama_node(base_node)
+
+    roots: list[OrganigramaNodeResponse] = []
+
+    def _creates_cycle(parent_id: int, child_id: int) -> bool:
+        if parent_id == child_id:
+            return True
+        visited: set[int] = set()
+        curr: int | None = parent_id
+        while curr is not None and curr not in visited:
+            if curr == child_id:
+                return True
+            visited.add(curr)
+            parent_node = base_map.get(curr)
+            curr = parent_node.supervisor_id if parent_node else None
+        return False
+
+    # Paso 1: Jerarquía de Gerentes y Analistas según supervisor_id (sin ciclos y sin supervisores Comercializador)
+    for u in usuarios_sorted:
+        base_node = base_map[u.id]
+        if _as_role_enum(base_node.rol) == TipoRolEnum.COMERCIALIZADOR:
+            continue
+        tree_node = tree_node_map[u.id]
+        sup_id = base_node.supervisor_id
+        sup_base = base_map.get(sup_id) if sup_id is not None else None
+        if (
+            sup_base is not None
+            and sup_id != base_node.id
+            and _as_role_enum(sup_base.rol) != TipoRolEnum.COMERCIALIZADOR
+            and not _creates_cycle(sup_id, base_node.id)
+        ):
+            tree_node_map[sup_id].hijos.append(tree_node)
+        else:
+            roots.append(tree_node)
+
+    # Paso 2: Asociación de cada Comercializador con Analistas visibles o fallback a Gerente / raíz
+    analista_nodes = [
+        base_map[u.id]
+        for u in usuarios_sorted
+        if _as_role_enum(base_map[u.id].rol) == TipoRolEnum.ANALISTA_EXTERNO
+    ]
+    gerente_nodes = [
+        base_map[u.id]
+        for u in usuarios_sorted
+        if _as_role_enum(base_map[u.id].rol) == TipoRolEnum.GERENTE_EXTERNO
+    ]
+    comercializador_nodes = [
+        base_map[u.id]
+        for u in usuarios_sorted
+        if _as_role_enum(base_map[u.id].rol) == TipoRolEnum.COMERCIALIZADOR
+    ]
+
+    for c_node in comercializador_nodes:
+        assigned_analysts = [
+            a
+            for a in analista_nodes
+            if c_node.supervisor_id == a.id or c_node.id in assigned_ids_by_user.get(a.id, set())
+        ]
+
+        if assigned_analysts:
+            is_shared = len(assigned_analysts) > 1
+            shared_summary = (
+                [
+                    UsuarioResumen(
+                        id=a.id,
+                        nombre_completo=a.nombre_completo,
+                        email=a.email,
+                        rol_nombre=a.rol,
+                    )
+                    for a in assigned_analysts
+                ]
+                if is_shared
+                else []
+            )
+            flat_map[c_node.id].es_compartido = is_shared
+            flat_map[c_node.id].analistas_compartidos = [s.model_copy() for s in shared_summary]
+            for a in assigned_analysts:
+                tree_node_map[a.id].hijos.append(
+                    _clone_organigrama_node(
+                        c_node,
+                        es_compartido=is_shared,
+                        analistas_compartidos=shared_summary,
+                    )
+                )
+        else:
+            g_sup = (
+                base_map[c_node.supervisor_id]
+                if (
+                    c_node.supervisor_id is not None
+                    and c_node.supervisor_id in base_map
+                    and _as_role_enum(base_map[c_node.supervisor_id].rol)
+                    == TipoRolEnum.GERENTE_EXTERNO
+                )
+                else None
+            )
+            assigned_managers = ([g_sup] if g_sup is not None else []) + [
+                g
+                for g in gerente_nodes
+                if (g_sup is None or g.id != g_sup.id)
+                and c_node.id in assigned_ids_by_user.get(g.id, set())
+            ]
+            if assigned_managers:
+                is_shared_mgr = len(assigned_managers) > 1
+                flat_map[c_node.id].es_compartido = is_shared_mgr
+                flat_map[c_node.id].analistas_compartidos = []
+                for g in assigned_managers:
+                    tree_node_map[g.id].hijos.append(
+                        _clone_organigrama_node(
+                            c_node,
+                            es_compartido=is_shared_mgr,
+                            analistas_compartidos=[],
+                        )
+                    )
+            else:
+                flat_map[c_node.id].es_compartido = False
+                flat_map[c_node.id].analistas_compartidos = []
+                roots.append(
+                    _clone_organigrama_node(
+                        c_node,
+                        es_compartido=False,
+                        analistas_compartidos=[],
+                    )
+                )
+
+    for tree_node in tree_node_map.values():
+        tree_node.hijos.sort(key=lambda n: (_role_priority(n.rol), n.id))
+    roots.sort(key=lambda n: (_role_priority(n.rol), n.id))
+
+    return OrganigramaResponse(
+        roots=roots,
+        nodes=flat_nodes,
+        socios=sorted(socios_map.values(), key=lambda s: s.id),
+    )
+
+
 @router.get("/organigrama", response_model=OrganigramaResponse, dependencies=[user_managers])
 def get_organigrama(
     socio_id: Optional[int] = Query(None, description="Filtrar el árbol por Socio Originador"),
@@ -475,73 +709,7 @@ def get_organigrama(
             if any(s.id == socio_id for s in (u.socios_asignados or []))
         ]
 
-    socios_map: dict[int, SocioResumen] = {}
-    node_map: dict[int, OrganigramaNodeResponse] = {}
-    flat_nodes: list[OrganigramaNodeResponse] = []
-
-    for u in usuarios:
-        socios_list = [
-            SocioResumen(id=s.id, razon_social=s.razon_social, cuit=s.cuit)
-            for s in sorted((u.socios_asignados or []), key=lambda x: x.id)
-        ]
-        for s_res in socios_list:
-            socios_map.setdefault(s_res.id, s_res)
-
-        com_asignados = [
-            res
-            for res in (
-                _serialize_usuario_resumen(c)
-                for c in sorted((u.comercializadores_asignados or []), key=lambda x: x.id)
-            )
-            if res is not None
-        ]
-        modo_val = (
-            u.modo_alcance.value
-            if hasattr(u.modo_alcance, "value")
-            else (str(u.modo_alcance) if u.modo_alcance else None)
-        )
-        node = OrganigramaNodeResponse(
-            id=u.id,
-            nombre_completo=u.nombre_completo,
-            email=u.email,
-            rol=_role_label(u.rol.nombre),
-            is_active=bool(u.is_active),
-            supervisor_id=u.supervisor_id,
-            modo_alcance=modo_val,
-            comercializador_id=u.comercializador_id,
-            comercializador_nombre=u.comercializador.nombre if u.comercializador else None,
-            socios=socios_list,
-            comercializadores_asignados=com_asignados,
-            hijos=[],
-        )
-        node_map[u.id] = node
-        flat_nodes.append(node)
-
-    roots: list[OrganigramaNodeResponse] = []
-
-    def _creates_cycle(parent_id: int, child_id: int) -> bool:
-        curr = parent_id
-        seen = {child_id}
-        while curr is not None:
-            if curr in seen:
-                return True
-            seen.add(curr)
-            parent_node = node_map.get(curr)
-            curr = parent_node.supervisor_id if parent_node else None
-        return False
-
-    for node in flat_nodes:
-        sup_id = node.supervisor_id
-        if sup_id is not None and sup_id in node_map and sup_id != node.id and not _creates_cycle(sup_id, node.id):
-            node_map[sup_id].hijos.append(node)
-        else:
-            roots.append(node)
-
-    return OrganigramaResponse(
-        roots=roots,
-        nodes=flat_nodes,
-        socios=sorted(socios_map.values(), key=lambda s: s.id),
-    )
+    return _build_organigrama_tree(usuarios)
 
 
 @router.get("", response_model=List[UsuarioResponse], dependencies=[user_managers])

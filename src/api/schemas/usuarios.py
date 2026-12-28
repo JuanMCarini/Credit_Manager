@@ -138,6 +138,8 @@ class OrganigramaNodeResponse(BaseModel):
     comercializador_nombre: Optional[str] = None
     socios: List[SocioResumen] = Field(default_factory=list)
     comercializadores_asignados: List[UsuarioResumen] = Field(default_factory=list)
+    es_compartido: bool = False
+    analistas_compartidos: List[UsuarioResumen] = Field(default_factory=list)
     hijos: List["OrganigramaNodeResponse"] = Field(default_factory=list)
 
 

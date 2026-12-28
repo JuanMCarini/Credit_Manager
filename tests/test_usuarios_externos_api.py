@@ -535,3 +535,362 @@ def test_admin_hierarchy_shared_nm_comercializador_collision_cycles_and_organigr
     )
     db_session.commit()
     assert api_client.delete(f"/api/usuarios/{v2_id}", headers=h_adm).status_code == 400
+
+
+def test_organigrama_gerente_analista_comercializador_nesting_and_unassigned(db_session, api_client):
+    roles = _seed_roles(db_session)
+    socio = SocioComercial(razon_social="Socio Jerarquia", cuit="30611111111", dia_corte=28)
+    db_session.add(socio)
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm_j@test.com", TipoRolEnum.ADMINISTRADOR)
+    h_adm = _auth_headers(admin)
+
+    gext = _create_user(
+        db_session,
+        roles,
+        "gext_j@test.com",
+        TipoRolEnum.GERENTE_EXTERNO,
+        nombre_completo="Gerente Jerarquia",
+        modo_alcance=ModoAlcanceExternoEnum.TODO_SOCIO,
+        socios=[socio],
+    )
+    an1 = _create_user(
+        db_session,
+        roles,
+        "an1_j@test.com",
+        TipoRolEnum.ANALISTA_EXTERNO,
+        nombre_completo="Analista Uno",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.SUBGRUPO,
+        socios=[socio],
+    )
+    an2 = _create_user(
+        db_session,
+        roles,
+        "an2_j@test.com",
+        TipoRolEnum.ANALISTA_EXTERNO,
+        nombre_completo="Analista Dos",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.SUBGRUPO,
+        socios=[socio],
+    )
+    # Comercializador con supervisor_id apuntando al Gerente, pero asignado N:M al Analista 1
+    v_assigned_to_an1 = _create_user(
+        db_session,
+        roles,
+        "v_asig_j@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Comercializador Asignado A1",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio],
+    )
+    # Comercializador sin analista asignado (permanece directo bajo Gerente)
+    v_unassigned = _create_user(
+        db_session,
+        roles,
+        "v_unasig_j@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Comercializador Directo Gerente",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio],
+    )
+    an1.comercializadores_asignados = [v_assigned_to_an1]
+    db_session.commit()
+
+    res = api_client.get(f"/api/usuarios/organigrama?socio_id={socio.id}", headers=h_adm)
+    assert res.status_code == 200
+    org = res.json()
+
+    # nodes permanece plano (hijos == []) con exactamente 1 entrada por usuario único
+    assert len(org["nodes"]) == 5
+    assert len({n["id"] for n in org["nodes"]}) == 5
+    assert all(n["hijos"] == [] for n in org["nodes"])
+
+    assert len(org["roots"]) == 1
+    root_gerente = org["roots"][0]
+    assert root_gerente["id"] == gext.id
+
+    # Bajo Gerente solo quedan Analistas + Comercializador sin analista asignado
+    gerente_children = {h["id"]: h for h in root_gerente["hijos"]}
+    assert set(gerente_children.keys()) == {an1.id, an2.id, v_unassigned.id}
+    assert v_assigned_to_an1.id not in gerente_children
+
+    # Comercializador asignado a Analista 1 queda anidado bajo Analista 1 aunque supervisor_id == gext.id
+    an1_children = {h["id"]: h for h in gerente_children[an1.id]["hijos"]}
+    assert set(an1_children.keys()) == {v_assigned_to_an1.id}
+    assert an1_children[v_assigned_to_an1.id]["es_compartido"] is False
+    assert an1_children[v_assigned_to_an1.id]["analistas_compartidos"] == []
+    assert gerente_children[an2.id]["hijos"] == []
+
+
+def test_organigrama_shared_comercializador_under_multiple_analysts_and_socio_filter(db_session, api_client):
+    roles = _seed_roles(db_session)
+    socio_a = SocioComercial(razon_social="Socio A Org", cuit="30622222221", dia_corte=28)
+    socio_b = SocioComercial(razon_social="Socio B Org", cuit="30622222222", dia_corte=28)
+    db_session.add_all([socio_a, socio_b])
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm_sh@test.com", TipoRolEnum.ADMINISTRADOR)
+    h_adm = _auth_headers(admin)
+
+    gext = _create_user(
+        db_session,
+        roles,
+        "gext_sh@test.com",
+        TipoRolEnum.GERENTE_EXTERNO,
+        nombre_completo="Gerente Compartido",
+        modo_alcance=ModoAlcanceExternoEnum.TODO_SOCIO,
+        socios=[socio_a, socio_b],
+    )
+    an1 = _create_user(
+        db_session,
+        roles,
+        "an1_sh@test.com",
+        TipoRolEnum.ANALISTA_EXTERNO,
+        nombre_completo="Analista Alpha",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.SUBGRUPO,
+        socios=[socio_a, socio_b],
+    )
+    an2 = _create_user(
+        db_session,
+        roles,
+        "an2_sh@test.com",
+        TipoRolEnum.ANALISTA_EXTERNO,
+        nombre_completo="Analista Beta",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.SUBGRUPO,
+        socios=[socio_a],
+    )
+    v_excl = _create_user(
+        db_session,
+        roles,
+        "v_excl_sh@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Comercializador Exclusivo",
+        supervisor_id=an1.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio_a],
+    )
+    # Compartido por an1 y an2 aunque su supervisor_id apunte al Gerente
+    v_shared = _create_user(
+        db_session,
+        roles,
+        "v_shared_sh@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Comercializador Compartido",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio_a, socio_b],
+    )
+    v_unassigned = _create_user(
+        db_session,
+        roles,
+        "v_unasig_sh@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Comercializador Sin Analista",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio_a, socio_b],
+    )
+
+    an1.comercializadores_asignados = [v_shared]
+    an2.comercializadores_asignados = [v_shared]
+    db_session.commit()
+
+    # Vista completa (ambos analistas visibles)
+    res_all = api_client.get("/api/usuarios/organigrama", headers=h_adm)
+    assert res_all.status_code == 200
+    org_all = res_all.json()
+
+    assert len(org_all["nodes"]) == 6
+    assert len({n["id"] for n in org_all["nodes"]}) == 6
+    assert all(n["hijos"] == [] for n in org_all["nodes"])
+
+    nodes_by_id = {n["id"]: n for n in org_all["nodes"]}
+    assert nodes_by_id[v_shared.id]["es_compartido"] is True
+    assert [a["id"] for a in nodes_by_id[v_shared.id]["analistas_compartidos"]] == sorted([an1.id, an2.id])
+    assert nodes_by_id[v_excl.id]["es_compartido"] is False
+    assert nodes_by_id[v_unassigned.id]["es_compartido"] is False
+
+    gerente_root = org_all["roots"][0]
+    gerente_children = {h["id"]: h for h in gerente_root["hijos"]}
+    assert set(gerente_children.keys()) == {an1.id, an2.id, v_unassigned.id}
+
+    an1_children = {h["id"]: h for h in gerente_children[an1.id]["hijos"]}
+    an2_children = {h["id"]: h for h in gerente_children[an2.id]["hijos"]}
+    assert set(an1_children.keys()) == {v_excl.id, v_shared.id}
+    assert set(an2_children.keys()) == {v_shared.id}
+
+    assert an1_children[v_excl.id]["es_compartido"] is False
+    assert an1_children[v_shared.id]["es_compartido"] is True
+    assert an2_children[v_shared.id]["es_compartido"] is True
+    assert [a["id"] for a in an1_children[v_shared.id]["analistas_compartidos"]] == sorted([an1.id, an2.id])
+    assert [a["id"] for a in an2_children[v_shared.id]["analistas_compartidos"]] == sorted([an1.id, an2.id])
+
+    # Filtrado por socio_b: an2 y v_excl quedan fuera -> v_shared ya NO es compartido en esta vista
+    res_b = api_client.get(f"/api/usuarios/organigrama?socio_id={socio_b.id}", headers=h_adm)
+    assert res_b.status_code == 200
+    org_b = res_b.json()
+
+    assert {n["id"] for n in org_b["nodes"]} == {gext.id, an1.id, v_shared.id, v_unassigned.id}
+    assert all(n["hijos"] == [] for n in org_b["nodes"])
+    nodes_b = {n["id"]: n for n in org_b["nodes"]}
+    assert nodes_b[v_shared.id]["es_compartido"] is False
+    assert nodes_b[v_shared.id]["analistas_compartidos"] == []
+
+    root_b = org_b["roots"][0]
+    children_b = {h["id"]: h for h in root_b["hijos"]}
+    assert set(children_b.keys()) == {an1.id, v_unassigned.id}
+    an1_b_children = {h["id"]: h for h in children_b[an1.id]["hijos"]}
+    assert set(an1_b_children.keys()) == {v_shared.id}
+    assert an1_b_children[v_shared.id]["es_compartido"] is False
+    assert an1_b_children[v_shared.id]["analistas_compartidos"] == []
+
+
+def test_organigrama_unassigned_comercializador_without_gerente_stays_at_root(db_session, api_client):
+    roles = _seed_roles(db_session)
+    socio = SocioComercial(razon_social="Socio Raiz Solo", cuit="30633333331", dia_corte=28)
+    db_session.add(socio)
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm_root@test.com", TipoRolEnum.ADMINISTRADOR)
+    v_root = _create_user(
+        db_session,
+        roles,
+        "v_root@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Comercializador Independiente",
+        supervisor_id=None,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio],
+    )
+
+    res = api_client.get(f"/api/usuarios/organigrama?socio_id={socio.id}", headers=_auth_headers(admin))
+    assert res.status_code == 200
+    org = res.json()
+
+    assert len(org["nodes"]) == 1
+    assert org["nodes"][0]["id"] == v_root.id
+    assert org["nodes"][0]["hijos"] == []
+    assert len(org["roots"]) == 1
+    assert org["roots"][0]["id"] == v_root.id
+    assert org["roots"][0]["es_compartido"] is False
+
+
+def test_organigrama_socio_filter_excludes_out_of_scope_comercializadores_asignados(db_session, api_client):
+    roles = _seed_roles(db_session)
+    socio_a = SocioComercial(razon_social="Socio Filtro A", cuit="30644444441", dia_corte=28)
+    socio_b = SocioComercial(razon_social="Socio Filtro B", cuit="30644444442", dia_corte=28)
+    db_session.add_all([socio_a, socio_b])
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm_flt@test.com", TipoRolEnum.ADMINISTRADOR)
+    gext = _create_user(
+        db_session,
+        roles,
+        "gext_flt@test.com",
+        TipoRolEnum.GERENTE_EXTERNO,
+        nombre_completo="Gerente Filtro",
+        modo_alcance=ModoAlcanceExternoEnum.TODO_SOCIO,
+        socios=[socio_a, socio_b],
+    )
+    an1 = _create_user(
+        db_session,
+        roles,
+        "an1_flt@test.com",
+        TipoRolEnum.ANALISTA_EXTERNO,
+        nombre_completo="Analista Filtro",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.SUBGRUPO,
+        socios=[socio_a, socio_b],
+    )
+    v_a = _create_user(
+        db_session,
+        roles,
+        "va_flt@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Vend Solo A",
+        supervisor_id=an1.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio_a],
+    )
+    v_b = _create_user(
+        db_session,
+        roles,
+        "vb_flt@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Vend Solo B",
+        supervisor_id=an1.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio_b],
+    )
+    an1.comercializadores_asignados = [v_a, v_b]
+    db_session.commit()
+
+    res = api_client.get(f"/api/usuarios/organigrama?socio_id={socio_b.id}", headers=_auth_headers(admin))
+    assert res.status_code == 200
+    org = res.json()
+
+    nodes_by_id = {n["id"]: n for n in org["nodes"]}
+    assert set(nodes_by_id.keys()) == {gext.id, an1.id, v_b.id}
+    assert [c["id"] for c in nodes_by_id[an1.id]["comercializadores_asignados"]] == [v_b.id]
+
+    assert len(org["roots"]) == 1
+    an1_in_tree = org["roots"][0]["hijos"][0]
+    assert an1_in_tree["id"] == an1.id
+    assert [c["id"] for c in an1_in_tree["comercializadores_asignados"]] == [v_b.id]
+    assert [h["id"] for h in an1_in_tree["hijos"]] == [v_b.id]
+
+
+def test_organigrama_self_supervised_gerente_keeps_subordinates_attached(db_session, api_client):
+    roles = _seed_roles(db_session)
+    socio = SocioComercial(razon_social="Socio Self Sup", cuit="30655555551", dia_corte=28)
+    db_session.add(socio)
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm_self@test.com", TipoRolEnum.ADMINISTRADOR)
+    gext = _create_user(
+        db_session,
+        roles,
+        "gext_self@test.com",
+        TipoRolEnum.GERENTE_EXTERNO,
+        nombre_completo="Gerente AutoSup",
+        modo_alcance=ModoAlcanceExternoEnum.TODO_SOCIO,
+        socios=[socio],
+    )
+    # Simula registro heredado con self-supervision en Gerente Externo
+    gext.supervisor_id = gext.id
+    db_session.commit()
+
+    an1 = _create_user(
+        db_session,
+        roles,
+        "an1_self@test.com",
+        TipoRolEnum.ANALISTA_EXTERNO,
+        nombre_completo="Analista Sub",
+        supervisor_id=gext.id,
+        modo_alcance=ModoAlcanceExternoEnum.SUBGRUPO,
+        socios=[socio],
+    )
+    v1 = _create_user(
+        db_session,
+        roles,
+        "v1_self@test.com",
+        TipoRolEnum.COMERCIALIZADOR,
+        nombre_completo="Comerc Sub",
+        supervisor_id=an1.id,
+        modo_alcance=ModoAlcanceExternoEnum.PROPIO,
+        socios=[socio],
+    )
+
+    res = api_client.get(f"/api/usuarios/organigrama?socio_id={socio.id}", headers=_auth_headers(admin))
+    assert res.status_code == 200
+    org = res.json()
+
+    assert [r["id"] for r in org["roots"]] == [gext.id]
+    assert [h["id"] for h in org["roots"][0]["hijos"]] == [an1.id]
+    assert [h["id"] for h in org["roots"][0]["hijos"][0]["hijos"]] == [v1.id]
