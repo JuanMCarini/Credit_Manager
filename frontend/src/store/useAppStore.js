@@ -134,7 +134,10 @@ const useAppStore = create((set) => ({
   checkApiStatus: async () => {
     try {
       await axiosClient.get('/api/v1/health'); // Simple ping
-      set({ apiStatus: 'Conectado (API Local)' });
+      const isLocalHost =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+      set({ apiStatus: isLocalHost ? 'Conectado (API Local)' : 'Conectado en línea' });
     } catch {
       set({ apiStatus: 'Desconectado' });
     }
