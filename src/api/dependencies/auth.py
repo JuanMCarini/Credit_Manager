@@ -254,19 +254,24 @@ def _resolve_sensitive_read_action(path: str, method: str) -> str | None:
     """
     if method != "GET":
         return None
-    if path in ("/api/v1/bcra/export", "/api/v1/bcra/export-excel", "/api/v1/bcra/excel"):
+    norm_path = (path or "/").rstrip("/") or "/"
+    if norm_path in ("/api/v1/bcra/export", "/api/v1/bcra/export-excel", "/api/v1/bcra/excel"):
         return "Exportación Masiva BCRA"
-    if path.startswith("/api/v1/reports/uif"):
+    if norm_path.startswith("/api/v1/reports/uif"):
         return "Exportación Regulatoria UIF"
-    if path.startswith(("/api/v1/reports/balances/export", "/api/v1/reports/balances/excel")):
+    if norm_path.startswith(("/api/v1/reports/balances/export", "/api/v1/reports/balances/excel")):
         return "Exportación Masiva de Saldos"
-    if path.startswith(("/api/v1/uploads/", "/api/v1/system/uploads/")):
-        return f"Descarga de Documento ({path.split('/')[-1]})"
-    if "/documentos/" in path and path.endswith("/download"):
-        return f"Descarga de Documento ({path})"
-    if path == "/api/v1/system/arca/descargar-key":
+    if norm_path.startswith(("/api/v1/uploads/", "/api/v1/system/uploads/")):
+        return f"Descarga de Documento ({norm_path.split('/')[-1]})"
+    if "/documentos/" in norm_path and norm_path.endswith("/download"):
+        return f"Descarga de Documento ({norm_path})"
+    if re.fullmatch(r"/api/v1/carteras/\d+/legajos/export", norm_path):
+        return f"Exportación de Legajos de Cartera ({norm_path})"
+    if norm_path.startswith("/api/v1/papeleria/download/"):
+        return f"Descarga de Documento Papelería ({norm_path.split('/')[-1]})"
+    if norm_path == "/api/v1/system/arca/descargar-key":
         return "Descarga de Clave Privada Fiscal ARCA (arca.key)"
-    if path == "/api/v1/system/arca/descargar-csr":
+    if norm_path == "/api/v1/system/arca/descargar-csr":
         return "Descarga de Solicitud CSR ARCA (arca.csr)"
     return None
 
@@ -563,8 +568,12 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
     if request.method == "OPTIONS":
         return
 
-    path = request.url.path
-    if path in get_public_paths():
+    path = (request.url.path or "/").rstrip("/") or "/"
+    public_paths = get_public_paths()
+    if path == "/api/auth/login":
+        if request.method == "POST":
+            return
+    elif path in public_paths and request.method in {"GET", "HEAD"}:
         return
 
     token = extract_token_from_request(request)
@@ -580,7 +589,12 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
     # Rutas de sesión y de consulta/cancelación de lotes de facturación masiva
     # (se evalúan antes de _resolve_module_code y están exentas del bloqueo global 423)
     if path in {"/api/auth/logout", "/api/auth/refresh"}:
-        return current_user
+        if request.method == "POST":
+            return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Método no permitido para esta operación de sesión.",
+        )
 
     if request.method == "GET" and (
         path == "/api/v1/facturacion/lotes/activo"
@@ -589,6 +603,11 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
         return current_user
 
     if request.method == "POST" and re.fullmatch(r"/api/v1/facturacion/lotes/\d+/cancelar", path):
+        if current_user.rol.nombre == TipoRolEnum.SOCIO:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acción no permitida: El rol Socio / Directorio tiene acceso únicamente de lectura.",
+            )
         return current_user
 
     # Bloqueo global de escritura (423 Locked) mientras exista un lote de facturación activo
@@ -628,7 +647,7 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
             )
 
     # Ruta propia de usuario habilitada para cualquier usuario autenticado (post-bloqueo 423)
-    if path == "/api/usuarios/me/password":
+    if request.method == "PUT" and path == "/api/usuarios/me/password":
         return current_user
 
     if request.method == "GET" and path in {
@@ -640,30 +659,50 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
 
     rol = current_user.rol.nombre
 
-    if path == "/api/v1/system/arca/status" and rol in (
-        TipoRolEnum.ADMINISTRADOR,
-        TipoRolEnum.GERENTE,
-        TipoRolEnum.AUDITOR,
-        TipoRolEnum.RESPONSABLE_FINANZAS,
+    if (
+        request.method == "GET"
+        and path == "/api/v1/system/arca/status"
+        and rol in (
+            TipoRolEnum.ADMINISTRADOR,
+            TipoRolEnum.GERENTE,
+            TipoRolEnum.AUDITOR,
+            TipoRolEnum.SOCIO,
+            TipoRolEnum.RESPONSABLE_FINANZAS,
+        )
     ):
         return current_user
 
-    # Gestión de usuarios permitida para ADMINISTRADOR, GERENTE interno y GERENTE_EXTERNO
-    # (el alcance específico por rol se valida en src/api/routes/usuarios.py)
-    if path.startswith("/api/usuarios") and rol not in (
-        TipoRolEnum.ADMINISTRADOR,
-        TipoRolEnum.GERENTE,
-        TipoRolEnum.GERENTE_EXTERNO,
+    if (
+        path in {"/api/v1/system/arca/descargar-key", "/api/v1/system/arca/descargar-csr"}
+        and rol != TipoRolEnum.ADMINISTRADOR
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Operación no permitida: No tiene permisos para gestionar usuarios.",
+            detail="Operación no permitida: Solo los administradores pueden descargar claves o solicitudes CSR de ARCA.",
         )
+
+    # Gestión de usuarios permitida para ADMINISTRADOR, GERENTE interno y GERENTE_EXTERNO;
+    # lectura permitida también para SOCIO (el alcance específico por rol se valida en src/api/routes/usuarios.py)
+    if path.startswith("/api/usuarios"):
+        if rol not in (
+            TipoRolEnum.ADMINISTRADOR,
+            TipoRolEnum.GERENTE,
+            TipoRolEnum.GERENTE_EXTERNO,
+            TipoRolEnum.SOCIO,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Operación no permitida: No tiene permisos para gestionar usuarios.",
+            )
+        if rol == TipoRolEnum.SOCIO and request.method != "GET":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acción no permitida: El rol Socio / Directorio tiene acceso únicamente de lectura.",
+            )
 
     is_aux_data_query = (
         request.method == "POST"
-        and path.startswith("/api/v1/auxiliares/")
-        and path.endswith("/data")
+        and bool(re.fullmatch(r"/api/v1/auxiliares/[^/]+/data", path))
     )
     is_read_operation = (
         request.method not in ["POST", "PUT", "DELETE", "PATCH"]
@@ -671,7 +710,12 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
     )
 
     if is_read_operation:
-        if rol not in [TipoRolEnum.ADMINISTRADOR, TipoRolEnum.GERENTE, TipoRolEnum.AUDITOR]:
+        if rol not in [
+            TipoRolEnum.ADMINISTRADOR,
+            TipoRolEnum.GERENTE,
+            TipoRolEnum.AUDITOR,
+            TipoRolEnum.SOCIO,
+        ]:
             allowed_read = ROLE_READ_PREFIXES.get(rol)
             if not allowed_read or not path.startswith(allowed_read):
                 raise HTTPException(
@@ -709,6 +753,11 @@ async def enforce_rbac(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, 
             detail="Acción no permitida: Los auditores solo tienen acceso de lectura."
+        )
+    elif rol == TipoRolEnum.SOCIO:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acción no permitida: El rol Socio / Directorio tiene acceso únicamente de lectura.",
         )
     elif rol in ROLE_WRITE_PREFIXES:
         allowed_write = ROLE_WRITE_PREFIXES[rol]

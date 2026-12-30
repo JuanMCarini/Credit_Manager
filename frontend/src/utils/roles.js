@@ -7,6 +7,7 @@ export const EXTERNAL_ROLES = [
 export const INTERNAL_ROLES = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Operador de Cobranzas',
   'Oficial de Crédito',
@@ -44,7 +45,19 @@ export const ESTADOS_PRE_APROBACION = [
 
 export const ROLES_ADMIN_ONLY = ['Administrador'];
 
+export const ROLES_SYSTEM_READ = [
+  'Administrador',
+  'Socio / Directorio',
+];
+
 export const ROLES_USUARIOS = [
+  'Administrador',
+  'Gerente',
+  'Gerente Externo',
+  'Socio / Directorio',
+];
+
+export const ROLES_USUARIOS_WRITE = [
   'Administrador',
   'Gerente',
   'Gerente Externo',
@@ -53,6 +66,7 @@ export const ROLES_USUARIOS = [
 export const ROLES_ARCA_STATUS = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -60,6 +74,7 @@ export const ROLES_ARCA_STATUS = [
 export const ROLES_DASHBOARD_GLOBAL = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -67,6 +82,7 @@ export const ROLES_DASHBOARD_GLOBAL = [
 export const ROLES_SIMULATION = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Oficial de Crédito',
   ...EXTERNAL_ROLES,
@@ -75,6 +91,7 @@ export const ROLES_SIMULATION = [
 export const ROLES_CLIENTES_INTERNAL_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Oficial de Crédito',
   'Operador de Cobranzas',
@@ -94,6 +111,7 @@ export const ROLES_CLIENTES_WRITE = [
 export const ROLES_CREDITOS_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Oficial de Crédito',
   'Operador de Cobranzas',
@@ -116,6 +134,7 @@ export const ROLES_CREDITOS_PROCESOS = [
 export const ROLES_COBRANZAS_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Operador de Cobranzas',
 ];
@@ -129,6 +148,7 @@ export const ROLES_COBRANZAS_WRITE = [
 export const ROLES_FACTURACION_CREDITOS_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -142,6 +162,7 @@ export const ROLES_FACTURACION_CREDITOS_WRITE = [
 export const ROLES_CARTERAS_OPERACIONES_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -155,6 +176,7 @@ export const ROLES_CARTERAS_OPERACIONES_WRITE = [
 export const ROLES_LIQUIDACIONES_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Operador de Cobranzas',
   'Responsable de Finanzas',
@@ -170,6 +192,7 @@ export const ROLES_LIQUIDACIONES_WRITE = [
 export const ROLES_REPORTES_SALDOS = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Oficial de Crédito',
   'Operador de Cobranzas',
@@ -179,12 +202,14 @@ export const ROLES_REPORTES_SALDOS = [
 export const ROLES_REPORTES_BCRA = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
 ];
 
 export const ROLES_REPORTES_UIF = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -192,6 +217,7 @@ export const ROLES_REPORTES_UIF = [
 export const ROLES_REPORTES_REGULADOS = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -199,6 +225,7 @@ export const ROLES_REPORTES_REGULADOS = [
 export const ROLES_CHEQUES_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -212,6 +239,7 @@ export const ROLES_CHEQUES_WRITE = [
 export const ROLES_INVERSORES_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Operador de Inversiones',
   'Responsable de Finanzas',
@@ -226,6 +254,7 @@ export const ROLES_INVERSORES_WRITE = [
 export const ROLES_FINANZAS_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -239,6 +268,7 @@ export const ROLES_FINANZAS_WRITE = [
 export const ROLES_AUXILIARES_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
   'Responsable de Finanzas',
 ];
@@ -254,6 +284,7 @@ export const FINANZAS_EDITABLE_AUX_TABLES = [
 export const ROLES_PAPELERIA_READ = [
   'Administrador',
   'Gerente',
+  'Socio / Directorio',
   'Auditor / Solo Lectura',
 ];
 
@@ -280,6 +311,10 @@ export const hasWriteRole = (user, allowedWriteRoles = []) => {
   const role = getUserRole(user);
   if (!role) return true;
   return role === 'Administrador' || allowedWriteRoles.includes(role);
+};
+
+export const isSocioUser = (user) => {
+  return getUserRole(user) === 'Socio / Directorio';
 };
 
 export const isAuditorUser = (user) => {
@@ -344,7 +379,7 @@ export const getDefaultHomeRoute = (user, systemModules = {}) => {
     return '/auxiliares';
   }
 
-  // Administrador, Gerente, Auditor / Solo Lectura
+  // Administrador, Gerente, Socio / Directorio, Auditor / Solo Lectura
   if (creditosOn) return '/dashboard-cartera';
   if (chequesOn) return '/cheques';
   if (inversoresOn) return '/inversores';

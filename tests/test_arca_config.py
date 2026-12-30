@@ -1171,6 +1171,130 @@ def test_contabilium_arca_config_http_rbac(isolated_arca_dir, db_session):
         app.dependency_overrides.clear()
 
 
+def test_socio_directorio_system_and_arca_read_only_http_rbac(isolated_arca_dir, db_session):
+    """
+    Verifica por HTTP (TestClient) que TipoRolEnum.SOCIO:
+      - Puede consultar GET /arca/status, /company, /modules, /logo, /favicon.
+      - Recibe 403 Forbidden en descargar-key, descargar-csr, generar-csr, subir-certificado,
+        PUT /arca/config, probar-conexion, reconciliar-contingencia, PUT /modules, PUT /company,
+        POST /logo, POST /favicon, POST /sync-states, POST /actualizar_estados y POST /repet/sync.
+    """
+    from fastapi.testclient import TestClient
+    from src.api.dependencies.auth import create_access_token, get_password_hash
+    from src.api.main import app
+    from src.database.connection import get_db
+    from src.database.models.auth import Rol, TipoRolEnum, Usuario
+
+    # Generamos key y csr reales en isolated_arca_dir para verificar que el bloqueo es 403 y no 404
+    arca_service.generar_key_y_csr("30712345678", "Yoyo S.A.", "socio-test")
+
+    rol_socio = db_session.query(Rol).filter(Rol.nombre == TipoRolEnum.SOCIO).first()
+    if not rol_socio:
+        rol_socio = Rol(nombre=TipoRolEnum.SOCIO)
+        db_session.add(rol_socio)
+        db_session.flush()
+    socio_user = Usuario(
+        email="socio_arca@test.com",
+        hashed_password=get_password_hash("TestPass123!"),
+        nombre_completo="Socio Directorio",
+        is_active=True,
+        rol_id=rol_socio.id,
+    )
+    db_session.add(socio_user)
+    db_session.commit()
+    socio_headers = {"Authorization": f"Bearer {create_access_token({'sub': socio_user.email})}"}
+
+    def override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            # Lecturas permitidas
+            r_status = client.get("/api/v1/system/arca/status", headers=socio_headers)
+            assert r_status.status_code == 200
+            assert "environment" in r_status.json()
+            assert "contabilium_cuenta_contable_default" in r_status.json()
+
+            r_company = client.get("/api/v1/system/company", headers=socio_headers)
+            assert r_company.status_code == 200
+            assert "razon_social" in r_company.json()
+
+            r_modules = client.get("/api/v1/system/modules", headers=socio_headers)
+            assert r_modules.status_code == 200
+            assert "modulos" in r_modules.json()
+
+            r_logo = client.get("/api/v1/system/logo", headers=socio_headers)
+            assert r_logo.status_code in (200, 404)
+
+            r_favicon = client.get("/api/v1/system/favicon", headers=socio_headers)
+            assert r_favicon.status_code in (200, 204)
+
+            # Bloqueo estricto 403 en descargas sensibles de clave/CSR y todas las escrituras de ARCA/Sistema
+            assert client.get("/api/v1/system/arca/descargar-key", headers=socio_headers).status_code == 403
+            assert client.get("/api/v1/system/arca/descargar-csr", headers=socio_headers).status_code == 403
+
+            assert (
+                client.post(
+                    "/api/v1/system/arca/generar-csr",
+                    headers=socio_headers,
+                    json={"cuit": "30712345678", "razon_social": "Yoyo S.A.", "alias": "hack"},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/v1/system/arca/subir-certificado",
+                    headers=socio_headers,
+                    files={"crt_file": ("test.crt", b"dummy", "application/x-x509-ca-cert")},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.put(
+                    "/api/v1/system/arca/config",
+                    headers=socio_headers,
+                    json={"environment": "homologacion"},
+                ).status_code
+                == 403
+            )
+            assert client.post("/api/v1/system/arca/probar-conexion", headers=socio_headers).status_code == 403
+            assert client.post("/api/v1/system/arca/reconciliar-contingencia", headers=socio_headers).status_code == 403
+            assert client.put("/api/v1/system/modules", headers=socio_headers, json={"cheques": False}).status_code == 403
+            assert (
+                client.put(
+                    "/api/v1/system/company",
+                    headers=socio_headers,
+                    json={"razon_social": "Hack SA", "cuit": "30712345678"},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/v1/system/logo",
+                    headers=socio_headers,
+                    files={"file": ("logo.png", b"png", "image/png")},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    "/api/v1/system/favicon",
+                    headers=socio_headers,
+                    files={"file": ("fav.png", b"png", "image/png")},
+                ).status_code
+                == 403
+            )
+            assert client.post("/api/v1/system/sync-states", headers=socio_headers).status_code == 403
+            assert client.post("/api/v1/system/actualizar_estados", headers=socio_headers).status_code == 403
+            assert client.post("/api/v1/system/repet/sync", headers=socio_headers).status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+
+
 
 
 

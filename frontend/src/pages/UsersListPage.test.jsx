@@ -345,4 +345,82 @@ describe('UsersListPage, UserFormModal y OrganigramaExternoView', () => {
     expect(screen.queryByText('Equipo / Usuarios')).not.toBeInTheDocument();
     expect(screen.queryByText('Usuarios y Organigrama')).not.toBeInTheDocument();
   });
+
+  it('muestra solo lectura en UsersListPage y OrganigramaExterno para Socio / Directorio con Ver Auditoría incluso sobre Administrador', async () => {
+    const user = userEvent.setup();
+    useAuthStore.setState({
+      user: {
+        id: 77,
+        nombre_completo: 'Socio Directorio',
+        email: 'socio@empresa.com',
+        rol: { nombre: 'Socio / Directorio' },
+        es_externo: false,
+      },
+      token: 'fake-token',
+    });
+
+    axiosClient.get.mockImplementation((url) => {
+      if (url === '/api/usuarios') return Promise.resolve({ data: USERS_FIXTURE });
+      if (url === '/api/usuarios/roles') return Promise.resolve({ data: ROLES_CATALOG });
+      if (url === '/api/usuarios/organigrama') return Promise.resolve({ data: ORGANIGRAMA_FIXTURE });
+      if (url === '/api/usuarios/1/auditoria') {
+        return Promise.resolve({
+          data: [
+            {
+              id: 501,
+              timestamp: '2026-12-30T10:00:00Z',
+              accion: 'Actualizar Configuración ARCA',
+              metodo: 'PUT',
+              endpoint: '/api/v1/system/arca/config',
+              direccion_ip: '127.0.0.1',
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    render(<UsersListPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Gestión de Usuarios y Organigrama')).toBeInTheDocument();
+      expect(screen.getByText('admin@empresa.com')).toBeInTheDocument();
+    });
+
+    // Exportar Excel y filtros disponibles; Nuevo Usuario oculto
+    expect(screen.getByRole('button', { name: /Exportar a Excel/i })).toBeInTheDocument();
+    expect(screen.getByTitle('Filtrar nombre...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nuevo Usuario' })).not.toBeInTheDocument();
+
+    // Ninguna fila muestra Editar, Cambiar Contraseña ni Borrar; todas (incluido Administrador) muestran Ver Auditoría
+    expect(screen.queryByTitle('Editar Usuario')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Cambiar Contraseña')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Borrar Usuario')).not.toBeInTheDocument();
+
+    const adminRow = screen.getByText('Super Admin').closest('tr');
+    expect(within(adminRow).queryByText('Solo Admin')).not.toBeInTheDocument();
+    const auditAdminBtn = within(adminRow).getByTitle('Ver Auditoría');
+    expect(auditAdminBtn).toBeInTheDocument();
+
+    const anaRow = screen.getByText('ana@amuf.com').closest('tr');
+    expect(within(anaRow).getByTitle('Ver Auditoría')).toBeInTheDocument();
+
+    // Click en Ver Auditoría sobre Administrador abre UserAuditModal
+    await user.click(auditAdminBtn);
+    await waitFor(() => {
+      expect(axiosClient.get).toHaveBeenCalledWith('/api/usuarios/1/auditoria');
+      expect(screen.getByText('Historial de Acciones: Super Admin')).toBeInTheDocument();
+      expect(screen.getByText('Actualizar Configuración ARCA')).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: 'Cerrar' }));
+
+    // Organigrama Externo visible sin botón Editar en ningún nodo
+    await user.click(screen.getByRole('tab', { name: 'Organigrama Externo' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('org-node-50')).toBeInTheDocument();
+      expect(screen.getByTestId('org-node-51')).toBeInTheDocument();
+      expect(screen.getByTestId('org-node-52')).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument();
+  });
 });

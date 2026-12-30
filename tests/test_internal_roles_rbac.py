@@ -295,7 +295,13 @@ def test_auditor_gerente_admin_internal_hierarchy(db_session):
     _assert_allowed(db_session, "GET", "/api/v1/clientes", aud_tok, auditor)
     _assert_allowed(db_session, "GET", "/api/finanzas/bancos", aud_tok, auditor)
     _assert_allowed(db_session, "GET", "/api/v1/bcra/export", aud_tok, auditor)
+    _assert_allowed(db_session, "GET", "/api/v1/system/arca/status", aud_tok, auditor)
     _assert_forbidden(db_session, "GET", "/api/usuarios", aud_tok)
+    _assert_forbidden(db_session, "GET", "/api/usuarios/roles", aud_tok)
+    _assert_forbidden(db_session, "GET", "/api/usuarios/organigrama", aud_tok)
+    _assert_forbidden(db_session, "GET", "/api/usuarios/1/auditoria", aud_tok)
+    _assert_forbidden(db_session, "GET", "/api/v1/system/arca/descargar-key", aud_tok)
+    _assert_forbidden(db_session, "GET", "/api/v1/system/arca/descargar-csr", aud_tok)
     _assert_forbidden(db_session, "POST", "/api/v1/clientes", aud_tok)
     _assert_forbidden(db_session, "POST", "/api/finanzas/bancos", aud_tok)
 
@@ -309,3 +315,123 @@ def test_auditor_gerente_admin_internal_hierarchy(db_session):
     # Administrador: acceso total incluyendo /api/v1/system
     _assert_allowed(db_session, "PUT", "/api/v1/system/modules", adm_tok, admin)
     _assert_allowed(db_session, "PUT", "/api/v1/system/arca/config", adm_tok, admin)
+
+
+def test_socio_directorio_strict_rbac(db_session):
+    from src.database.models.system import ModuloSistema
+
+    socio, tok = _create_user(db_session, "socio_dir@test.com", TipoRolEnum.SOCIO)
+
+    # 1. Lectura total en módulos operativos, financieros, reportes, auxiliares, gobierno y sistema
+    for method, path in [
+        ("GET", "/api/v1/reports/balances"),
+        ("GET", "/api/v1/reports/balances/excel"),
+        ("GET", "/api/v1/reports/esp"),
+        ("GET", "/api/v1/reports/cobranzas/evolution"),
+        ("GET", "/api/v1/reports/uif/excel"),
+        ("GET", "/api/v1/bcra/export"),
+        ("GET", "/api/v1/bcra/excel"),
+        ("GET", "/api/v1/creditos/simular-cuotas"),
+        ("GET", "/api/v1/clientes"),
+        ("GET", "/api/v1/clientes/20123456789/cuenta_corriente"),
+        ("GET", "/api/v1/creditos"),
+        ("GET", "/api/v1/creditos/10/documentos/1/download"),
+        ("GET", "/api/v1/cobranzas"),
+        ("GET", "/api/v1/procesos"),
+        ("GET", "/api/v1/facturacion/pendientes"),
+        ("GET", "/api/v1/facturacion/lotes"),
+        ("GET", "/api/v1/facturacion/lotes/activo"),
+        ("GET", "/api/v1/facturacion/lotes/1"),
+        ("GET", "/api/v1/carteras"),
+        ("GET", "/api/v1/carteras/1/export"),
+        ("GET", "/api/v1/carteras/1/legajos/export"),
+        ("GET", "/api/v1/carteras/compra/1/preview"),
+        ("GET", "/api/v1/carteras/1/documentos/2/download"),
+        ("GET", "/api/v1/liquidaciones"),
+        ("GET", "/api/cheques"),
+        ("GET", "/api/v1/inversores"),
+        ("GET", "/api/v1/inversores/cuentas"),
+        ("GET", "/api/v1/inversores/series"),
+        ("GET", "/api/v1/inversores/movimientos"),
+        ("GET", "/api/finanzas/bancos"),
+        ("GET", "/api/finanzas/comprobantes"),
+        ("GET", "/api/finanzas/posicion-iva"),
+        ("GET", "/api/finanzas/posicion-iibb"),
+        ("GET", "/api/v1/papeleria/"),
+        ("GET", "/api/v1/papeleria/download/plantilla.docx"),
+        ("GET", "/api/v1/auxiliares/socios"),
+        ("GET", "/api/v1/uploads/legajos/legajo_1.pdf"),
+        ("GET", "/api/usuarios"),
+        ("GET", "/api/usuarios/roles"),
+        ("GET", "/api/usuarios/organigrama"),
+        ("GET", "/api/usuarios/1/auditoria"),
+        ("GET", "/api/v1/system/company"),
+        ("GET", "/api/v1/system/modules"),
+        ("GET", "/api/v1/system/arca/status"),
+        ("GET", "/api/v1/system/instructivo"),
+        # Excepciones exactas de no-GET
+        ("POST", "/api/auth/refresh"),
+        ("POST", "/api/auth/logout"),
+        ("PUT", "/api/usuarios/me/password"),
+        ("POST", "/api/v1/auxiliares/socios/data"),
+        ("POST", "/api/v1/auxiliares/bancos/data"),
+    ]:
+        _assert_allowed(db_session, method, path, tok, socio)
+
+    # 2. Cero escritura y bloqueo estricto de claves/CSR ARCA y métodos no exentos
+    for method, path in [
+        ("GET", "/api/v1/system/arca/descargar-key"),
+        ("GET", "/api/v1/system/arca/descargar-csr"),
+        ("POST", "/api/v1/system/arca/generar-csr"),
+        ("POST", "/api/v1/system/arca/subir-certificado"),
+        ("PUT", "/api/v1/system/arca/config"),
+        ("POST", "/api/v1/system/arca/probar-conexion"),
+        ("POST", "/api/v1/system/arca/reconciliar-contingencia"),
+        ("PUT", "/api/v1/system/modules"),
+        ("PUT", "/api/v1/system/company"),
+        ("POST", "/api/v1/system/logo"),
+        ("POST", "/api/v1/system/favicon"),
+        ("POST", "/api/v1/system/sync-states"),
+        ("POST", "/api/v1/system/actualizar_estados"),
+        ("POST", "/api/v1/system/repet/sync"),
+        ("POST", "/api/v1/system/arca/status"),
+        ("POST", "/api/usuarios"),
+        ("PUT", "/api/usuarios/1"),
+        ("PUT", "/api/usuarios/1/password"),
+        ("DELETE", "/api/usuarios/1"),
+        ("POST", "/api/usuarios/me/password"),
+        ("DELETE", "/api/usuarios/me/password"),
+        ("GET", "/api/auth/refresh"),
+        ("GET", "/api/auth/logout"),
+        ("POST", "/api/v1/clientes"),
+        ("PUT", "/api/v1/clientes/20123456789"),
+        ("DELETE", "/api/v1/clientes/20123456789"),
+        ("POST", "/api/v1/creditos/originacion"),
+        ("PATCH", "/api/v1/creditos/10/estado"),
+        ("POST", "/api/v1/creditos/10/penalty"),
+        ("POST", "/api/v1/cobranzas/individual"),
+        ("DELETE", "/api/v1/cobranzas/5"),
+        ("POST", "/api/v1/facturacion/procesar"),
+        ("POST", "/api/v1/facturacion/emitir-individual"),
+        ("POST", "/api/v1/facturacion/lotes/1/cancelar"),
+        ("POST", "/api/v1/facturacion/anular-masivo/preview"),
+        ("POST", "/api/v1/facturacion/anular-masivo"),
+        ("POST", "/api/v1/carteras/venta/preview"),
+        ("POST", "/api/v1/carteras/venta"),
+        ("POST", "/api/v1/liquidaciones/procesar"),
+        ("POST", "/api/cheques/operadores"),
+        ("POST", "/api/v1/inversores"),
+        ("POST", "/api/finanzas/bancos"),
+        ("POST", "/api/v1/papeleria/upload"),
+        ("DELETE", "/api/v1/papeleria/1"),
+        ("POST", "/api/v1/auxiliares/socios"),
+        ("PUT", "/api/v1/auxiliares/socios/1"),
+        ("DELETE", "/api/v1/auxiliares/socios/1"),
+        ("POST", "/api/v1/auxiliares/socios/data/extra"),
+    ]:
+        _assert_forbidden(db_session, method, path, tok)
+
+    # 3. Respeto por desactivación de módulos
+    db_session.add(ModuloSistema(codigo="cheques", nombre="Cheques", activo=False))
+    db_session.commit()
+    _assert_forbidden(db_session, "GET", "/api/cheques", tok)

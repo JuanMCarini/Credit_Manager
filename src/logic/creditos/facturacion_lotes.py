@@ -78,6 +78,7 @@ INTERNAL_ERROR_VISIBLE_ROLES = frozenset(
         TipoRolEnum.ADMINISTRADOR,
         TipoRolEnum.GERENTE,
         TipoRolEnum.AUDITOR,
+        TipoRolEnum.SOCIO,
         TipoRolEnum.RESPONSABLE_FINANZAS,
     }
 )

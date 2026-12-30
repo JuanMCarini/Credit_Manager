@@ -440,3 +440,91 @@ def test_login_client_ip_and_company_cuit_validation(db_session, tmp_path, monke
         config_mod.COMPANY_DATA.razon_social = orig_rs
 
 
+def test_socio_directorio_sensitive_downloads_audited_and_writes_blocked(db_session):
+    from fastapi import HTTPException
+
+    rol_socio = db_session.query(Rol).filter(Rol.nombre == TipoRolEnum.SOCIO).first()
+    if not rol_socio:
+        rol_socio = Rol(nombre=TipoRolEnum.SOCIO, descripcion="Socio / Directorio")
+        db_session.add(rol_socio)
+        db_session.flush()
+
+    socio_user = Usuario(
+        email="socio_p3@creditmanager.com",
+        hashed_password="hash",
+        nombre_completo="Socio Phase 3",
+        is_active=True,
+        rol_id=rol_socio.id,
+    )
+    db_session.add(socio_user)
+    db_session.commit()
+
+    token = create_access_token({"sub": socio_user.email})
+
+    sensitive_reads = [
+        ("/api/v1/bcra/export", "Exportación Masiva BCRA"),
+        ("/api/v1/bcra/excel", "Exportación Masiva BCRA"),
+        ("/api/v1/reports/uif/excel", "Exportación Regulatoria UIF"),
+        ("/api/v1/reports/balances/excel", "Exportación Masiva de Saldos"),
+        ("/api/v1/uploads/legajos/legajo_socio.pdf", "Descarga de Documento"),
+        ("/api/v1/creditos/10/documentos/20/download", "Descarga de Documento"),
+        ("/api/v1/carteras/5/documentos/merged/download", "Descarga de Documento"),
+        ("/api/v1/carteras/5/legajos/export", "Exportación de Legajos de Cartera"),
+        ("/api/v1/papeleria/download/mutuo.docx", "Descarga de Documento Papelería"),
+    ]
+
+    for idx, (path, expected_action_prefix) in enumerate(sensitive_reads):
+        ip = f"198.51.100.{10 + idx}"
+        req = _make_fake_request(
+            method="GET",
+            path=path,
+            token=token,
+            headers={"X-Real-IP": ip},
+            query_params={"periodo": "202612"} if "bcra" in path else None,
+        )
+        res_user = _run_coro_sync(enforce_rbac(req, db=db_session))
+        assert res_user.id == socio_user.id
+
+        log = (
+            db_session.query(RegistroAuditoria)
+            .filter(
+                RegistroAuditoria.usuario_id == socio_user.id,
+                RegistroAuditoria.endpoint == path,
+            )
+            .order_by(RegistroAuditoria.id.desc())
+            .first()
+        )
+        assert log is not None, f"Falta RegistroAuditoria para {path}"
+        assert expected_action_prefix in log.accion
+        assert log.metodo == "GET"
+        assert log.direccion_ip == ip
+
+    # Lectura normal no genera entradas innecesarias en RegistroAuditoria
+    count_before = db_session.query(RegistroAuditoria).count()
+    _run_coro_sync(
+        enforce_rbac(
+            _make_fake_request(method="GET", path="/api/v1/clientes", token=token),
+            db=db_session,
+        )
+    )
+    assert db_session.query(RegistroAuditoria).count() == count_before
+
+    # Escrituras y descargas de claves ARCA devuelven 403 sin escribir en RegistroAuditoria
+    for method, path in [
+        ("POST", "/api/v1/clientes"),
+        ("PUT", "/api/v1/system/arca/config"),
+        ("GET", "/api/v1/system/arca/descargar-key"),
+        ("GET", "/api/v1/system/arca/descargar-csr"),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            _run_coro_sync(
+                enforce_rbac(
+                    _make_fake_request(method=method, path=path, token=token),
+                    db=db_session,
+                )
+            )
+        assert exc.value.status_code == 403
+
+    assert db_session.query(RegistroAuditoria).count() == count_before
+
+

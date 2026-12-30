@@ -21,9 +21,11 @@ const OrganigramaNode = ({
   onEditUser,
   currentUserId,
   isGerenteExterno,
+  readOnly = false,
 }) => {
   const isInactive = !node.is_active;
-  const hideEdit = isGerenteExterno && Number(node.id) === Number(currentUserId);
+  const hideEdit =
+    readOnly || (isGerenteExterno && Number(node.id) === Number(currentUserId));
   const hasChildren = Array.isArray(node.hijos) && node.hijos.length > 0;
   const isShared = Boolean(node.es_compartido);
   const sharedAnalysts = Array.isArray(node.analistas_compartidos)
@@ -169,6 +171,7 @@ const OrganigramaNode = ({
                   onEditUser={onEditUser}
                   currentUserId={currentUserId}
                   isGerenteExterno={isGerenteExterno}
+                  readOnly={readOnly}
                 />
               </li>
             ))}
@@ -184,6 +187,7 @@ const OrganigramaExternoView = ({
   refreshTrigger = 0,
   currentUserId = null,
   isGerenteExterno = false,
+  readOnly = false,
   sociosCatalog = [],
 }) => {
   const [selectedSocioId, setSelectedSocioId] = useState('');
@@ -287,6 +291,7 @@ const OrganigramaExternoView = ({
                 onEditUser={onEditUser}
                 currentUserId={currentUserId}
                 isGerenteExterno={isGerenteExterno}
+                readOnly={readOnly}
               />
             ))}
           </div>

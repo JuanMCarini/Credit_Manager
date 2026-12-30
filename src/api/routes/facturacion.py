@@ -1581,6 +1581,7 @@ def get_lotes_facturacion(
                 TipoRolEnum.ADMINISTRADOR,
                 TipoRolEnum.GERENTE,
                 TipoRolEnum.AUDITOR,
+                TipoRolEnum.SOCIO,
                 TipoRolEnum.RESPONSABLE_FINANZAS,
             ]
         )

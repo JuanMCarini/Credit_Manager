@@ -3,7 +3,6 @@ import { NavLink } from 'react-router-dom';
 import useAppStore from '../store/useAppStore';
 import { useAuthStore } from '../store/useAuthStore';
 import {
-  ROLES_ADMIN_ONLY,
   ROLES_AUXILIARES_READ,
   ROLES_CARTERAS_OPERACIONES_READ,
   ROLES_CARTERAS_OPERACIONES_WRITE,
@@ -25,6 +24,7 @@ import {
   ROLES_REPORTES_REGULADOS,
   ROLES_REPORTES_SALDOS,
   ROLES_SIMULATION,
+  ROLES_SYSTEM_READ,
   ROLES_USUARIOS,
   getDefaultHomeRoute,
   getUserRole,
@@ -105,13 +105,13 @@ const Sidebar = () => {
   const showFinanzas = !isExternal && finanzasModuleOn && hasRole(user, ROLES_FINANZAS_READ);
 
   const canSeeAuxiliares = hasRole(user, ROLES_AUXILIARES_READ);
-  const canSeeAdminSystem = hasRole(user, ROLES_ADMIN_ONLY);
+  const canSeeSystemInfo = hasRole(user, ROLES_SYSTEM_READ);
   const canManageUsers = hasRole(user, ROLES_USUARIOS);
   const canSeePapeleria = creditosModuleOn && hasRole(user, ROLES_PAPELERIA_READ);
 
   const showConfiguracion =
     !isExternal &&
-    (canSeeAuxiliares || canSeeAdminSystem || canManageUsers || canSeePapeleria);
+    (canSeeAuxiliares || canSeeSystemInfo || canManageUsers || canSeePapeleria);
 
   const defaultHome = getDefaultHomeRoute(user, systemModules) || '/';
 
@@ -562,7 +562,7 @@ const Sidebar = () => {
                     Tablas Auxiliares
                   </NavLink>
                 )}
-                {canSeeAdminSystem && (
+                {canSeeSystemInfo && (
                   <>
                     <NavLink to="/acciones" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
                       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

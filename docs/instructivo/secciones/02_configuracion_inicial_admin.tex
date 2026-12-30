@@ -45,8 +45,8 @@ Tanto el \rolbadge{Administrador} como el \rolbadge{Gerente} pueden configurar l
 
 \section{Paso 2: Módulos, logo, favicon y sincronización (\texttt{/acciones})}
 
-\begin{soloadmin}[Acceso exclusivo del Administrador en Acciones del Sistema]
-El panel \textbf{Habilitar / Deshabilitar Secciones del Sistema} solo se muestra si ingresaste con rol \rolbadge{Administrador}. Asimismo, la subida de logo o favicon y la ejecución de la sincronización global de estados están restringidas exclusivamente al \rolbadge{Administrador}.
+\begin{soloadmin}[Acceso de escritura exclusivo Administrador; vista informativa para Socio]
+La activación o desactivación de secciones en \textbf{Habilitar / Deshabilitar Secciones del Sistema}, la subida de logo o favicon y la ejecución de la sincronización global de estados están restringidas exclusivamente al rol \rolbadge{Administrador}. El perfil \rolbadge{Socio / Directorio} accede a \menupath{Configuración > Acciones del Sistema} en \textbf{modo informativo de solo lectura} (visualizando secciones \textbf{Habilitadas / Deshabilitadas}, datos de la empresa y vista previa del logo y favicon activos, sin interruptores, botones de ejecución ni controles de subida). Los demás perfiles (incluido \rolbadge{Auditor / Solo Lectura}) no tienen acceso a esta pantalla.
 \end{soloadmin}
 
 Para personalizar la identidad visual y elegir qué módulos quedan activos:
@@ -71,8 +71,8 @@ Para personalizar la identidad visual y elegir qué módulos quedan activos:
 
 \section{Paso 3: Configuración fiscal ARCA (\texttt{/configuracion/arca})}
 
-\begin{soloadmin}[Lectura compartida, escritura exclusiva Administrador]
-Cualquier usuario con acceso a \menupath{Configuración > Facturación ARCA} puede consultar la tarjeta superior con el estado y la vigencia del certificado digital. Sin embargo, los formularios de los \textbf{Pasos 1, 2 y 3} para generar claves, subir certificados o cambiar el entorno fiscal solo están visibles y habilitados para el rol \rolbadge{Administrador}.
+\begin{soloadmin}[Lectura para Administrador y Socio; escritura exclusiva Administrador]
+Tanto \rolbadge{Administrador} como \rolbadge{Socio / Directorio} pueden ingresar a \menupath{Configuración > Facturación ARCA}. El perfil \rolbadge{Socio / Directorio} visualiza exclusivamente en \textbf{solo lectura} la tarjeta de vigencia del certificado digital X.509 y un resumen de los parámetros fiscales y entorno, parámetros FCE MiPyME y valores por defecto para exportación CSV Contabilium; los formularios de los \textbf{Pasos 1, 2 y 3}, la descarga de \texttt{arca.key} / \texttt{arca.csr}, el guardado y el botón \botonui{Probar Conexión con ARCA} permanecen ocultos y bloqueados en servidor exclusivamente para el \rolbadge{Administrador}. El rol \rolbadge{Auditor / Solo Lectura} no accede a esta pantalla.
 \end{soloadmin}
 
 Para dejar lista la facturación electrónica ante ARCA (ex AFIP), seguí en orden los bloques de esta pantalla:
@@ -192,24 +192,26 @@ Si querés que el sistema arme automáticamente solicitudes, pagarés, contratos
 
 \section{Paso 6: Alta de usuarios, jerarquía externa y organigrama (\texttt{/usuarios})}
 
-\begin{consejo}[Tres niveles de gestión de usuarios (\texttt{/usuarios})]
-La pantalla de administración de usuarios ya no es exclusiva del Administrador; el menú y las acciones visibles se adaptan según quién inicia sesión:
+\begin{consejo}[Niveles de acceso y gestión de usuarios (\texttt{/usuarios})]
+La pantalla de administración de usuarios adapta el menú y las acciones visibles según quién inicia sesión:
 \begin{itemize}
-  \item \rolbadge{Administrador}: acceso total sobre los \textbf{10 roles} internos y externos (el sistema impide desactivar o eliminar al último Administrador activo).
-  \item \rolbadge{Gerente}: gestiona todos los usuarios internos y externos y consulta el \textbf{Organigrama Externo} y la auditoría, \textbf{excepto} cuentas con rol \rolbadge{Administrador} (que muestran la etiqueta \textit{Solo Admin} sin botones de acción).
+  \item \rolbadge{Administrador}: acceso total sobre los \textbf{11 roles} internos y externos (el sistema impide desactivar o eliminar al último Administrador activo).
+  \item \rolbadge{Gerente}: gestiona todos los usuarios internos y externos (incluyendo crear, editar, blanquear clave y desactivar/eliminar cuentas \rolbadge{Socio / Directorio}) y consulta el \textbf{Organigrama Externo} y la auditoría, \textbf{excepto} cuentas con rol \rolbadge{Administrador} (que muestran la etiqueta \textit{Solo Admin} sin botones de acción).
+  \item \rolbadge{Socio / Directorio}: acceso de \textbf{solo lectura} al listado completo de usuarios (con filtros por columna y exportación a Excel) y a la solapa \textbf{Organigrama Externo} (sin botón \botonui{Editar}). En la columna \textbf{Acciones} visualiza únicamente \botonui{Ver Auditoría} para \textbf{todos} los usuarios — incluidas cuentas \rolbadge{Administrador} — manteniendo ocultos \botonui{Nuevo Usuario}, \botonui{Editar}, \botonui{Cambiar Contraseña} y \botonui{Borrar}.
   \item \rolbadge{Gerente Externo}: accede desde \menupath{Equipo / Usuarios} (pantalla titulada \textbf{Mi Equipo y Organigrama}) y gestiona únicamente usuarios \rolbadge{Analista Externo} y \rolbadge{Comercializador} dentro de sus mismos socios asignados y de su alcance (\texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}). No puede editar su propio usuario desde la gestión ni asignar \texttt{TODO\_SOCIO} si su propio alcance es \texttt{SUBGRUPO}.
 \end{itemize}
+El perfil \rolbadge{Auditor / Solo Lectura} conserva el bloqueo completo sobre \texttt{/usuarios}.
 \end{consejo}
 
 \captura[width=0.94\textwidth]{img/05_usuarios_roles.png}{Gestión de Usuarios: alta de cuentas, asignación de roles, cambio de clave y auditoría (la versión actual incorpora además columnas de jerarquía externa y la solapa Organigrama Externo).}
 
 En la pestaña \textbf{Listado de Usuarios}, la grilla muestra las columnas \textbf{ID}, \textbf{Nombre Completo}, \textbf{Email}, \textbf{Rol}, \textbf{Socios}, \textbf{Supervisor}, \textbf{Alcance}, \textbf{Comercializador}, \textbf{Estado} y \textbf{Acciones}, con filtros tipo Excel por columna, botón \botonui{Limpiar Filtros} y exportación a \texttt{usuarios\_export.xlsx}.
 
-Para dar de alta y administrar cuentas de acceso:
+Para dar de alta y administrar cuentas de acceso (o consultarlas como \rolbadge{Socio / Directorio}):
 
 \begin{enumerate}
-  \item \textbf{(1) Crear un nuevo usuario:} Hacé clic en el botón \botonui{Nuevo Usuario} arriba a la derecha. Completá \textbf{Nombre Completo}, \textbf{Email}, elegí el \textbf{Rol} entre los perfiles habilitados para tu nivel (\textbf{10 roles} en total), ingresá una \textbf{Contraseña} segura (\textbf{entre 10 y 128 caracteres}, con al menos \textbf{una mayúscula, una minúscula y un número o carácter especial}) y verificá el estado \textbf{Activo}. Si elegís un rol externo, completá además los campos de jerarquía y alcance detallados abajo.
-  \item \textbf{(2) Acciones sobre usuarios existentes:} En la columna derecha de cada fila tenés cuatro botones:
+  \item \textbf{(1) Crear un nuevo usuario:} Hacé clic en el botón \botonui{Nuevo Usuario} arriba a la derecha (oculto para \rolbadge{Socio / Directorio}). Completá \textbf{Nombre Completo}, \textbf{Email}, elegí el \textbf{Rol} entre los perfiles habilitados para tu nivel (\textbf{11 roles} en total), ingresá una \textbf{Contraseña} segura (\textbf{entre 10 y 128 caracteres}, con al menos \textbf{una mayúscula, una minúscula y un número o carácter especial}) y verificá el estado \textbf{Activo}. Si elegís un rol externo, completá además los campos de jerarquía y alcance detallados abajo.
+  \item \textbf{(2) Acciones sobre usuarios existentes:} En la columna derecha de cada fila se habilitan hasta cuatro botones según tu rol (para \rolbadge{Socio / Directorio}, únicamente \textbf{Ver Auditoría}):
   \begin{itemize}
     \item \textbf{Editar Usuario (\texttt{Editar}):} Modifica nombre, email, rol, estado o estructura externa. Si un usuario cambia de rol externo a rol interno, el sistema limpia automáticamente sus socios, supervisor, alcance y comercializador vinculado.
     \item \textbf{Cambiar Contraseña:} Permite asignar una nueva clave segura (cumpliendo los mismos requisitos de fortaleza) a un usuario dentro de tu ámbito de gestión.
@@ -258,5 +260,5 @@ Junto a la pestaña \textbf{Listado de Usuarios}, encontrás la solapa \textbf{O
 \begin{itemize}
   \item \textbf{Filtro por Socio Originador:} desplegable superior para visualizar \textit{Todos los Socios} o aislar la red de un socio puntual, acompañado del contador \textbf{Total nodos visibles}.
   \item \textbf{Tarjetas jerárquicas en árbol:} cada nodo muestra nombre completo, correo electrónico, insignia de rol, modo de alcance, socios asignados, comercializador vinculado, comercializadores compartidos y estado (\textbf{Activo} o \textbf{Inactivo}). Si un nodo está desactivado pero conserva subordinados activos debajo, se resalta con borde rojo y la alerta \textbf{Inactivo (Revisar rama)}.
-  \item \textbf{Edición directa:} cada tarjeta cuenta con el botón \botonui{Editar} para ajustar socios, supervisor o alcance sin volver al listado (oculto sobre la propia tarjeta del \rolbadge{Gerente Externo} conectado).
+  \item \textbf{Edición directa:} cada tarjeta cuenta con el botón \botonui{Editar} para ajustar socios, supervisor o alcance sin volver al listado (oculto para \rolbadge{Socio / Directorio} y sobre la propia tarjeta del \rolbadge{Gerente Externo} conectado).
 \end{itemize}

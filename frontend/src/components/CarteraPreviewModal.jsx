@@ -292,6 +292,7 @@ const CarteraPreviewModal = ({ cartera, onClose, onSuccess, isReadOnly = false }
                     className="btn-secondary"
                     style={{ padding: '6px 10px', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                     title="Cerrar"
+                    aria-label="Cerrar ventana"
                   >
                     <X size={16} />
                   </button>
@@ -333,7 +334,7 @@ const CarteraPreviewModal = ({ cartera, onClose, onSuccess, isReadOnly = false }
                   {!isReadOnly && tipoOperacion === 'VENTA' && <button type="button" className="btn-secondary" onClick={() => setShowAdvanced(!showAdvanced)} style={{ padding: '6px 12px', fontSize: '12px' }}>Filtros Avanzados</button>}
                 </div>
               </div>
-              {showAdvanced && (
+              {!isReadOnly && showAdvanced && (
                 <div style={{ padding: '10px', background: 'rgba(0,0,0,0.1)', borderRadius: '8px', border: '1px solid var(--border-color)', marginTop: '4px' }}>
                   <h4 style={{ marginBottom: '6px', fontSize: '13px' }}>Filtros Avanzados (Re-generar selección)</h4>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginBottom: '8px' }}>
@@ -647,7 +648,7 @@ const CarteraPreviewModal = ({ cartera, onClose, onSuccess, isReadOnly = false }
                               <td style={{ textAlign: 'center', padding: '12px' }}>{c.cuotas_a_ceder}</td>
                               <td style={{ textAlign: 'right', padding: '12px', color: 'var(--accent-secondary)' }}>${(c.valor_actual||0).toLocaleString('es-AR', {minimumFractionDigits: 2})}</td>
                               <td style={{ textAlign: 'center', padding: '12px' }}>
-                                {(!isReadOnly || cartera.estado === 'PENDIENTE') ? (
+                                {!isReadOnly ? (
                                   <button 
                                     type="button"
                                     onClick={() => handleToggleExcluir(c.id)}
@@ -1035,8 +1036,8 @@ const CarteraPreviewModal = ({ cartera, onClose, onSuccess, isReadOnly = false }
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px', padding: '16px 32px', borderTop: '1px solid rgba(255,255,255,0.1)', background: 'var(--bg-panel)' }}>
-                <button type="button" onClick={onClose} className="btn-secondary">{(!isReadOnly || cartera.estado === 'PENDIENTE') ? 'Cancelar' : 'Cerrar'}</button>
-                {(!isReadOnly || cartera.estado === 'PENDIENTE') && (
+                <button type="button" onClick={onClose} className="btn-secondary">{!isReadOnly ? 'Cancelar' : 'Cerrar'}</button>
+                {!isReadOnly && (
                   <button type="button" onClick={handleGuardarEdicion} className="btn-primary" disabled={loading || previewData.resumen.length === 0}>
                     {loading ? 'Guardando...' : 'Guardar Cambios'}
                   </button>

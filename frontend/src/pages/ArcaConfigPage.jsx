@@ -594,13 +594,163 @@ const ArcaConfigPage = () => {
 
       {!isAdmin ? (
         <div
-          className="glass-panel"
-          style={{ padding: '20px', borderRadius: 'var(--radius-lg)' }}
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+            gap: '20px',
+          }}
         >
-          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            Solo los usuarios con rol <strong>Administrador</strong> pueden
-            modificar certificados digitales o cambiar el entorno fiscal.
-          </p>
+          {/* Resumen solo lectura: Parámetros Fiscales y Entorno */}
+          <div
+            className="glass-panel"
+            style={{ padding: '24px', borderRadius: 'var(--radius-lg)' }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                marginBottom: '16px',
+              }}
+            >
+              <h3 style={{ margin: 0 }}>Parámetros Fiscales y Entorno</h3>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: '700',
+                  textTransform: 'uppercase',
+                  padding: '3px 8px',
+                  borderRadius: '6px',
+                  background: 'rgba(148, 163, 184, 0.15)',
+                  color: '#cbd5e1',
+                  border: '1px solid rgba(148, 163, 184, 0.3)',
+                }}
+              >
+                Solo Lectura
+              </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Entorno Operativo
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: '600', textTransform: 'uppercase', marginTop: '2px' }}>
+                  {statusData?.environment || 'mock'}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Condición frente al IVA del Emisor
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                  {statusData?.condicion_iva_emisor_label || statusData?.condicion_iva_emisor || '—'}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  CUIT Emisor
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                  {statusData?.cuit || '—'}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Nro. Ingresos Brutos
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                  {statusData?.nro_iibb || '—'}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Punto de Venta por defecto
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                  {statusData?.punto_venta_default != null
+                    ? String(statusData.punto_venta_default).padStart(4, '0')
+                    : '—'}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Inicio de Actividades
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                  {statusData?.inicio_actividades || '—'}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Días de Alerta de Vencimiento
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                  {statusData?.dias_alerta_vencimiento != null
+                    ? `${statusData.dias_alerta_vencimiento} días`
+                    : '—'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Resumen solo lectura: Parámetros FCE MiPyME y Contabilium */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <div
+              className="glass-panel"
+              style={{ padding: '24px', borderRadius: 'var(--radius-lg)' }}
+            >
+              <h3 style={{ marginTop: 0, marginBottom: '14px' }}>
+                Parámetros FCE MiPyME
+              </h3>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px' }}>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    CBU Emisor
+                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px', wordBreak: 'break-all' }}>
+                    {statusData?.cbu_fce_default || '—'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Sistema de Circulación
+                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                    {statusData?.fce_sistema_circulacion || '—'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div
+              className="glass-panel"
+              style={{ padding: '24px', borderRadius: 'var(--radius-lg)' }}
+            >
+              <h3 style={{ marginTop: 0, marginBottom: '14px' }}>
+                Exportación CSV Contabilium
+              </h3>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    CodigoCuentaContable por defecto
+                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                    {statusData?.contabilium_cuenta_contable_default || '—'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                    Forma de Pago por defecto
+                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>
+                    {statusData?.contabilium_forma_pago_default || '—'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
         <div
