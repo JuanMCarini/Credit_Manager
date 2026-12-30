@@ -228,6 +228,7 @@ scratch/
 .env
 .env.*
 !.env.example
+!.env.prod.example
 
 # LaTeX
 *.aux

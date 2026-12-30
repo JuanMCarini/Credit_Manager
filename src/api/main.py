@@ -203,6 +203,9 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault(
         "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"
     )
+    response.headers.setdefault(
+        "X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet"
+    )
     if request.url.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-store")
     return response

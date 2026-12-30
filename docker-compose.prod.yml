@@ -1,0 +1,152 @@
+services:
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-}
+      POSTGRES_DB: ${DB_NAME:-credit_manager}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-credit_manager}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ${TERMINAL_DATA_DIR:-./data}:/app/data
+    environment:
+      ENV: ${ENV:-production}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+      DB_NAME: ${DB_NAME:-credit_manager}
+      API_SECRET_KEY: ${API_SECRET_KEY:-}
+      API_ACCESS_TOKEN_EXPIRE_MINUTES: ${API_ACCESS_TOKEN_EXPIRE_MINUTES:-120}
+      API_MAX_SINGLE_FILE_MB: ${API_MAX_SINGLE_FILE_MB:-500}
+      API_MAX_ZIP_FILES: ${API_MAX_ZIP_FILES:-15000}
+      API_ALLOWED_ORIGINS: '${API_ALLOWED_ORIGINS:-["https://${TERMINAL_SUBDOMAIN:-t-01}.${APP_DOMAIN:-creditmanager.com.ar}"]}'
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@creditmanager.com.ar}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      COMPANY_RAZON_SOCIAL: ${COMPANY_RAZON_SOCIAL:-Empresa S.A.}
+      COMPANY_CUIT: ${COMPANY_CUIT:-30000000000}
+      COMPANY_DOMICILIO: ${COMPANY_DOMICILIO:-}
+      COMPANY_EMAIL_CONTACTO: ${COMPANY_EMAIL_CONTACTO:-}
+      COMPANY_TELEFONO: ${COMPANY_TELEFONO:-}
+      COMPANY_BANK_ACCOUNT: ${COMPANY_BANK_ACCOUNT:-}
+      COMPANY_BANK_NAME: ${COMPANY_BANK_NAME:-}
+      COMPANY_CBU: ${COMPANY_CBU:-}
+      COMPANY_DIA_CORTE: ${COMPANY_DIA_CORTE:-28}
+      TZ: America/Argentina/Buenos_Aires
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=5)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - internal
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - internal
+      - dokploy-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - 'traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.rule=Host(`${TERMINAL_SUBDOMAIN:-t-01}.${APP_DOMAIN:-creditmanager.com.ar}`)'
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.entrypoints=websecure"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.priority=100"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.tls=true"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.tls.domains[0].main=${APP_DOMAIN:-creditmanager.com.ar}"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.tls.domains[0].sans=*.${APP_DOMAIN:-creditmanager.com.ar}"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend.service=${TERMINAL_ID:-t-01}-frontend"
+      - "traefik.http.services.${TERMINAL_ID:-t-01}-frontend.loadbalancer.server.port=80"
+      - 'traefik.http.routers.${TERMINAL_ID:-t-01}-frontend-http.rule=Host(`${TERMINAL_SUBDOMAIN:-t-01}.${APP_DOMAIN:-creditmanager.com.ar}`)'
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend-http.entrypoints=web"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend-http.priority=100"
+      - "traefik.http.routers.${TERMINAL_ID:-t-01}-frontend-http.middlewares=${TERMINAL_ID:-t-01}-https-redirect"
+      - "traefik.http.middlewares.${TERMINAL_ID:-t-01}-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${TERMINAL_ID:-t-01}-https-redirect.redirectscheme.permanent=true"
+
+  stealth-catchall:
+    image: nginx:alpine
+    profiles:
+      - catchall
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - /bin/sh
+      - -c
+      - |
+        cat <<'EOF' > /etc/nginx/conf.d/default.conf
+        server {
+            listen 80 default_server;
+            server_name _;
+            server_tokens off;
+            add_header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet" always;
+            return 404;
+        }
+        EOF
+        exec nginx -g 'daemon off;'
+    networks:
+      - dokploy-network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - 'traefik.http.routers.stealth-catchall.rule=Host(`${APP_DOMAIN:-creditmanager.com.ar}`) || HostRegexp(`^.+\.${APP_DOMAIN_REGEX:-creditmanager\.com\.ar}$$`)'
+      - "traefik.http.routers.stealth-catchall.entrypoints=websecure"
+      - "traefik.http.routers.stealth-catchall.priority=1"
+      - "traefik.http.routers.stealth-catchall.tls=true"
+      - "traefik.http.routers.stealth-catchall.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.stealth-catchall.tls.domains[0].main=${APP_DOMAIN:-creditmanager.com.ar}"
+      - "traefik.http.routers.stealth-catchall.tls.domains[0].sans=*.${APP_DOMAIN:-creditmanager.com.ar}"
+      - "traefik.http.routers.stealth-catchall.service=stealth-catchall"
+      - "traefik.http.services.stealth-catchall.loadbalancer.server.port=80"
+      - 'traefik.http.routers.stealth-catchall-http.rule=Host(`${APP_DOMAIN:-creditmanager.com.ar}`) || HostRegexp(`^.+\.${APP_DOMAIN_REGEX:-creditmanager\.com\.ar}$$`)'
+      - "traefik.http.routers.stealth-catchall-http.entrypoints=web"
+      - "traefik.http.routers.stealth-catchall-http.priority=1"
+      - "traefik.http.routers.stealth-catchall-http.service=stealth-catchall"
+
+volumes:
+  postgres_data:
+
+networks:
+  internal:
+    driver: bridge
+  dokploy-network:
+    external: true
