@@ -56,6 +56,17 @@ user_managers = Depends(
     )
 )
 
+user_readers = Depends(
+    require_role(
+        [
+            TipoRolEnum.ADMINISTRADOR,
+            TipoRolEnum.GERENTE,
+            TipoRolEnum.GERENTE_EXTERNO,
+            TipoRolEnum.SOCIO,
+        ]
+    )
+)
+
 GERENTE_EXTERNO_MANAGEABLE_ROLES: frozenset[TipoRolEnum] = frozenset(
     {
         TipoRolEnum.ANALISTA_EXTERNO,
@@ -420,7 +431,7 @@ def _resolve_comercializadores_asignados(
     return users
 
 
-@router.get("/roles", response_model=List[RolResponse], dependencies=[user_managers])
+@router.get("/roles", response_model=List[RolResponse], dependencies=[user_readers])
 def get_roles(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -674,7 +685,7 @@ def _build_organigrama_tree(usuarios: list[Usuario]) -> OrganigramaResponse:
     )
 
 
-@router.get("/organigrama", response_model=OrganigramaResponse, dependencies=[user_managers])
+@router.get("/organigrama", response_model=OrganigramaResponse, dependencies=[user_readers])
 def get_organigrama(
     socio_id: Optional[int] = Query(None, description="Filtrar el árbol por Socio Originador"),
     current_user: Usuario = Depends(get_current_user),
@@ -712,7 +723,7 @@ def get_organigrama(
     return _build_organigrama_tree(usuarios)
 
 
-@router.get("", response_model=List[UsuarioResponse], dependencies=[user_managers])
+@router.get("", response_model=List[UsuarioResponse], dependencies=[user_readers])
 def list_usuarios(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -735,7 +746,7 @@ def list_usuarios(
     return [_serialize_usuario(u) for u in usuarios]
 
 
-@router.get("/{user_id}/auditoria", response_model=List[RegistroAuditoriaResponse], dependencies=[user_managers])
+@router.get("/{user_id}/auditoria", response_model=List[RegistroAuditoriaResponse], dependencies=[user_readers])
 def get_user_audit_logs(
     user_id: int,
     current_user: Usuario = Depends(get_current_user),
@@ -746,9 +757,10 @@ def get_user_audit_logs(
     if not db_user:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
 
-    _assert_can_manage_target(
-        db, current_user, get_user_role_enum(db_user), target_user=db_user
-    )
+    if get_user_role_enum(current_user) != TipoRolEnum.SOCIO:
+        _assert_can_manage_target(
+            db, current_user, get_user_role_enum(db_user), target_user=db_user
+        )
 
     logs = (
         db.query(RegistroAuditoria)

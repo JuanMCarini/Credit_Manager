@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import useAppStore from '../store/useAppStore';
@@ -13,10 +13,46 @@ const SystemActionsPage = () => {
   const [moduleSaving, setModuleSaving] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState(null);
 
+  const [companyInfo, setCompanyInfo] = useState(null);
+  const [loadingCompany, setLoadingCompany] = useState(false);
+  const [companyError, setCompanyError] = useState(null);
+  const [logoPreviewError, setLogoPreviewError] = useState(false);
+  const [faviconPreviewError, setFaviconPreviewError] = useState(false);
+
   const { systemModules, updateSystemModules } = useAppStore();
   const { user } = useAuthStore();
   const navigate = useNavigate();
   const isAdmin = user?.rol === 'Administrador' || user?.rol?.nombre === 'Administrador';
+
+  useEffect(() => {
+    if (isAdmin) return;
+    let cancelled = false;
+    const fetchCompany = async () => {
+      setLoadingCompany(true);
+      setCompanyError(null);
+      try {
+        const res = await axiosClient.get('/api/v1/system/company');
+        if (!cancelled) {
+          setCompanyInfo(res.data || {});
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCompanyError(
+            err.response?.data?.detail ||
+              'No se pudieron cargar los datos de la empresa.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingCompany(false);
+        }
+      }
+    };
+    fetchCompany();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
 
   const handleSyncStates = async () => {
     if (!window.confirm("¿Está seguro que desea ejecutar la sincronización global de estados? Esto recalculará saldos y estados de todas las carteras.")) {
@@ -150,6 +186,228 @@ const SystemActionsPage = () => {
       description: 'Acceso a Liquidación de Comisiones, Bancos y Cuentas, Comprobantes, Posición de IVA y Posición de IIBB.'
     }
   ];
+
+  const enabledModules = modulesList.filter((mod) => systemModules?.[mod.key] !== false);
+  const disabledModules = modulesList.filter((mod) => systemModules?.[mod.key] === false);
+
+  if (!isAdmin) {
+    return (
+      <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>
+        <header className="section-header" style={{ marginBottom: '20px' }}>
+          <h2>Información del Sistema</h2>
+          <p>Vista informativa de solo lectura sobre secciones activas, datos de la empresa y branding.</p>
+        </header>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
+          {/* Secciones del Sistema: Habilitadas / Deshabilitadas */}
+          <div className="glass-panel" style={{ gridColumn: '1 / -1', padding: '24px', borderRadius: 'var(--radius-lg)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>Secciones del Sistema</h3>
+                <p style={{ fontSize: '14px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>
+                  Estado actual de los módulos configurados en la plataforma.
+                </p>
+              </div>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: '700',
+                  textTransform: 'uppercase',
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  background: 'rgba(148, 163, 184, 0.15)',
+                  color: '#cbd5e1',
+                  border: '1px solid rgba(148, 163, 184, 0.3)',
+                }}
+              >
+                Solo Lectura
+              </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
+              <div>
+                <h4 style={{ margin: '0 0 12px 0', color: '#34d399', fontSize: '14px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  Habilitadas ({enabledModules.length})
+                </h4>
+                {enabledModules.length === 0 ? (
+                  <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: 0 }}>
+                    No hay secciones habilitadas.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {enabledModules.map((mod) => (
+                      <div
+                        key={mod.key}
+                        style={{
+                          padding: '14px 16px',
+                          borderRadius: 'var(--radius-md)',
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          border: '1px solid rgba(16, 185, 129, 0.25)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                          <span style={{ fontWeight: '700', fontSize: '14px', color: 'var(--text-primary)' }}>
+                            {mod.icon} {mod.title}
+                          </span>
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: '700',
+                            textTransform: 'uppercase',
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                            color: '#34d399',
+                            border: '1px solid rgba(16, 185, 129, 0.3)',
+                          }}>
+                            Habilitado
+                          </span>
+                        </div>
+                        <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0, lineHeight: '1.4' }}>
+                          {mod.description}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <h4 style={{ margin: '0 0 12px 0', color: '#f87171', fontSize: '14px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  Deshabilitadas ({disabledModules.length})
+                </h4>
+                {disabledModules.length === 0 ? (
+                  <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: 0 }}>
+                    No hay secciones deshabilitadas.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {disabledModules.map((mod) => (
+                      <div
+                        key={mod.key}
+                        style={{
+                          padding: '14px 16px',
+                          borderRadius: 'var(--radius-md)',
+                          background: 'rgba(0, 0, 0, 0.2)',
+                          border: '1px solid rgba(239, 68, 68, 0.2)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                          <span style={{ fontWeight: '700', fontSize: '14px', color: 'var(--text-primary)' }}>
+                            {mod.icon} {mod.title}
+                          </span>
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: '700',
+                            textTransform: 'uppercase',
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                            color: '#f87171',
+                            border: '1px solid rgba(239, 68, 68, 0.3)',
+                          }}>
+                            Deshabilitado
+                          </span>
+                        </div>
+                        <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0, lineHeight: '1.4' }}>
+                          {mod.description}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Datos de la Empresa */}
+          <div className="glass-panel" style={{ padding: '24px', borderRadius: 'var(--radius-lg)' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '14px' }}>Datos de la Empresa</h3>
+            {loadingCompany ? (
+              <p style={{ fontSize: '14px', color: 'var(--text-muted)', margin: 0 }}>
+                Cargando datos de la empresa...
+              </p>
+            ) : companyError ? (
+              <p style={{ fontSize: '14px', color: '#f87171', margin: 0 }}>
+                {companyError}
+              </p>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Razón Social</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.razon_social || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>CUIT</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.cuit || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Domicilio</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.domicilio || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Email de Contacto</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.email_contacto || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Teléfono</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.telefono || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Nombre Banco</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.nombre_banco || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Nro. Cuenta Bancaria</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.nro_cuenta_bancaria || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>CBU</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px', wordBreak: 'break-all' }}>{companyInfo?.cbu || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Día de Corte</div>
+                  <div style={{ fontSize: '14px', fontWeight: '600', marginTop: '2px' }}>{companyInfo?.dia_corte ?? '—'}</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Branding Activo */}
+          <div className="glass-panel" style={{ padding: '24px', borderRadius: 'var(--radius-lg)' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '14px' }}>Branding Activo</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div style={{ padding: '14px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>Logo Institucional</div>
+                {!logoPreviewError ? (
+                  <img
+                    src="/api/v1/system/logo"
+                    alt="Logo de la Aplicación"
+                    style={{ maxWidth: '100%', maxHeight: '72px', objectFit: 'contain' }}
+                    onError={() => setLogoPreviewError(true)}
+                  />
+                ) : (
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Sin logo personalizado</span>
+                )}
+              </div>
+              <div style={{ padding: '14px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', textAlign: 'center' }}>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>Favicon Activo</div>
+                {!faviconPreviewError ? (
+                  <img
+                    src="/api/v1/system/favicon"
+                    alt="Favicon de la Aplicación"
+                    style={{ width: '40px', height: '40px', objectFit: 'contain' }}
+                    onError={() => setFaviconPreviewError(true)}
+                  />
+                ) : (
+                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Sin favicon personalizado</span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="tab-content active" style={{ animation: 'fadeIn 0.4s ease' }}>

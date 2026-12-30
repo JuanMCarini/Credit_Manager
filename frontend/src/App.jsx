@@ -7,7 +7,6 @@ import { useAuthStore } from './store/useAuthStore';
 import {
   EXTERNAL_ROLES,
   INTERNAL_ROLES,
-  ROLES_ADMIN_ONLY,
   ROLES_AUXILIARES_READ,
   ROLES_CARTERAS_OPERACIONES_READ,
   ROLES_CARTERAS_OPERACIONES_WRITE,
@@ -30,6 +29,7 @@ import {
   ROLES_REPORTES_REGULADOS,
   ROLES_REPORTES_SALDOS,
   ROLES_SIMULATION,
+  ROLES_SYSTEM_READ,
   ROLES_USUARIOS,
   getDefaultHomeRoute,
 } from './utils/roles';
@@ -215,7 +215,7 @@ function App() {
               <Route element={<ProtectedRoute allowedRoles={ROLES_AUXILIARES_READ} />}>
                 <Route path="auxiliares" element={<AuxiliaryTablesPage />} />
               </Route>
-              <Route element={<ProtectedRoute allowedRoles={ROLES_ADMIN_ONLY} />}>
+              <Route element={<ProtectedRoute allowedRoles={ROLES_SYSTEM_READ} />}>
                 <Route path="acciones" element={<SystemActionsPage />} />
                 <Route path="configuracion/arca" element={<ArcaConfigPage />} />
               </Route>

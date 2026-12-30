@@ -865,6 +865,9 @@ def test_role_visibility_and_redaction_rules(file_db_env):
     _, auditor_token = file_db_env["create_user_and_token"](
         "auditor_vis@test.com", TipoRolEnum.AUDITOR, nombre="Auditor Vis"
     )
+    _, socio_token = file_db_env["create_user_and_token"](
+        "socio_vis@test.com", TipoRolEnum.SOCIO, nombre="Socio Vis"
+    )
     _, cob_other_token = file_db_env["create_user_and_token"](
         "cob_other@test.com", TipoRolEnum.OPERADOR_COBRANZAS, nombre="Otro Cobranzas"
     )
@@ -983,13 +986,58 @@ def test_role_visibility_and_redaction_rules(file_db_env):
     assert act_other["procesadas"] == 1240
     assert act_other["puede_cancelar"] is False
 
-    # 3. Redaccion de errores y motivo_aborto en GET /lotes/{id}
-    for visible_tok in (admin_token, auditor_token, initiator_token):
+    # 3. Redaccion de errores y motivo_aborto en GET /lotes/{id} y GET /lotes
+    for visible_tok in (admin_token, auditor_token, initiator_token, socio_token):
         det_vis = client.get(f"/api/v1/facturacion/lotes/{aborted_id}", headers=_auth_header(visible_tok)).json()
         assert det_vis["motivo_aborto"] == "WSFEv1 inaccesible: certificado expirado"
         assert det_vis["errores"] == [
             {"cobranza_id": cob_ids[0], "error": "Error secreto detalle cobranza"}
         ]
+
+    # SOCIO en /lotes/activo, /lotes y bloqueo 403 en /cancelar y /anular-masivo*
+    act_socio = client.get("/api/v1/facturacion/lotes/activo", headers=_auth_header(socio_token)).json()["lote"]
+    assert act_socio["es_externo"] is False
+    assert act_socio["procesadas"] == 1240
+    assert act_socio["puede_cancelar"] is False
+
+    lotes_socio_resp = client.get("/api/v1/facturacion/lotes", headers=_auth_header(socio_token))
+    assert lotes_socio_resp.status_code == 200
+    lotes_socio_items = {it["id"]: it for it in lotes_socio_resp.json()["items"]}
+    assert lotes_socio_items[aborted_id]["motivo_aborto"] == "WSFEv1 inaccesible: certificado expirado"
+    assert lotes_socio_items[aborted_id]["puede_cancelar"] is False
+    assert lotes_socio_items[active_id]["puede_cancelar"] is False
+
+    assert (
+        client.post(
+            f"/api/v1/facturacion/lotes/{active_id}/cancelar",
+            headers=_auth_header(socio_token),
+        ).status_code
+        == 403
+    )
+
+    # Liberar lock activo para verificar que /anular-masivo* devuelve 403 (y no 423) para SOCIO
+    with file_db_env["open_session"]() as db:
+        lote_act_db = db.query(LoteFacturacion).filter(LoteFacturacion.id == active_id).first()
+        lote_act_db.activo_lock = None
+        lote_act_db.estado = "COMPLETADO"
+        db.commit()
+
+    assert (
+        client.post(
+            "/api/v1/facturacion/anular-masivo/preview",
+            json={"lote_origen_id": aborted_id},
+            headers=_auth_header(socio_token),
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/v1/facturacion/anular-masivo",
+            json={"lote_origen_id": aborted_id, "motivo": "Test"},
+            headers=_auth_header(socio_token),
+        ).status_code
+        == 403
+    )
 
     for redacted_tok in (cob_other_token, oficial_token, inv_token):
         det_red = client.get(f"/api/v1/facturacion/lotes/{aborted_id}", headers=_auth_header(redacted_tok)).json()

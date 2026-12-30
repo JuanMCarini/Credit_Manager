@@ -1,6 +1,6 @@
 \chapter{Referencia Rápida: Roles, Auditoría y Checklist Operativo}
 
-Este último capítulo funciona como guía de consulta rápida para el día a día: resume exactamente qué puede ver y hacer cada uno de los \textbf{10 roles (7 internos y 3 externos)} del sistema, cómo funciona la auditoría automática y el aislamiento de datos, cuál es la rutina recomendada de operación diaria y mensual, y qué significa cada término operativo de la plataforma.
+Este último capítulo funciona como guía de consulta rápida para el día a día: resume exactamente qué puede ver y hacer cada uno de los \textbf{11 roles (8 internos y 3 externos)} del sistema, cómo funciona la auditoría automática y el aislamiento de datos, cuál es la rutina recomendada de operación diaria y mensual, y qué significa cada término operativo de la plataforma.
 
 \section{Matriz Completa de Permisos por Rol (RBAC)}
 
@@ -12,66 +12,66 @@ Credit Manager aplica los permisos en dos niveles combinados: tanto en la visibi
   \item \textbf{---:} Sin acceso (la pantalla está oculta o el servidor rechaza la operación).
 \end{itemize}
 
-\textbf{1. Matriz de Roles Internos (7 perfiles):} \textbf{Adm.} = Administrador; \textbf{Gte.} = Gerente; \textbf{Aud.} = Auditor / Solo Lectura; \textbf{Créd.} = Oficial de Crédito; \textbf{Cobr.} = Operador de Cobranzas; \textbf{Inv.} = Operador de Inversiones; \textbf{Fin.} = Responsable de Finanzas.
+\textbf{1. Matriz de Roles Internos (8 perfiles):} \textbf{Adm.} = Administrador; \textbf{Gte.} = Gerente; \textbf{Soc.} = Socio / Directorio; \textbf{Aud.} = Auditor / Solo Lectura; \textbf{Créd.} = Oficial de Crédito; \textbf{Cobr.} = Operador de Cobranzas; \textbf{Inv.} = Operador de Inversiones; \textbf{Fin.} = Responsable de Finanzas.
 
 {\small
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3pt}
 \renewcommand{\arraystretch}{1.22}
-\begin{longtable}{|>{\RaggedRight\arraybackslash}p{4.6cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|p{1.42cm}|}
+\begin{longtable}{|>{\RaggedRight\arraybackslash}p{4.0cm}|p{1.32cm}|p{1.32cm}|p{1.32cm}|p{1.32cm}|p{1.32cm}|p{1.32cm}|p{1.32cm}|p{1.32cm}|}
 \hline
-\textbf{Módulo / Pantalla} & \textbf{Adm.} & \textbf{Gte.} & \textbf{Aud.} & \textbf{Créd.} & \textbf{Cobr.} & \textbf{Inv.} & \textbf{Fin.} \\
+\textbf{Módulo / Pantalla} & \textbf{Adm.} & \textbf{Gte.} & \textbf{Soc.} & \textbf{Aud.} & \textbf{Créd.} & \textbf{Cobr.} & \textbf{Inv.} & \textbf{Fin.} \\
 \hline
 \endfirsthead
 \hline
-\textbf{Módulo / Pantalla} & \textbf{Adm.} & \textbf{Gte.} & \textbf{Aud.} & \textbf{Créd.} & \textbf{Cobr.} & \textbf{Inv.} & \textbf{Fin.} \\
+\textbf{Módulo / Pantalla} & \textbf{Adm.} & \textbf{Gte.} & \textbf{Soc.} & \textbf{Aud.} & \textbf{Créd.} & \textbf{Cobr.} & \textbf{Inv.} & \textbf{Fin.} \\
 \hline
 \endhead
 \hline
 \endfoot
 
-\textbf{Sesión propia} (Instructivo PDF, Cambiar clave, Cerrar sesión) & L/E & L/E & L/E & L/E & L/E & L/E & L/E \\
+\textbf{Sesión propia} (Instructivo PDF, Cambiar clave, Cerrar sesión) & L/E & L/E & L/E & L/E & L/E & L/E & L/E & L/E \\
 \hline
-\textbf{Dashboard de Cartera y ESP} (\texttt{/dashboard-cartera}) & L & L & L & --- & --- & --- & L \\
+\textbf{Dashboard de Cartera y ESP} (\texttt{/dashboard-cartera}) & L & L & L & L & --- & --- & --- & L \\
 \hline
-\textbf{Simulador de Cuotas} (\texttt{/simulation}) & L & L & L & L & --- & --- & --- \\
+\textbf{Simulador de Cuotas} (\texttt{/simulation}) & L & L & L & L & L & --- & --- & --- \\
 \hline
-\textbf{Clientes} (Dashboard, Listado, Alta, Cuenta Corriente) & L/E & L/E & L & L/E* & L** & --- & --- \\
+\textbf{Clientes} (Dashboard, Listado, Alta, Cuenta Corriente) & L/E & L/E & L\dag & L & L/E* & L** & --- & --- \\
 \hline
-\textbf{Créditos} (Listado, Alta 5 pasos, Correr Vtos., Estados) & L/E & L/E & L & L/E & L & --- & --- \\
+\textbf{Créditos} (Listado, Alta 5 pasos, Correr Vtos., Estados) & L/E & L/E & L\dag & L & L/E & L & --- & --- \\
 \hline
-\textbf{Créditos $>$ Procesos} (Carga masiva archivos / QUOTA\_CFL) & L/E & L/E & --- & L/E & --- & --- & --- \\
+\textbf{Créditos $>$ Procesos} (Carga masiva archivos / QUOTA\_CFL) & L/E & L/E & --- & --- & L/E & --- & --- & --- \\
 \hline
-\textbf{Cobranzas} (Ver Listado, Procesos, Ingreso Individual/Lote/Recurso) & L/E & L/E & L & --- & L/E & --- & --- \\
+\textbf{Cobranzas} (Ver Listado, Procesos, Ingreso Individual/Lote/Recurso) & L/E & L/E & L\dag & L & --- & L/E & --- & --- \\
 \hline
-\textbf{Facturación Créditos} (\texttt{/facturacion}, CAE por lotes) & L/E & L/E & L & --- & --- & --- & L/E \\
+\textbf{Facturación Créditos} (\texttt{/facturacion}, CAE por lotes) & L/E & L/E & L & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Carteras} (Gestión de Operaciones, Nueva Venta/Compra) & L/E & L/E & L & --- & --- & --- & L/E \\
+\textbf{Carteras} (Gestión de Operaciones, Nueva Venta/Compra) & L/E & L/E & L\dag & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Carteras $>$ Liquidaciones} (Ver Listado y Procesar Nuevas) & L/E & L/E & L & --- & L/E & --- & L/E \\
+\textbf{Carteras $>$ Liquidaciones} (Ver Listado y Procesar Nuevas) & L/E & L/E & L\dag & L & --- & L/E & --- & L/E \\
 \hline
-\textbf{Reportes $>$ Saldos} (\texttt{/balances}) & L & L & L & L & L & --- & L \\
+\textbf{Reportes $>$ Saldos} (\texttt{/balances}) & L & L & L & L & L & L & --- & L \\
 \hline
-\textbf{Reportes $>$ Regulados} (BCRA y UIF) & L & L & L & --- & --- & --- & UIF*** \\
+\textbf{Reportes $>$ Regulados} (BCRA y UIF) & L & L & L & L & --- & --- & --- & UIF*** \\
 \hline
-\textbf{Cartera de Cheques} (Operar, Comprar, Vender, Conciliar) & L/E & L/E & L & --- & --- & --- & L/E \\
+\textbf{Cartera de Cheques} (Operar, Comprar, Vender, Conciliar) & L/E & L/E & L & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Inversores} (Padrón, Cuentas Comitentes, Series, Movimientos) & L/E & L/E & L & --- & --- & L/E & L \\
+\textbf{Inversores} (Padrón, Cuentas Comitentes, Series, Movimientos) & L/E & L/E & L & L & --- & --- & L/E & L \\
 \hline
-\textbf{Finanzas $>$ Bancos y Cuentas} (Dashboard, Extractos, Movs.) & L/E & L/E & L & --- & --- & --- & L/E \\
+\textbf{Finanzas $>$ Bancos y Cuentas} (Dashboard, Extractos, Movs.) & L/E & L/E & L & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Finanzas} (Comisiones, Comprobantes, Planes, IVA, IIBB) & L/E & L/E & L & --- & --- & --- & L/E \\
+\textbf{Finanzas} (Comisiones, Comprobantes, Planes, IVA, IIBB) & L/E & L/E & L & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Finanzas $>$ Facturación ARCA Individual} & L/E & L/E & L & --- & --- & --- & L/E \\
+\textbf{Finanzas $>$ Facturación ARCA Individual} & L/E & L/E & L & L & --- & --- & --- & L/E \\
 \hline
-\textbf{Configuración $>$ Papelería} (Créditos y Ventas de Cartera) & L/E & L/E & L & --- & --- & --- & --- \\
+\textbf{Configuración $>$ Papelería} (Créditos y Ventas de Cartera) & L/E & L/E & L & L & --- & --- & --- & --- \\
 \hline
-\textbf{Configuración $>$ Tablas Auxiliares} (18 tablas) & L/E & L/E & L & --- & --- & --- & L/E**** \\
+\textbf{Configuración $>$ Tablas Auxiliares} (18 tablas) & L/E & L/E & L\dag & L & --- & --- & --- & L/E**** \\
 \hline
-\textbf{Configuración $>$ Acciones del Sistema} (Módulos, Logo, Sync) & L/E & --- & --- & --- & --- & --- & --- \\
+\textbf{Configuración $>$ Acciones del Sistema} (Módulos, Logo, Sync) & L/E & --- & L\dag\dag & --- & --- & --- & --- & --- \\
 \hline
-\textbf{Configuración $>$ Facturación ARCA} (CSR, CRT, Entorno) & L/E & --- & --- & --- & --- & --- & --- \\
+\textbf{Configuración $>$ Facturación ARCA} (CSR, CRT, Entorno) & L/E & --- & L\dag\dag & --- & --- & --- & --- & --- \\
 \hline
-\textbf{Configuración $>$ Usuarios y Organigrama} (Alta, Claves, Auditoría) & L/E & L/E***** & --- & --- & --- & --- & --- \\
+\textbf{Configuración $>$ Usuarios y Organigrama} (Alta, Claves, Auditoría) & L/E & L/E\textsuperscript{*****} & L\dag\dag & --- & --- & --- & --- & --- \\
 \hline
 \end{longtable}
 }
@@ -118,12 +118,14 @@ Credit Manager aplica los permisos en dos niveles combinados: tanto en la visibi
   \item \textbf{(**)} En la matriz interna, el \textbf{Operador de Cobranzas} opera exclusivamente en \textbf{Cartera de Créditos}: gestiona \textbf{Cobranzas} y \textbf{Liquidaciones} (\texttt{L/E}), consulta \textbf{Clientes}, \textbf{Créditos} y \textbf{Reportes de Saldos} en solo lectura (\texttt{L}) y puede imputar o eliminar cobros desde la \textbf{Cuenta Corriente} del cliente. En roles externos, \textbf{(**)} indica que \textbf{Comercializador} solo envía solicitudes propias (\texttt{CARGANDO}/\texttt{OBSERVADO}) a \texttt{PENDIENTE\_ANALISIS} o cancela en \texttt{CARGANDO}, mientras que \textbf{Analista Externo} y \textbf{Gerente Externo} pueden pasar a \texttt{ANALIZADO}, observar (\texttt{OBSERVADO}), rechazar en trámite o subir legajo firmado para pasar a \texttt{FIRMADO} (nunca aprobar a \texttt{APROBADO}); ninguno puede subir comprobantes de transferencia ni descargar archivos fuera de sus créditos accesibles.
   \item \textbf{(***)} En \textbf{Reportes $>$ Regulados}, el \textbf{Responsable de Finanzas} tiene habilitado únicamente el \textbf{Reporte UIF} (sin acceso al \textbf{Reporte BCRA}), además del acceso a \textbf{Reportes $>$ Saldos}. En roles externos, \textbf{(***)} indica que el \textbf{Gerente Externo} gestiona únicamente \textbf{Analista Externo} y \textbf{Comercializador} dentro de sus mismos socios asignados y alcance (no puede editar su propio usuario ni asignar \texttt{TODO\_SOCIO} si posee alcance \texttt{SUBGRUPO}).
   \item \textbf{(****)} En \textbf{Tablas Auxiliares}, el \textbf{Responsable de Finanzas} puede crear, editar y eliminar en las \textbf{5 tablas de Finanzas y Cheques} (\textit{Operadores de Cheques}, \textit{Bancos}, \textit{Cuentas Bancarias}, \textit{Conceptos} y \textit{Clasificaciones de Conceptos}) y tiene solo lectura en el resto. Por su parte, el \textbf{Operador de Inversiones} opera exclusivamente el módulo \textbf{Inversores} (\textit{Padrón}, \textit{Cuentas Comitentes}, \textit{Series de Deuda} y \textit{Movimientos}).
-  \item \textbf{(*****)} El rol \textbf{Gerente} gestiona usuarios internos y externos (creación, edición, cambio de clave, borrado sin dependencias, auditoría y vista del \textbf{Organigrama Externo}), con excepción de las cuentas \textbf{Administrador}, reservadas exclusivamente al Administrador (al igual que \textbf{Acciones del Sistema} y \textbf{Configuración $>$ Facturación ARCA}).
-  \item \textbf{Reversión y gestión en Procesos de Ingesta (\texttt{/cobranzas}):} la acción \textbf{Revertir Proceso} sobre lotes \texttt{COMPLETADO} (\texttt{INDIVIDUAL}, \texttt{MASIVO\_CSV} y \texttt{RECURSO}), la edición de descripción y la eliminación de lotes \texttt{FALLIDO} o \texttt{PENDIENTE} vacíos están habilitadas únicamente para \textbf{Administrador}, \textbf{Gerente} y \textbf{Operador de Cobranzas}. El perfil \textbf{Auditor / Solo Lectura} puede consultar el detalle/snapshot y exportarlo a \texttt{.xlsx}, sin capacidad de revertir, editar ni eliminar ni acceder a pantallas puras de alta o carga masiva.
+  \item \textbf{(*****)} El rol \textbf{Gerente} gestiona usuarios internos y externos (creación, edición, cambio de clave, borrado sin dependencias, auditoría y vista del \textbf{Organigrama Externo}, incluyendo cuentas \textbf{Socio / Directorio}), con excepción de las cuentas \textbf{Administrador}, reservadas exclusivamente al Administrador (al igual que la escritura en \textbf{Acciones del Sistema} y \textbf{Configuración $>$ Facturación ARCA}).
+  \item \textbf{(\dag)} El rol \textbf{Socio / Directorio} posee lectura integral en módulos operativos, financieros y de gobierno/configuración con exportaciones Excel/PDF/ZIP habilitadas (incluyendo detalle y errores internos en \texttt{GET /api/v1/facturacion/lotes*}), pero tiene ocultas y bloqueadas las 6 rutas de formularios puros de carga/proceso (\texttt{/alta-cliente}, \texttt{/alta-credito}, \texttt{/creditos-procesos}, \texttt{/procesamiento-cobranzas}, \texttt{/nueva-operacion-cartera}, \texttt{/procesar-liquidaciones}) y bloqueada en el servidor (\texttt{403 Forbidden}) toda operación \texttt{POST}, \texttt{PUT}, \texttt{PATCH} o \texttt{DELETE} salvo renovación/cierre de sesión (\texttt{/api/auth/refresh}, \texttt{/api/auth/logout}), cambio de contraseña propia (\texttt{PUT /api/usuarios/me/password}) y consultas de grilla de las 18 Tablas Auxiliares (\texttt{POST /api/v1/auxiliares/*/data}). En \textbf{Cuenta Corriente Unificada} (\texttt{ClientCCModal}) habilita en memoria \textbf{Fecha Eval} y \textbf{Cancelación Anticipada}, manteniendo ocultos cobro, baja de cobranza y creación de punitorio.
+  \item \textbf{(\dag\dag)} En pantallas de gobierno y configuración, \textbf{Socio / Directorio} accede únicamente en \textbf{solo lectura}: en \texttt{/usuarios} visualiza listado completo con filtros/Excel, Organigrama Externo sin edición y únicamente el botón \textbf{Ver Auditoría} sobre \textbf{todos} los usuarios (incluidas cuentas \textbf{Administrador}); en \texttt{/configuracion/arca} consulta vigencia X.509 y resumen fiscal, FCE MiPyME y Contabilium sin generación/subida CSR/CRT, descarga de \texttt{arca.key}/\texttt{arca.csr}, guardado ni \textit{Probar Conexión}; y en \texttt{/acciones} visualiza secciones habilitadas/deshabilitadas, datos de empresa y branding activo sin switches ni botones de ejecución o subida.
+  \item \textbf{Reversión y gestión en Procesos de Ingesta (\texttt{/cobranzas}):} la acción \textbf{Revertir Proceso} sobre lotes \texttt{COMPLETADO} (\texttt{INDIVIDUAL}, \texttt{MASIVO\_CSV} y \texttt{RECURSO}), la edición de descripción y la eliminación de lotes \texttt{FALLIDO} o \texttt{PENDIENTE} vacíos están habilitadas únicamente para \textbf{Administrador}, \textbf{Gerente} y \textbf{Operador de Cobranzas}. Tanto \textbf{Socio / Directorio} como \textbf{Auditor / Solo Lectura} pueden consultar el detalle/snapshot y exportarlo a \texttt{.xlsx}, sin capacidad de revertir, editar ni eliminar ni acceder a pantallas puras de alta o carga masiva.
 \end{itemize}
 
 \begin{soloadmin}[Controles exclusivos del perfil Administrador]
-Solo el \textbf{Administrador} puede crear, editar o eliminar usuarios con rol \textbf{Administrador}, encender o apagar secciones del sistema en \textbf{Configuración $>$ Acciones del Sistema}, subir el logo o favicon, sincronizar estados globales, generar pedidos \texttt{.csr}, cargar certificados \texttt{.crt} y cambiar el entorno ARCA (Mock / Homologación / Producción). La gestión del resto de los usuarios y la consulta de su auditoría es compartida con \textbf{Gerente} (y delegada sobre su equipo en \textbf{Gerente Externo}).
+Solo el \textbf{Administrador} puede crear, editar o eliminar usuarios con rol \textbf{Administrador}, encender o apagar secciones del sistema en \textbf{Configuración $>$ Acciones del Sistema}, subir el logo o favicon, sincronizar estados globales, generar pedidos \texttt{.csr}, descargar \texttt{arca.key} / \texttt{arca.csr}, cargar certificados \texttt{.crt}, cambiar el entorno ARCA (Mock / Homologación / Producción) y probar la conexión. El rol \textbf{Socio / Directorio} puede consultar esas tres pantallas de gobierno y configuración en modo exclusivamente informativo / solo lectura, mientras que la gestión del resto de los usuarios (incluido \textbf{Socio / Directorio}) y su auditoría es compartida con \textbf{Gerente} (y delegada sobre su equipo en \textbf{Gerente Externo}).
 \end{soloadmin}
 
 \section{Seguridad de Sesión, Aislamiento y Auditoría Automática}
@@ -134,9 +136,9 @@ Para proteger la información comercial y fiscal de \textbf{Empresa Ficticia S.A
   \item \textbf{Expiración por inactividad:} si dejás la sesión abierta sin actividad durante \textbf{30 minutos}, el sistema cierra la sesión automáticamente y te solicita volver a ingresar. Mientras trabajás activo, el token se renueva de forma silenciosa cada 14 minutos.
   \item \textbf{Bloqueo ante intentos fallidos:} luego de \textbf{5 intentos fallidos} seguidos de inicio de sesión, el acceso queda bloqueado preventivamente por \textbf{15 minutos}.
   \item \textbf{Aislamiento de datos y archivos para usuarios externos:} el acceso opera en modo \textit{fail-closed} según los Socios Originadores asignados y el modo de alcance (\texttt{PROPIO}, \texttt{SUBGRUPO} o \texttt{TODO\_SOCIO}). Las descargas directas de archivos (\texttt{/uploads} y \texttt{/system/uploads}) validan en el servidor la pertenencia al legajo de un crédito accesible, el historial crediticio de un cliente en originación oculta la identidad de comercializadores terceros, y el estado ARCA (\texttt{/api/v1/system/arca/status}) permanece bloqueado para perfiles externos.
-  \item \textbf{Qué queda registrado en Auditoría:} toda creación, edición, eliminación o cambio de estado (\texttt{POST}, \texttt{PUT}, \texttt{PATCH}, \texttt{DELETE}) guarda usuario, fecha/hora exacta, acción legible, dirección IP y detalle resumido (enmascarando siempre contraseñas o claves). Además, las \textbf{descargas sensibles} --- Reporte BCRA, Reporte UIF, Reporte de Saldos, descarga de legajos/documentos y descarga de archivos \texttt{arca.key} / \texttt{arca.csr} --- también dejan traza obligatoria.
+  \item \textbf{Qué queda registrado en Auditoría:} toda creación, edición, eliminación o cambio de estado (\texttt{POST}, \texttt{PUT}, \texttt{PATCH}, \texttt{DELETE}, incluido el cambio de contraseña personal en \texttt{PUT /api/usuarios/me/password}) guarda usuario, fecha/hora exacta, acción legible, dirección IP y detalle resumido (enmascarando siempre contraseñas o claves). Además, las \textbf{descargas sensibles} ejecutadas por cualquier perfil autorizado (incluido \textbf{Socio / Directorio}) --- Reporte BCRA, Reporte UIF, Reporte de Saldos, descarga de legajos/documentos (incluidos ZIP de legajos de cartera y plantillas de papelería) y descarga de archivos \texttt{arca.key} / \texttt{arca.csr} --- también dejan traza obligatoria en \texttt{RegistroAuditoria}.
   \item \textbf{Auditoría específica de reversión de procesos (\texttt{REVERTIDO}):} al revertir un lote \texttt{COMPLETADO}, el sistema exige un \textbf{Motivo de Reversión} obligatorio y conserva la cabecera del proceso en estado \texttt{REVERTIDO} con totales, usuario, fecha/hora y un \textbf{snapshot JSON de solo lectura} consultable y exportable a Excel (\texttt{.xlsx}). Además, registra la acción en la auditoría general, asienta los cambios de estado recalculados en créditos y clientes con origen \texttt{REVERSION\_PROCESO}, bloquea la modificación libre de estado (\texttt{PUT} limitado solo a descripción) e impide borrar lotes \texttt{COMPLETADO} o \texttt{REVERTIDO}.
-  \item \textbf{Cómo consultar la auditoría:} con perfil \textbf{Administrador}, \textbf{Gerente} o \textbf{Gerente Externo}, entrá a \textbf{Configuración $>$ Usuarios} (o \textbf{Equipo / Usuarios}) y hacé clic en el botón de historial (ícono de documento) de cualquier usuario dentro de tu ámbito de gestión.
+  \item \textbf{Cómo consultar la auditoría:} con perfil \textbf{Administrador}, \textbf{Gerente}, \textbf{Socio / Directorio} o \textbf{Gerente Externo}, entrá a \textbf{Configuración $>$ Usuarios} (o \textbf{Equipo / Usuarios}) y hacé clic en el botón de historial (ícono de documento) de cualquier usuario dentro de tu ámbito de gestión (\textbf{Socio / Directorio} accede a la auditoría de todos los usuarios, incluidas las cuentas \textbf{Administrador}).
 \end{itemize}
 
 \section{Checklist Operativo Diario y Mensual}

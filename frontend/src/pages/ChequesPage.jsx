@@ -625,7 +625,7 @@ const ChequesPage = () => {
       </div>
 
       {/* MODAL NUEVO CHEQUE */}
-      {showNuevoCheque && (
+      {!isAuditor && showNuevoCheque && (
         <div className="modal-overlay">
           <div className="modal-content glass-panel" style={{ maxWidth: '800px', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal-header">
@@ -693,7 +693,7 @@ const ChequesPage = () => {
       )}
 
       {/* MODAL NUEVA OPERACION */}
-      {showOperarCheque && selectedCheque && (
+      {!isAuditor && showOperarCheque && selectedCheque && (
         <div className="modal-overlay">
           <div className="modal-content glass-panel" style={{ maxWidth: '900px', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal-header">
@@ -845,7 +845,7 @@ const ChequesPage = () => {
       )}
 
       {/* MODAL NUEVO OPERADOR */}
-      {showNuevoOperador && (
+      {!isAuditor && showNuevoOperador && (
         <div className="modal-overlay">
           <div className="modal-content glass-panel" style={{ maxWidth: '500px' }}>
             <div className="modal-header">
@@ -913,18 +913,26 @@ const ChequesPage = () => {
                </p>
             )}
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '20px 0' }} />
-            
-            <form onSubmit={handleUploadImagenIndependiente}>
-              <div className="form-group">
-                <label>{selectedCheque.imagen_path ? 'Reemplazar Imagen' : 'Subir Imagen'}</label>
-                <input type="file" className="form-control" accept="image/jpeg,image/png,application/pdf" onChange={e => setImagenFile(e.target.files[0])} required />
-              </div>
+            {!isAuditor ? (
+              <>
+                <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '20px 0' }} />
+
+                <form onSubmit={handleUploadImagenIndependiente}>
+                  <div className="form-group">
+                    <label>{selectedCheque.imagen_path ? 'Reemplazar Imagen' : 'Subir Imagen'}</label>
+                    <input type="file" className="form-control" accept="image/jpeg,image/png,application/pdf" onChange={e => setImagenFile(e.target.files[0])} required />
+                  </div>
+                  <div className="modal-footer" style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '20px' }}>
+                    <button type="button" className="btn btn-secondary" onClick={() => { setShowImageModal(false); setImagenFile(null); }}>Cerrar</button>
+                    <button type="submit" className="btn btn-primary" disabled={submitting}>Subir</button>
+                  </div>
+                </form>
+              </>
+            ) : (
               <div className="modal-footer" style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '20px' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => { setShowImageModal(false); setImagenFile(null); }}>Cerrar</button>
-                <button type="submit" className="btn btn-primary" disabled={submitting}>Subir</button>
               </div>
-            </form>
+            )}
           </div>
         </div>
       )}
@@ -956,7 +964,9 @@ const ChequesPage = () => {
                       <th style={{ padding: '12px', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>IVA</th>
                       <th style={{ padding: '12px', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>Desc. Total</th>
                       <th style={{ padding: '12px', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>Neto</th>
-                      <th style={{ padding: '12px', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>Acciones</th>
+                      {!isAuditor && (
+                        <th style={{ padding: '12px', textAlign: 'center', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>Acciones</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -972,12 +982,14 @@ const ChequesPage = () => {
                         <td style={{ padding: '15px 12px', textAlign: 'right', color: 'var(--error)' }}>{formatter.format(op.iva)}</td>
                         <td style={{ padding: '15px 12px', textAlign: 'right', fontWeight: 'bold', color: 'var(--error)' }}>{formatter.format(op.monto_descontado)}</td>
                         <td style={{ padding: '15px 12px', textAlign: 'right', fontWeight: 'bold', color: 'var(--accent-secondary)' }}>{formatter.format(op.importe_neto_recibir)}</td>
-                        <td style={{ padding: '15px 12px' }}>
-                          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
-                            <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '15px' }} title="Editar" onClick={() => handleEditarOperacion(op)}>✏️</button>
-                            <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '15px', color: 'var(--error)' }} title="Eliminar" onClick={() => handleBorrarOperacion(op)}>🗑️</button>
-                          </div>
-                        </td>
+                        {!isAuditor && (
+                          <td style={{ padding: '15px 12px' }}>
+                            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+                              <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '15px' }} title="Editar" onClick={() => handleEditarOperacion(op)}>✏️</button>
+                              <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '15px', color: 'var(--error)' }} title="Eliminar" onClick={() => handleBorrarOperacion(op)}>🗑️</button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -990,7 +1002,7 @@ const ChequesPage = () => {
         </div>
       )}
       {/* MODAL ASIGNAR MOVIMIENTO */}
-      {showModalMovimiento && selectedCheque && (
+      {!isAuditor && showModalMovimiento && selectedCheque && (
         <div className="modal-overlay">
           <div className="modal-content glass-panel" style={{ maxWidth: '800px', maxHeight: '90vh', overflowY: 'auto' }}>
             <div className="modal-header" style={{ marginBottom: '20px' }}>

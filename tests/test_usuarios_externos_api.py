@@ -894,3 +894,196 @@ def test_organigrama_self_supervised_gerente_keeps_subordinates_attached(db_sess
     assert [r["id"] for r in org["roots"]] == [gext.id]
     assert [h["id"] for h in org["roots"][0]["hijos"]] == [an1.id]
     assert [h["id"] for h in org["roots"][0]["hijos"][0]["hijos"]] == [v1.id]
+
+
+def test_admin_and_gerente_manage_socio_accounts(db_session, api_client):
+    roles = _seed_roles(db_session)
+    admin = _create_user(db_session, roles, "adm_socio@test.com", TipoRolEnum.ADMINISTRADOR)
+    gerente = _create_user(db_session, roles, "ger_socio@test.com", TipoRolEnum.GERENTE)
+
+    h_adm = _auth_headers(admin)
+    h_ger = _auth_headers(gerente)
+
+    # Ambos ven Socio / Directorio en /api/usuarios/roles
+    for headers in (h_adm, h_ger):
+        res_roles = api_client.get("/api/usuarios/roles", headers=headers)
+        assert res_roles.status_code == 200
+        assert TipoRolEnum.SOCIO.value in {r["nombre"] for r in res_roles.json()}
+
+    # Gerente interno crea, edita, blanquea clave y desactiva/elimina cuenta Socio / Directorio
+    res_create_ger = api_client.post(
+        "/api/usuarios",
+        headers=h_ger,
+        json={
+            "email": "socio_por_ger@test.com",
+            "nombre_completo": "Socio Por Gerente",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.SOCIO].id,
+        },
+    )
+    assert res_create_ger.status_code == 201
+    socio_g_id = res_create_ger.json()["id"]
+    assert res_create_ger.json()["es_externo"] is False
+    assert res_create_ger.json()["rol"]["nombre"] == TipoRolEnum.SOCIO.value
+
+    res_upd = api_client.put(
+        f"/api/usuarios/{socio_g_id}",
+        headers=h_ger,
+        json={"nombre_completo": "Socio Editado Ger", "is_active": False},
+    )
+    assert res_upd.status_code == 200
+    assert res_upd.json()["nombre_completo"] == "Socio Editado Ger"
+    assert res_upd.json()["is_active"] is False
+
+    res_pwd = api_client.put(
+        f"/api/usuarios/{socio_g_id}/password",
+        headers=h_ger,
+        json={"password": "NewValidPass#2026"},
+    )
+    assert res_pwd.status_code == 200
+
+    res_del = api_client.delete(f"/api/usuarios/{socio_g_id}", headers=h_ger)
+    assert res_del.status_code == 204
+
+    # Administrador crea, edita, blanquea clave y elimina cuenta Socio / Directorio
+    res_create_adm = api_client.post(
+        "/api/usuarios",
+        headers=h_adm,
+        json={
+            "email": "socio_por_adm@test.com",
+            "nombre_completo": "Socio Por Admin",
+            "password": "ValidPass#2026",
+            "rol_id": roles[TipoRolEnum.SOCIO].id,
+        },
+    )
+    assert res_create_adm.status_code == 201
+    socio_a_id = res_create_adm.json()["id"]
+    assert res_create_adm.json()["es_externo"] is False
+
+    assert (
+        api_client.put(
+            f"/api/usuarios/{socio_a_id}",
+            headers=h_adm,
+            json={"nombre_completo": "Socio Editado Adm"},
+        ).status_code
+        == 200
+    )
+    assert (
+        api_client.put(
+            f"/api/usuarios/{socio_a_id}/password",
+            headers=h_adm,
+            json={"password": "AnotherValidPass#2026"},
+        ).status_code
+        == 200
+    )
+    assert api_client.delete(f"/api/usuarios/{socio_a_id}", headers=h_adm).status_code == 204
+
+
+def test_socio_directorio_users_read_only_and_personal_password(db_session, api_client):
+    from src.database.models.auth import RegistroAuditoria
+
+    roles = _seed_roles(db_session)
+    amuf = SocioComercial(razon_social="Socio Org Lectura", cuit="30677777771", dia_corte=28)
+    db_session.add(amuf)
+    db_session.commit()
+
+    admin = _create_user(db_session, roles, "adm_read@test.com", TipoRolEnum.ADMINISTRADOR, nombre_completo="Admin Audited")
+    socio_user = _create_user(db_session, roles, "socio_ro@test.com", TipoRolEnum.SOCIO, nombre_completo="Socio Lectura")
+    auditor = _create_user(db_session, roles, "aud_ro@test.com", TipoRolEnum.AUDITOR, nombre_completo="Auditor Limits")
+    gext = _create_user(
+        db_session,
+        roles,
+        "gext_ro@test.com",
+        TipoRolEnum.GERENTE_EXTERNO,
+        nombre_completo="Gerente Org",
+        modo_alcance=ModoAlcanceExternoEnum.TODO_SOCIO,
+        socios=[amuf],
+    )
+
+    # Registrar un log de auditoría sobre el Administrador para verificar visibilidad
+    db_session.add(
+        RegistroAuditoria(
+            usuario_id=admin.id,
+            accion="Actualizar Configuración",
+            endpoint="/api/v1/system/arca/config",
+            metodo="PUT",
+            direccion_ip="127.0.0.1",
+            estado="Éxito",
+        )
+    )
+    db_session.commit()
+
+    h_socio = _auth_headers(socio_user)
+    h_aud = _auth_headers(auditor)
+
+    # SOCIO lee listado completo, roles, organigrama y auditoría incluso de Administrador
+    res_list = api_client.get("/api/usuarios", headers=h_socio)
+    assert res_list.status_code == 200
+    assert {u["email"] for u in res_list.json()} >= {admin.email, socio_user.email, auditor.email, gext.email}
+
+    res_roles = api_client.get("/api/usuarios/roles", headers=h_socio)
+    assert res_roles.status_code == 200
+    assert TipoRolEnum.ADMINISTRADOR.value in {r["nombre"] for r in res_roles.json()}
+
+    res_org = api_client.get("/api/usuarios/organigrama", headers=h_socio)
+    assert res_org.status_code == 200
+    assert [r["id"] for r in res_org.json()["roots"]] == [gext.id]
+
+    res_aud_adm = api_client.get(f"/api/usuarios/{admin.id}/auditoria", headers=h_socio)
+    assert res_aud_adm.status_code == 200
+    assert any(log["accion"] == "Actualizar Configuración" for log in res_aud_adm.json())
+
+    # Auditor conserva bloqueo 403 en /api/usuarios*
+    assert api_client.get("/api/usuarios", headers=h_aud).status_code == 403
+    assert api_client.get("/api/usuarios/organigrama", headers=h_aud).status_code == 403
+    assert api_client.get(f"/api/usuarios/{admin.id}/auditoria", headers=h_aud).status_code == 403
+
+    # SOCIO recibe 403 en toda escritura sobre /api/usuarios
+    assert (
+        api_client.post(
+            "/api/usuarios",
+            headers=h_socio,
+            json={
+                "email": "no_create@test.com",
+                "nombre_completo": "No",
+                "password": "ValidPass#2026",
+                "rol_id": roles[TipoRolEnum.OFICIAL_CREDITO].id,
+            },
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.put(
+            f"/api/usuarios/{gext.id}",
+            headers=h_socio,
+            json={"nombre_completo": "Hack"},
+        ).status_code
+        == 403
+    )
+    assert (
+        api_client.put(
+            f"/api/usuarios/{gext.id}/password",
+            headers=h_socio,
+            json={"password": "NewValidPass#2026"},
+        ).status_code
+        == 403
+    )
+    assert api_client.delete(f"/api/usuarios/{gext.id}", headers=h_socio).status_code == 403
+
+    # SOCIO puede cambiar su propia contraseña y queda auditado en RegistroAuditoria
+    res_me_pwd = api_client.put(
+        "/api/usuarios/me/password",
+        headers=h_socio,
+        json={"current_password": "ValidPass#2026", "new_password": "MyNewPass#2026"},
+    )
+    assert res_me_pwd.status_code == 200
+
+    audit_pwd = (
+        db_session.query(RegistroAuditoria)
+        .filter(
+            RegistroAuditoria.usuario_id == socio_user.id,
+            RegistroAuditoria.accion == "Cambio Contraseña Personal",
+        )
+        .first()
+    )
+    assert audit_pwd is not None

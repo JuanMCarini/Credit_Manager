@@ -86,19 +86,29 @@ def _create_user(
 
 
 def test_roles_enum_and_seed_admin_idempotent(db_session):
+    from src.services.external_scope import (
+        EXTERNAL_ROLES,
+        INTERNAL_USER_MANAGER_ROLES,
+        is_external_user,
+        is_internal_user_manager,
+    )
+
+    assert TipoRolEnum.SOCIO.value == "Socio / Directorio"
     assert TipoRolEnum.GERENTE_EXTERNO.value == "Gerente Externo"
     assert TipoRolEnum.ANALISTA_EXTERNO.value == "Analista Externo"
     assert TipoRolEnum.COMERCIALIZADOR.value == "Comercializador"
-    assert len(TipoRolEnum) == 10
+    assert len(TipoRolEnum) == 11
 
     seed_admin(db_session)
     seed_admin(db_session)
 
     roles = db_session.query(Rol).all()
-    assert len(roles) == len(TipoRolEnum) == 10
-    assert len({r.nombre for r in roles}) == 10
+    assert len(roles) == len(TipoRolEnum) == 11
+    assert len({r.nombre for r in roles}) == 11
+    assert db_session.query(Usuario).count() == 1
 
     for rol_enum in (
+        TipoRolEnum.SOCIO,
         TipoRolEnum.GERENTE_EXTERNO,
         TipoRolEnum.ANALISTA_EXTERNO,
         TipoRolEnum.COMERCIALIZADOR,
@@ -106,6 +116,17 @@ def test_roles_enum_and_seed_admin_idempotent(db_session):
         found = db_session.query(Rol).filter(Rol.nombre == rol_enum).first()
         assert found is not None
         assert found.nombre == rol_enum
+
+    assert TipoRolEnum.SOCIO not in EXTERNAL_ROLES
+    assert TipoRolEnum.SOCIO not in INTERNAL_USER_MANAGER_ROLES
+    socio_user = _create_user(
+        db_session,
+        email="socio_scope_check@test.com",
+        nombre_completo="Socio Scope",
+        rol_enum=TipoRolEnum.SOCIO,
+    )
+    assert is_external_user(socio_user) is False
+    assert is_internal_user_manager(socio_user) is False
 
 
 # =============================================================================
@@ -822,11 +843,11 @@ def test_ensure_auth_schema_postgresql_name_based_enum(monkeypatch):
     assert any("FROM pg_type" in s and "tiporolenum" in s for s in autocommit_sqls)
     assert any("FROM pg_enum" in s and "tiporolenum" in s for s in autocommit_sqls)
 
-    for label in ("GERENTE_EXTERNO", "ANALISTA_EXTERNO", "COMERCIALIZADOR"):
+    for label in ("SOCIO", "GERENTE_EXTERNO", "ANALISTA_EXTERNO", "COMERCIALIZADOR"):
         idx = events.index(f"autocommit_exec:ALTER TYPE tiporolenum ADD VALUE IF NOT EXISTS '{label}'")
         assert idx < autocommit_exit_idx < begin_idx
 
-    for bad_label in ("Gerente Externo", "Analista Externo", "Comercializador"):
+    for bad_label in ("Socio / Directorio", "Gerente Externo", "Analista Externo", "Comercializador"):
         assert not any(bad_label in e for e in events)
 
     assert (
@@ -893,11 +914,11 @@ def test_ensure_auth_schema_postgresql_legacy_value_based_enum(monkeypatch):
 
     ensure_auth_schema(fake_engine)
 
-    for label in ("Gerente Externo", "Analista Externo", "Comercializador"):
+    for label in ("Socio / Directorio", "Gerente Externo", "Analista Externo", "Comercializador"):
         assert f"autocommit_exec:ALTER TYPE tiporolenum ADD VALUE IF NOT EXISTS '{label}'" in events
 
-    for bad_label in ("GERENTE_EXTERNO", "ANALISTA_EXTERNO", "COMERCIALIZADOR"):
-        assert not any(bad_label in e for e in events)
+    for bad_label in ("SOCIO", "GERENTE_EXTERNO", "ANALISTA_EXTERNO", "COMERCIALIZADOR"):
+        assert f"autocommit_exec:ALTER TYPE tiporolenum ADD VALUE IF NOT EXISTS '{bad_label}'" not in events
 
     for val in ("PROPIO", "SUBGRUPO", "TODO_SOCIO"):
         assert (
@@ -988,6 +1009,7 @@ def test_rol_nombre_postgresql_dialect_bind_processor():
     assert bind_proc is not None
 
     for role in (
+        TipoRolEnum.SOCIO,
         TipoRolEnum.GERENTE_EXTERNO,
         TipoRolEnum.ANALISTA_EXTERNO,
         TipoRolEnum.COMERCIALIZADOR,

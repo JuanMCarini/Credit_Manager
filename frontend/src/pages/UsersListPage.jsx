@@ -12,6 +12,11 @@ import { ClearFiltersButton, SortIcon } from '../components/TableFilterControls'
 import { useTableFilters } from '../hooks/useTableFilters';
 import { useAuthStore } from '../store/useAuthStore';
 import useAppStore from '../store/useAppStore';
+import {
+  ROLES_USUARIOS_WRITE,
+  hasWriteRole,
+  isSocioUser,
+} from '../utils/roles';
 
 const formatUserExportRow = (u) => ({
   id: u.id,
@@ -33,6 +38,8 @@ const UsersListPage = () => {
     typeof authUser?.rol === 'object' ? authUser?.rol?.nombre : authUser?.rol;
   const isGerenteInterno = authRole === 'Gerente';
   const isGerenteExterno = authRole === 'Gerente Externo';
+  const isSocioReadOnly =
+    isSocioUser(authUser) || !hasWriteRole(authUser, ROLES_USUARIOS_WRITE);
 
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -258,13 +265,15 @@ const UsersListPage = () => {
               />
             </>
           )}
-          <button
-            className="btn btn-primary"
-            style={{ width: 'auto', padding: '10px 16px', fontSize: '14px' }}
-            onClick={handleAddClick}
-          >
-            Nuevo Usuario
-          </button>
+          {!isSocioReadOnly && (
+            <button
+              className="btn btn-primary"
+              style={{ width: 'auto', padding: '10px 16px', fontSize: '14px' }}
+              onClick={handleAddClick}
+            >
+              Nuevo Usuario
+            </button>
+          )}
         </div>
       </div>
 
@@ -310,6 +319,7 @@ const UsersListPage = () => {
             refreshTrigger={orgRefreshTrigger}
             currentUserId={authUser?.id}
             isGerenteExterno={isGerenteExterno}
+            readOnly={isSocioReadOnly}
             sociosCatalog={
               isGerenteExterno && (authUser?.socios_asignados || []).length > 0
                 ? authUser.socios_asignados
@@ -508,7 +518,16 @@ const UsersListPage = () => {
                           alignItems: 'center',
                         }}
                       >
-                        {hideRowActions ? (
+                        {isSocioReadOnly ? (
+                          <button
+                            className="btn btn-sm btn-secondary"
+                            style={{ fontSize: '14px' }}
+                            title="Ver Auditoría"
+                            onClick={() => handleAuditClick(user)}
+                          >
+                            📄
+                          </button>
+                        ) : hideRowActions ? (
                           <span style={{ color: 'var(--text-secondary)' }}>
                             Solo Admin
                           </span>
@@ -568,7 +587,7 @@ const UsersListPage = () => {
         )}
       </div>
 
-      {showFormModal && (
+      {!isSocioReadOnly && showFormModal && (
         <UserFormModal
           user={selectedUser}
           roles={roles}
@@ -581,7 +600,7 @@ const UsersListPage = () => {
         />
       )}
 
-      {showPasswordModal && selectedUser && (
+      {!isSocioReadOnly && showPasswordModal && selectedUser && (
         <UserPasswordModal
           user={selectedUser}
           onClose={() => setShowPasswordModal(false)}

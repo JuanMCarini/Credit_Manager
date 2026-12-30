@@ -547,25 +547,25 @@ const CollectionsListPage = () => {
                         />
                       </div>
                     </th>
-                    <th style={{ verticalAlign: 'top' }}>Acciones</th>
+                    {canWriteCobranzas && <th style={{ verticalAlign: 'top' }}>Acciones</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td colSpan="13" className="text-center empty-state" style={{ padding: '40px' }}>
+                      <td colSpan={canWriteCobranzas ? "13" : "12"} className="text-center empty-state" style={{ padding: '40px' }}>
                         Cargando datos...
                       </td>
                     </tr>
                   ) : isError ? (
                     <tr>
-                      <td colSpan="13" className="text-center empty-state" style={{ padding: '40px', color: 'var(--error)' }}>
+                      <td colSpan={canWriteCobranzas ? "13" : "12"} className="text-center empty-state" style={{ padding: '40px', color: 'var(--error)' }}>
                         Error cargando datos: {error.message}
                       </td>
                     </tr>
                   ) : cobranzas.length === 0 ? (
                     <tr>
-                      <td colSpan="13" className="text-center empty-state" style={{ padding: '40px' }}>
+                      <td colSpan={canWriteCobranzas ? "13" : "12"} className="text-center empty-state" style={{ padding: '40px' }}>
                         No hay cobranzas para mostrar con los filtros actuales.
                       </td>
                     </tr>
@@ -588,22 +588,24 @@ const CollectionsListPage = () => {
                         <td>{formatCurrency(c.IVA)}</td>
                         <td style={{ fontWeight: 'bold' }}>{formatCurrency(c.Total)}</td>
                         <td>{c["Fecha Emision"]}</td>
-                        <td>
-                          <button
-                            className="btn-danger"
-                            onClick={() => handleDeleteCobranza(c.ID)}
-                            title="Eliminar Cobranza"
-                            style={{ padding: '5px 10px', fontSize: '14px', background: 'transparent', color: 'var(--error)' }}
-                          >
-                            🗑️
-                          </button>
-                        </td>
+                        {canWriteCobranzas && (
+                          <td>
+                            <button
+                              className="btn-danger"
+                              onClick={() => handleDeleteCobranza(c.ID)}
+                              title="Eliminar Cobranza"
+                              style={{ padding: '5px 10px', fontSize: '14px', background: 'transparent', color: 'var(--error)' }}
+                            >
+                              🗑️
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
                   {hasNextPage && (
                     <tr>
-                      <td colSpan="13" style={{ textAlign: 'center', padding: '15px' }}>
+                      <td colSpan={canWriteCobranzas ? "13" : "12"} style={{ textAlign: 'center', padding: '15px' }}>
                         <button
                           className="btn-primary"
                           onClick={() => fetchNextPage()}
@@ -629,7 +631,7 @@ const CollectionsListPage = () => {
                           <td>{formatCurrency(singleSelectedProceso.IVA)}</td>
                           <td style={{ color: 'var(--text-muted)' }}>{formatCurrency(singleSelectedProceso.Total)}</td>
                           <td></td>
-                          <td></td>
+                          {canWriteCobranzas && <td></td>}
                         </tr>
                       );
                     }
@@ -644,7 +646,7 @@ const CollectionsListPage = () => {
                           <td>{formatCurrency(totals.iva)}</td>
                           <td style={{ color: 'var(--accent-secondary)' }}>{formatCurrency(totals.total)}</td>
                           <td></td>
-                          <td></td>
+                          {canWriteCobranzas && <td></td>}
                         </tr>
                       </>
                     );
@@ -930,7 +932,7 @@ const CollectionsListPage = () => {
         </div>
       )}
 
-      {isEditing && (
+      {canWriteCobranzas && isEditing && (
         <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
           backgroundColor: 'rgba(0,0,0,0.6)', zIndex: 1000,

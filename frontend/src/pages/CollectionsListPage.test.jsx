@@ -471,4 +471,57 @@ describe('CollectionsListPage Procesos de Ingesta & Reversión UI', () => {
       );
     });
   });
+
+  it('oculta el botón Eliminar Cobranza en la tabla principal de cobranzas para Socio / Directorio', async () => {
+    useAuthStore.setState({
+      user: {
+        id: 77,
+        nombre_completo: 'Socio Directorio',
+        rol: { nombre: 'Socio / Directorio' },
+        es_externo: false,
+      },
+      token: 'tok',
+    });
+
+    axiosClient.get.mockImplementation((url) => {
+      if (url === '/api/v1/cobranzas') {
+        return Promise.resolve({
+          data: {
+            items: [
+              {
+                ID: 901,
+                'Proceso ID': 10,
+                'Cliente CUIL': '20301112223',
+                'Credito ID': 55,
+                'Cuota Nro': 1,
+                'Fecha Vencimiento': '2026-06-28',
+                Tipo: 'COMUN',
+                Capital: 1000,
+                Interes: 200,
+                IVA: 42,
+                Total: 1242,
+                'Fecha Emision': '2026-06-28',
+              },
+            ],
+            total: 1,
+            available_tipos: ['COMUN'],
+            available_vto_dates: ['2026-06-28'],
+            available_pago_dates: ['2026-06-28'],
+            available_credito_ids: [55],
+            available_proceso_ids: [10],
+            global_totals: { capital: 1000, interes: 200, iva: 42, total: 1242 },
+          },
+        });
+      }
+      if (url === '/api/v1/procesos') {
+        return Promise.resolve({ data: sampleProcesos });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('20301112223')).toBeInTheDocument();
+    expect(screen.queryByTitle('Eliminar Cobranza')).not.toBeInTheDocument();
+  });
 });

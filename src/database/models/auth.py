@@ -10,6 +10,7 @@ class TipoRolEnum(str, enum.Enum):
     ADMINISTRADOR = "Administrador"
     GERENTE = "Gerente"
     AUDITOR = "Auditor / Solo Lectura"
+    SOCIO = "Socio / Directorio"
     OPERADOR_COBRANZAS = "Operador de Cobranzas"
     OFICIAL_CREDITO = "Oficial de Crédito"
     OPERADOR_INVERSIONES = "Operador de Inversiones"
@@ -129,6 +130,7 @@ def ensure_auth_schema(engine) -> None:
                         }
 
                     new_roles = (
+                        TipoRolEnum.SOCIO,
                         TipoRolEnum.GERENTE_EXTERNO,
                         TipoRolEnum.ANALISTA_EXTERNO,
                         TipoRolEnum.COMERCIALIZADOR,

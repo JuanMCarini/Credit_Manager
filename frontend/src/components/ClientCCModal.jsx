@@ -16,6 +16,7 @@ import {
   hasWriteRole,
   isAuditorUser,
   isExternalUser,
+  isSocioUser,
 } from '../utils/roles';
 
 const formatCurrency = (num) => {
@@ -24,10 +25,11 @@ const formatCurrency = (num) => {
 
 const ClientCCModal = ({ cuil, clientName, onClose, initialFilterCredito = '', isModal = true, readOnly = false }) => {
   const { user } = useAuthStore();
-  const baseReadOnly = readOnly || isExternalUser(user) || isAuditorUser(user);
+  const isSocio = isSocioUser(user);
+  const baseReadOnly = readOnly || isExternalUser(user) || isAuditorUser(user) || isSocio;
   const canCollect = !baseReadOnly && hasWriteRole(user, ROLES_COBRANZAS_WRITE);
   const canCreatePenalty = !baseReadOnly && hasWriteRole(user, ROLES_CREDITOS_PROCESOS);
-  const canSimulateAnticipada = canCollect || canCreatePenalty;
+  const canSimulateAnticipada = canCollect || canCreatePenalty || (!readOnly && isSocio);
   const queryClient = useQueryClient();
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
