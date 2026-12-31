@@ -244,6 +244,22 @@ def test_cobranzas_proceso_id_multiselect_empty_and_invalid(client, seeded_cobra
     resp_single = client.get("/api/v1/cobranzas", params={"proceso_id": str(proc1_id)})
     assert resp_single.status_code == 200
     assert resp_single.json()["total"] == 2
+    assert resp_single.json()["scope_total"] == 2
+
+    # proc1 + column sub-filter (cuota_nro=2 -> 1 row) keeps scope_total == 2 (total of proc1)
+    resp_proc_sub = client.get(
+        "/api/v1/cobranzas",
+        params={"proceso_id": str(proc1_id), "cuota_nro": "2"},
+    )
+    assert resp_proc_sub.status_code == 200
+    assert resp_proc_sub.json()["total"] == 1
+    assert resp_proc_sub.json()["scope_total"] == 2
+
+    # No proceso_id + column sub-filter keeps scope_total == 5 (all seeded cobranzas)
+    resp_global_sub = client.get("/api/v1/cobranzas", params={"cuota_nro": "2"})
+    assert resp_global_sub.status_code == 200
+    assert resp_global_sub.json()["total"] == 1
+    assert resp_global_sub.json()["scope_total"] == 5
 
     # Invalid non-numeric string must return 0 rows without raising ValueError/500
     resp_bad = client.get("/api/v1/cobranzas", params={"proceso_id": "invalid_id"})

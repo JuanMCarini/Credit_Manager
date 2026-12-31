@@ -4,9 +4,18 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { vi } from 'vitest';
+import * as XLSX from 'xlsx';
 import axiosClient, { downloadFile } from '../api/axiosClient';
 import { useAuthStore } from '../store/useAuthStore';
 import CollectionsListPage from './CollectionsListPage';
+
+vi.mock('xlsx', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    writeFile: vi.fn(),
+  };
+});
 
 vi.mock('../api/axiosClient', () => ({
   default: {
@@ -523,5 +532,144 @@ describe('CollectionsListPage Procesos de Ingesta & Reversión UI', () => {
 
     expect(await screen.findByText('20301112223')).toBeInTheDocument();
     expect(screen.queryByTitle('Eliminar Cobranza')).not.toBeInTheDocument();
+  });
+
+  it('exporta Tabla Completa respetando el lote seleccionado (sin traer todas las cobranzas globales) e ignorando subfiltros de columnas', async () => {
+    const user = userEvent.setup();
+    XLSX.writeFile.mockClear();
+    useAuthStore.setState({ user: { id: 1, rol: 'Operador de Cobranzas', nombre: 'Tester' }, token: 'tok' });
+
+    const loteItems = [
+      {
+        ID: 901,
+        'Proceso ID': '10',
+        'Cliente CUIL': '20301112223',
+        'Credito ID': '55',
+        'Cuota Nro': '1',
+        'Fecha Vencimiento': '2026-06-28',
+        Tipo: 'COMUN',
+        Capital: 600,
+        Interes: 120,
+        IVA: 25.2,
+        Total: 745.2,
+        'Fecha Emision': '2026-06-28',
+      },
+      {
+        ID: 902,
+        'Proceso ID': '10',
+        'Cliente CUIL': '27998887776',
+        'Credito ID': '56',
+        'Cuota Nro': '1',
+        'Fecha Vencimiento': '2026-06-28',
+        Tipo: 'ANTICIPO',
+        Capital: 400,
+        Interes: 80,
+        IVA: 16.8,
+        Total: 496.8,
+        'Fecha Emision': '2026-06-28',
+      },
+    ];
+
+    axiosClient.get.mockImplementation((url, config) => {
+      if (url === '/api/v1/procesos') {
+        return Promise.resolve({ data: sampleProcesos });
+      }
+      if (url === '/api/v1/cobranzas') {
+        const params = config?.params || {};
+        if (params.proceso_id === '10' && params.cuil === '2030') {
+          return Promise.resolve({
+            data: {
+              ...emptyCobranzasPage,
+              items: [loteItems[0]],
+              total: 1,
+              scope_total: 2,
+              available_proceso_ids: ['10'],
+            },
+          });
+        }
+        if (params.proceso_id === '10') {
+          return Promise.resolve({
+            data: {
+              ...emptyCobranzasPage,
+              items: loteItems,
+              total: 2,
+              scope_total: 2,
+              available_proceso_ids: ['10'],
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            ...emptyCobranzasPage,
+            items: [
+              ...loteItems,
+              {
+                ID: 999,
+                'Proceso ID': '99',
+                'Cliente CUIL': '20111111111',
+                'Credito ID': '88',
+                'Cuota Nro': '1',
+                'Fecha Vencimiento': '2026-05-10',
+                Tipo: 'COMUN',
+                Capital: 5000,
+                Interes: 500,
+                IVA: 105,
+                Total: 5605,
+                'Fecha Emision': '2026-05-10',
+              },
+            ],
+            total: 3,
+            scope_total: 3,
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    try {
+      renderPage();
+
+      // Seleccionar Lote #10 en "Filtrar por Proceso de Ingesta"
+      await screen.findByRole('option', { name: /Lote #10/i });
+      const loteSelect = screen.getByRole('combobox');
+      await user.selectOptions(loteSelect, '10');
+
+      await waitFor(() => {
+        expect(axiosClient.get).toHaveBeenCalledWith('/api/v1/cobranzas', {
+          params: expect.objectContaining({ proceso_id: '10', skip: 0, limit: 1000 }),
+        });
+      });
+
+      // Aplicar además un filtro de columna CUIL
+      await user.click(screen.getByTitle('Filtrar CUIL...'));
+      const cuilInput = await screen.findByPlaceholderText('CUIL...');
+      await user.type(cuilInput, '2030');
+      await user.click(screen.getByRole('button', { name: 'Aceptar' }));
+
+      await waitFor(() => {
+        expect(axiosClient.get).toHaveBeenCalledWith('/api/v1/cobranzas', {
+          params: expect.objectContaining({ proceso_id: '10', cuil: '2030', skip: 0, limit: 1000 }),
+        });
+      });
+
+      // Abrir menú Exportar a Excel -> debe mostrar Vista Actual (1) y Tabla Completa (2)
+      await user.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
+      expect(screen.getByRole('button', { name: 'Vista Actual (1)' })).toBeInTheDocument();
+      const tablaCompletaBtn = screen.getByRole('button', { name: 'Tabla Completa (2)' });
+      expect(tablaCompletaBtn).toBeInTheDocument();
+
+      axiosClient.get.mockClear();
+      await user.click(tablaCompletaBtn);
+
+      // Tabla Completa debe pedir SOLO las cobranzas del lote 10 (sin cuil y sin traer otros lotes)
+      await waitFor(() => {
+        expect(axiosClient.get).toHaveBeenCalledWith('/api/v1/cobranzas', {
+          params: { skip: 0, limit: 1000000, proceso_id: '10' },
+        });
+      });
+      expect(XLSX.writeFile).toHaveBeenCalledTimes(1);
+    } finally {
+      XLSX.writeFile.mockClear();
+    }
   });
 });

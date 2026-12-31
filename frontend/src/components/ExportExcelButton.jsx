@@ -3,7 +3,15 @@ import * as XLSX from 'xlsx';
 import { Download } from 'lucide-react';
 import { formatExcelValue } from '../utils/carteraExcelColumns';
 
-const ExportExcelButton = ({ data, filteredData, filename = 'exportacion', fetchData, columns }) => {
+const ExportExcelButton = ({
+  data,
+  filteredData,
+  filename = 'exportacion',
+  fetchData,
+  columns,
+  totalCount,
+  filteredCount,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const dropdownRef = useRef(null);
@@ -88,6 +96,11 @@ const ExportExcelButton = ({ data, filteredData, filename = 'exportacion', fetch
     }
   };
 
+  const displayFilteredCount =
+    filteredCount !== undefined ? filteredCount : filteredData?.length;
+  const displayTotalCount =
+    totalCount !== undefined ? totalCount : data?.length;
+
   return (
     <div style={{ position: 'relative', display: 'inline-block', marginLeft: '8px' }} ref={dropdownRef}>
       <button 
@@ -132,7 +145,7 @@ const ExportExcelButton = ({ data, filteredData, filename = 'exportacion', fetch
             onMouseOut={(e) => e.target.style.backgroundColor = 'transparent'}
             onClick={() => handleExport('filtrada')}
           >
-            Vista Actual {filteredData && `(${filteredData.length})`}
+            Vista Actual {displayFilteredCount !== undefined && `(${displayFilteredCount})`}
           </button>
           
           <button 
@@ -150,7 +163,7 @@ const ExportExcelButton = ({ data, filteredData, filename = 'exportacion', fetch
             onMouseOut={(e) => e.target.style.backgroundColor = 'transparent'}
             onClick={() => handleExport('completa')}
           >
-            Tabla Completa {data && `(${data.length})`}
+            Tabla Completa {displayTotalCount !== undefined && `(${displayTotalCount})`}
           </button>
         </div>
       )}

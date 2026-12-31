@@ -1194,6 +1194,21 @@ def get_cobranzas(
 
     total = query.with_entities(func.count(Cobranza.id)).scalar() or 0
 
+    has_non_proceso_filters = any(
+        val is not None and (not isinstance(val, str) or bool(val.strip()))
+        for key, val in filter_kwargs.items()
+        if key != "proceso_id"
+    )
+    if has_non_proceso_filters:
+        scope_query = _apply_cobranza_filters(
+            db.query(Cobranza),
+            exclude=None,
+            proceso_id=proceso_id,
+        )
+        scope_total = scope_query.with_entities(func.count(Cobranza.id)).scalar() or 0
+    else:
+        scope_total = total
+
     agg_query = query.with_entities(
         func.sum(Cobranza.capital).label("total_capital"),
         func.sum(Cobranza.interes).label("total_interes"),
@@ -1273,6 +1288,7 @@ def get_cobranzas(
     return {
         "items": result,
         "total": total,
+        "scope_total": scope_total,
         "available_tipos": available_tipos,
         "available_vto_dates": available_vto_dates,
         "available_pago_dates": available_pago_dates,

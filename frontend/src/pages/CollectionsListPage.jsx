@@ -143,6 +143,7 @@ const CollectionsListPage = () => {
   const cobranzas = useMemo(() => data?.pages.flatMap(page => page.items) || [], [data]);
 
   const totalItems = data?.pages[0]?.total || 0;
+  const scopeTotalItems = data?.pages[0]?.scope_total ?? totalItems;
   const availableTipos = data?.pages[0]?.available_tipos || [];
   const availableVtoDates = data?.pages[0]?.available_vto_dates || [];
   const availablePagoDates = data?.pages[0]?.available_pago_dates || [];
@@ -321,14 +322,17 @@ const CollectionsListPage = () => {
   } = useTableFilters(ingestionProcesos, procesosColumns, { treatDashAsEmpty: true });
 
   const fetchExportData = async (type) => {
-    if (type === 'completa') {
-      const res = await axiosClient.get('/api/v1/cobranzas', { params: { skip: 0, limit: 1000000 } });
-      return res.data.items;
-    } else {
-      const p = buildCobranzasParams(filter, cobranzasSort, { skip: 0, limit: 1000000 });
-      const res = await axiosClient.get('/api/v1/cobranzas', { params: p });
-      return res.data.items;
-    }
+    const exportFilter =
+      type === 'completa'
+        ? { ...INITIAL_COBRANZAS_FILTER, ProcesoID: filter.ProcesoID }
+        : filter;
+    const exportSort = type === 'completa' ? null : cobranzasSort;
+    const p = buildCobranzasParams(exportFilter, exportSort, {
+      skip: 0,
+      limit: 1000000,
+    });
+    const res = await axiosClient.get('/api/v1/cobranzas', { params: p });
+    return res.data.items;
   };
 
   const singleSelectedProceso = useMemo(() => {
@@ -353,6 +357,8 @@ const CollectionsListPage = () => {
               <ExportExcelButton
                 data={cobranzas}
                 filteredData={cobranzas}
+                totalCount={scopeTotalItems}
+                filteredCount={totalItems}
                 filename="cobranzas_export"
                 fetchData={fetchExportData}
               />

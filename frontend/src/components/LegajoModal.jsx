@@ -46,6 +46,8 @@ const LegajoModal = ({
   const [selectedTransferencia, setSelectedTransferencia] = useState('');
   const [isLegajoFirmado, setIsLegajoFirmado] = useState(false);
   const [savingOrder, setSavingOrder] = useState(false);
+  const [downloadingMerged, setDownloadingMerged] = useState(false);
+  const [downloadingDocIds, setDownloadingDocIds] = useState({});
   const [draggedDocId, setDraggedDocId] = useState(null);
   const [dragOverDocId, setDragOverDocId] = useState(null);
 
@@ -70,6 +72,8 @@ const LegajoModal = ({
 
   useEffect(() => {
     if (creditoId) {
+      setDownloadingMerged(false);
+      setDownloadingDocIds({});
       fetchDocumentos();
       fetchTransferencias();
     }
@@ -128,35 +132,72 @@ const LegajoModal = ({
     }
   };
 
-  const handleDownload = (docId, nombreArchivo) => {
-    axiosClient
-      .get(`/api/v1/creditos/${creditoId}/documentos/${docId}/download`, { responseType: 'blob' })
-      .then((response) => {
-        const url = window.URL.createObjectURL(new Blob([response.data]));
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', nombreArchivo);
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-      })
-      .catch((error) => alert('Error descargando el archivo: ' + error.message));
+  const extractBlobErrorMessage = async (error) => {
+    let detail = error.response?.data?.detail;
+    if (!detail && error.response?.data instanceof Blob) {
+      try {
+        const text = await error.response.data.text();
+        const parsed = JSON.parse(text);
+        detail = parsed?.detail;
+      } catch {
+        // ignore non-JSON blob error bodies
+      }
+    }
+    return detail || error.message;
   };
 
-  const handleDownloadMerged = () => {
-    if (savingOrder) return;
-    axiosClient
-      .get(`/api/v1/creditos/${creditoId}/documentos/merged/download`, { responseType: 'blob' })
-      .then((response) => {
-        const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', `legajo_credito_${creditoId}.pdf`);
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-      })
-      .catch((error) => alert('Error al generar el PDF combinado: ' + error.message));
+  const handleDownload = async (docId, nombreArchivo) => {
+    if (downloadingDocIds[docId]) return;
+    setDownloadingDocIds((prev) => ({ ...prev, [docId]: true }));
+    try {
+      const response = await axiosClient.get(
+        `/api/v1/creditos/${creditoId}/documentos/${docId}/download`,
+        { responseType: 'blob' }
+      );
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', nombreArchivo);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (typeof window.URL.revokeObjectURL === 'function') {
+        window.URL.revokeObjectURL(url);
+      }
+    } catch (error) {
+      const msg = await extractBlobErrorMessage(error);
+      alert('Error descargando el archivo: ' + msg);
+    } finally {
+      setDownloadingDocIds((prev) => ({ ...prev, [docId]: false }));
+    }
+  };
+
+  const handleDownloadMerged = async () => {
+    if (savingOrder || downloadingMerged) return;
+    setDownloadingMerged(true);
+    try {
+      const response = await axiosClient.get(
+        `/api/v1/creditos/${creditoId}/documentos/merged/download`,
+        { responseType: 'blob' }
+      );
+      const url = window.URL.createObjectURL(
+        new Blob([response.data], { type: 'application/pdf' })
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `legajo_credito_${creditoId}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (typeof window.URL.revokeObjectURL === 'function') {
+        window.URL.revokeObjectURL(url);
+      }
+    } catch (error) {
+      const msg = await extractBlobErrorMessage(error);
+      alert('Error al generar el PDF combinado: ' + msg);
+    } finally {
+      setDownloadingMerged(false);
+    }
   };
 
   const persistOrder = async (newDocs, previousDocs) => {
@@ -430,14 +471,20 @@ const LegajoModal = ({
             <button
               className="btn-secondary"
               onClick={handleDownloadMerged}
-              disabled={savingOrder || loading}
+              disabled={savingOrder || loading || downloadingMerged}
+              aria-busy={downloadingMerged}
               style={{
                 background: 'var(--primary-color)',
-                opacity: savingOrder || loading ? 0.65 : 1,
-                cursor: savingOrder || loading ? 'not-allowed' : 'pointer',
+                opacity: savingOrder || loading || downloadingMerged ? 0.65 : 1,
+                cursor:
+                  savingOrder || loading || downloadingMerged ? 'not-allowed' : 'pointer',
               }}
             >
-              {savingOrder ? '⏳ Guardando orden...' : '📄 Descargar Legajo Completo (PDF)'}
+              {savingOrder
+                ? '⏳ Guardando orden...'
+                : downloadingMerged
+                  ? '⏳ Descargando legajo...'
+                  : '📄 Descargar Legajo Completo (PDF)'}
             </button>
           </div>
         )}
@@ -544,10 +591,11 @@ const LegajoModal = ({
                         <button
                           className="btn-secondary"
                           onClick={() => handleDownload(doc.id, doc.nombre_archivo)}
+                          disabled={Boolean(downloadingDocIds[doc.id])}
                           style={{ padding: '4px 8px', fontSize: '14px' }}
                           title="Descargar"
                         >
-                          ⬇️
+                          {downloadingDocIds[doc.id] ? '⏳' : '⬇️'}
                         </button>
                         {!readOnly && !allowUploadOnly && (
                           <button

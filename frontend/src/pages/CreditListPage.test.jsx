@@ -464,6 +464,109 @@ describe('LegajoModal document reordering', () => {
       );
     });
   });
+
+  it('puts Descargar Legajo Completo button in waiting state while merged PDF downloads and restores it afterwards', async () => {
+    let resolveMergedDownload;
+    axiosClient.get.mockImplementation((url) => {
+      if (url.endsWith('/documentos')) {
+        return Promise.resolve({ data: twoDocs });
+      }
+      if (url.endsWith('/transferencias')) {
+        return Promise.resolve({ data: [] });
+      }
+      if (url.endsWith('/documentos/merged/download')) {
+        return new Promise((resolve) => {
+          resolveMergedDownload = resolve;
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    const originalCreateObjectURL = window.URL.createObjectURL;
+    const originalRevokeObjectURL = window.URL.revokeObjectURL;
+    window.URL.createObjectURL = vi.fn(() => 'blob:legajo-completo');
+    window.URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    try {
+      const user = userEvent.setup();
+      render(<LegajoModal creditoId={101} creditoEstado="PENDIENTE_ANALISIS" onClose={vi.fn()} />);
+
+      const downloadBtn = await screen.findByRole('button', {
+        name: /Descargar Legajo Completo \(PDF\)/i,
+      });
+      expect(downloadBtn).not.toBeDisabled();
+
+      await user.click(downloadBtn);
+
+      const waitingBtn = screen.getByRole('button', { name: /Descargando legajo/i });
+      expect(waitingBtn).toBeDisabled();
+      expect(axiosClient.get).toHaveBeenCalledWith(
+        '/api/v1/creditos/101/documentos/merged/download',
+        { responseType: 'blob' }
+      );
+
+      resolveMergedDownload({ data: new Uint8Array([37, 80, 68, 70]) });
+
+      const restoredBtn = await screen.findByRole('button', {
+        name: /Descargar Legajo Completo \(PDF\)/i,
+      });
+      expect(restoredBtn).not.toBeDisabled();
+      expect(window.URL.createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:legajo-completo');
+    } finally {
+      clickSpy.mockRestore();
+      window.URL.createObjectURL = originalCreateObjectURL;
+      window.URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+  });
+
+  it('restores Descargar Legajo Completo button and alerts when merged PDF download fails', async () => {
+    let rejectMergedDownload;
+    axiosClient.get.mockImplementation((url) => {
+      if (url.endsWith('/documentos')) {
+        return Promise.resolve({ data: twoDocs });
+      }
+      if (url.endsWith('/transferencias')) {
+        return Promise.resolve({ data: [] });
+      }
+      if (url.endsWith('/documentos/merged/download')) {
+        return new Promise((_, reject) => {
+          rejectMergedDownload = reject;
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    try {
+      const user = userEvent.setup();
+      render(<LegajoModal creditoId={101} creditoEstado="PENDIENTE_ANALISIS" onClose={vi.fn()} />);
+
+      const downloadBtn = await screen.findByRole('button', {
+        name: /Descargar Legajo Completo \(PDF\)/i,
+      });
+      await user.click(downloadBtn);
+
+      expect(screen.getByRole('button', { name: /Descargando legajo/i })).toBeDisabled();
+
+      rejectMergedDownload(new Error('Timeout de red'));
+
+      await waitFor(() => {
+        expect(alertSpy).toHaveBeenCalledWith('Error al generar el PDF combinado: Timeout de red');
+      });
+
+      const restoredBtn = screen.getByRole('button', {
+        name: /Descargar Legajo Completo \(PDF\)/i,
+      });
+      expect(restoredBtn).not.toBeDisabled();
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
 });
 
 describe('ClientCCModal ANULADA installment handling', () => {
